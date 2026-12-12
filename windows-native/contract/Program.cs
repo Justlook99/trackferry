@@ -71,7 +71,7 @@ try
         var tracks = Enumerable.Range(1, size).Select(id => new TrackItem(id.ToString(), "", "", "", "", "", TimeSpan.Zero,
             "", 0, 0, 0, null, 0, 0, false, false, false, "", ""));
         clientQueue.Reset(tracks, index, 1);
-        if (clientQueue.Navigate(mode, false, manual) != expected || QueueRules.Next(size, index, mode, manual, 1) != expected)
+        if (clientQueue.Navigate(mode, false, manual).Position != expected || QueueRules.Next(size, index, mode, manual, 1) != expected)
             throw new InvalidDataException("队列结果不符 " + line);
         count++;
     }
