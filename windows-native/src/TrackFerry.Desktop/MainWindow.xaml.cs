@@ -5,6 +5,8 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.CoreBridge.State;
+using TrackFerry.Desktop.Controls;
 using TrackFerry.Desktop.Design;
 using TrackFerry.Desktop.Pages;
 using TrackFerry.Desktop.Services;
@@ -29,14 +31,20 @@ public sealed partial class MainWindow : Window
     private bool _isSyncingVolume;
     private bool _isSyncingSeek;
     private bool _isUserSeekingBar;
+    private bool _barPointerDown;
+    private string? _seekTrackId;
+    private readonly DispatcherTimer _seekTimer = new() { Interval = TimeSpan.FromMilliseconds(160) };
     private DateTimeOffset? _sleepTimerEndUtc;
     private bool _isSidebarCollapsed;
+    private readonly GridLength _sidebarWidth;
     private string? _lastTrackId;
     private string _currentSection = "home";
+    internal double PlayerBarInset => FloatingPlayerCapsule.Height + FloatingPlayerCapsule.Margin.Bottom;
 
     public MainWindow()
     {
         InitializeComponent();
+        _sidebarWidth = SidebarCol.Width;
 
         _hwnd = WindowNative.GetWindowHandle(this);
         var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(_hwnd);
@@ -55,9 +63,7 @@ public sealed partial class MainWindow : Window
             _services.CoreRepository.LibraryChanged -= OnSidebarSourceChanged;
         };
 
-        // 加载真实品牌小鱼徽标并装配 Windows 11 柔和立体投影
         BrandFishImage.Source = BrandAssets.AppTile();
-        ApplyFloatingShadows();
 
         _navButtons["home"] = NavHomeBtn;
         _navButtons["library"] = NavLibraryBtn;
@@ -78,7 +84,11 @@ public sealed partial class MainWindow : Window
         };
 
         RootShell.KeyDown += OnRootShellKeyDown;
+        _seekTimer.Tick += async (_, _) => await CommitBarSeekAsync();
+        Closed += (_, _) => _seekTimer.Stop();
+        BarSeekSlider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnBarSeekPressed), handledEventsToo: true);
         BarSeekSlider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnBarSeekCommitted), handledEventsToo: true);
+        BarSeekSlider.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(OnBarSeekCommitted), handledEventsToo: true);
         _appWindow.Closing += OnAppWindowClosing;
         _appWindow.Changed += OnAppWindowChanged;
 
@@ -89,23 +99,6 @@ public sealed partial class MainWindow : Window
         ApplyThemePreset(_services.ThemeManager.CurrentPreset);
         NavigateToSection("home");
         _ = LoadSidebarPlaylistsAsync();
-    }
-
-    private void ApplyFloatingShadows()
-    {
-        try
-        {
-            var sideShadow = new ThemeShadow();
-            sideShadow.Receivers.Add(RootShell);
-            SidebarCard.Shadow = sideShadow;
-            SidebarCard.Translation = new System.Numerics.Vector3(0, 0, 22);
-
-            var dockShadow = new ThemeShadow();
-            dockShadow.Receivers.Add(RootShell);
-            FloatingPlayerCapsule.Shadow = dockShadow;
-            FloatingPlayerCapsule.Translation = new System.Numerics.Vector3(0, 0, 32);
-        }
-        catch { }
     }
 
     private CancellationTokenSource? _toastCts;
@@ -263,23 +256,26 @@ public sealed partial class MainWindow : Window
     }
 
     public void ApplyThemePreset(ThemePreset preset)
+        => ApplyWindowTheme(() => _services.ThemeManager.ApplyPreset(preset, RootShell, _appWindow, persistPreset: false));
+
+    private void ApplyWindowTheme(Action change)
     {
-        // 如果沉浸层当前打开，先暂停 Win2D 再切换主题，杜绝死锁
         _immersiveOverlayPage?.SetRenderPaused(true);
-
-        _services.ThemeManager.ApplyPreset(preset, RootShell, _appWindow, persistPreset: false);
-        ApplyWindowBackdrop();
-        _immersiveOverlayPage?.ApplyThemePreset(preset);
-        GlobalCommentsDrawer.RefreshTheme();
-        GlobalEqualizerPanel.RefreshTheme();
-        GlobalThemePanel.RefreshVisuals();
-        GlobalPlaylistSheet.RefreshTheme();
-        UpdateNavSelectionVisual();
-        _ = LoadSidebarPlaylistsAsync();
-
-        if (_immersiveOverlayPage is not null && ImmersiveOverlayHost.Visibility == Visibility.Visible)
+        try
         {
-            _immersiveOverlayPage.SetRenderPaused(false);
+            change();
+            ApplyWindowBackdrop();
+            _immersiveOverlayPage?.ApplyThemePreset(_services.ThemeManager.CurrentPreset);
+            GlobalCommentsDrawer.RefreshTheme();
+            GlobalEqualizerPanel.RefreshTheme();
+            if (GlobalThemePanel.IsOpen) GlobalThemePanel.RefreshVisuals();
+            GlobalPlaylistSheet.RefreshTheme();
+            UpdateNavSelectionVisual();
+            _ = LoadSidebarPlaylistsAsync();
+        }
+        finally
+        {
+            UpdateRenderState();
         }
     }
 
@@ -292,7 +288,6 @@ public sealed partial class MainWindow : Window
     private void ApplyWindowBackdrop()
     {
         var tm = _services.ThemeManager;
-        var p = tm.CurrentPalette;
         try
         {
             SystemBackdrop = ThemeManager.CreateSystemBackdrop(tm.Backdrop);
@@ -302,21 +297,7 @@ public sealed partial class MainWindow : Window
             SystemBackdrop = null;
         }
 
-        // 透明磨砂 / Mica 下让主壳与悬浮侧栏/底栏呈通透玻璃层叠感，纯净实色时恢复 100% 不透明
-        RootShell.Background = new SolidColorBrush(tm.GetShellSurfaceColor());
-
-        if (tm.Backdrop != WindowBackdropPreference.Solid)
-        {
-            var sideAlpha = p.IsDark ? (byte)118 : (byte)132;
-            var dockAlpha = p.IsDark ? (byte)162 : (byte)176;
-            SidebarCard.Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(sideAlpha, p.Elevated.R, p.Elevated.G, p.Elevated.B));
-            FloatingPlayerCapsule.Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(dockAlpha, p.Elevated.R, p.Elevated.G, p.Elevated.B));
-        }
-        else
-        {
-            SidebarCard.Background = new SolidColorBrush(p.Elevated);
-            FloatingPlayerCapsule.Background = new SolidColorBrush(p.Elevated);
-        }
+        RootShell.Background = new SolidColorBrush(SystemBackdrop is null ? tm.CurrentPalette.Bg : tm.GetShellSurfaceColor());
     }
 
     private int _loadingSeq;
@@ -486,8 +467,11 @@ public sealed partial class MainWindow : Window
     {
         var palette = _services.ThemeManager.CurrentPalette;
         var activeBg = new SolidColorBrush(Color.FromArgb(30, palette.Stone.R, palette.Stone.G, palette.Stone.B));
-        var activeFg = new SolidColorBrush(palette.Stone);
+        var activeFg = new SolidColorBrush(palette.IsDark ? palette.Stone : palette.StoneHi);
         var normalFg = new SolidColorBrush(palette.Ink2);
+        HomeIcon.SetActive(_currentSection == "home");
+        LibraryIcon.SetActive(_currentSection == "library");
+        ChartsIcon.SetActive(_currentSection == "charts");
 
         foreach (var (key, btn) in _navButtons)
         {
@@ -515,18 +499,26 @@ public sealed partial class MainWindow : Window
             _lastTrackId = track.Id;
             BarTrackTitle.Text = track.Title;
             BarTrackSubtitle.Text = track.ArtistName;
-            BarQualityBadge.Text = track.BitDepth > 0 ? $"{track.Format.ToUpperInvariant()} {track.SampleRateHz / 1000}k" : track.Format.ToUpperInvariant();
+            BarQualityBadge.Text = track.QualityBadge;
+            BarQualityBox.Visibility = Visibility.Visible;
             BarCoverImage.Source = BrandAssets.CoverFor(track.CoverUri, track.AlbumTitle ?? track.Title);
             _services.TrayIcon?.UpdateTooltip($"TrackFerry · {track.Title} — {track.ArtistName}");
         }
-
-        if (track is not null)
+        else if (track is null && _lastTrackId != null)
         {
-            BarFavIcon.Glyph = track.IsFavorite ? "\uEB52" : "\uEB51";
+            _lastTrackId = null;
+            BarTrackTitle.Text = "未在播放";
+            BarTrackSubtitle.Text = "选一首歌播放";
+            BarCoverImage.Source = null;
+            BarQualityBox.Visibility = Visibility.Collapsed;
         }
 
-        BarPlayPauseIcon.IsPlaying = store.IsPlaying;
-        var cur = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DisplayedPositionSeconds));
+        BarFavIcon.SetActive(track?.IsFavorite == true);
+        BarPlayPauseIcon.SetActive(store.IsPlaying);
+        PlayModeIcon.SetPlaybackMode(store.PlaybackMode);
+        if (_isUserSeekingBar && (_seekTrackId != track?.Id || store.IsSwitchingTrack)) ResetBarSeek();
+        var position = _isUserSeekingBar ? BarSeekSlider.Value * store.DurationSeconds / 100 : store.DisplayedPositionSeconds;
+        var cur = TrackItem.FormatTime(TimeSpan.FromSeconds(position));
         var dur = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DurationSeconds));
         BarTimeText.Text = store.IsSwitchingTrack ? "正在换歌…" : $"{cur} / {dur}";
         if (!_isUserSeekingBar)
@@ -539,7 +531,10 @@ public sealed partial class MainWindow : Window
         }
 
         var lyricsOn = _services.DesktopLyricsWindow?.IsVisible == true;
-        BarLyricsText.Foreground = new SolidColorBrush(lyricsOn ? _services.ThemeManager.CurrentPalette.Stone : _services.ThemeManager.CurrentPalette.Ink2);
+        var p = _services.ThemeManager.CurrentPalette;
+        var lyricColor = lyricsOn ? p.StoneHi : p.Ink2;
+        if (BarLyricsText.Foreground is not SolidColorBrush current || current.Color != lyricColor)
+            BarLyricsText.Foreground = new SolidColorBrush(lyricColor);
 
         if (_sleepTimerEndUtc.HasValue)
         {
@@ -557,33 +552,36 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        OutputTargetChipIcon.Glyph = OutputGlyph(store.ActiveOutputTarget.Kind);
+        OutputTargetChipIcon.Kind = MorphIcon.Output(store.ActiveOutputTarget.Kind);
         OutputTargetChipLabel.Text = store.ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop
             ? "本机"
             : store.ActiveOutputTarget.Name;
 
-        VolumeIcon.Glyph = store.IsMuted || store.Volume <= 0.01f ? "\uE74F" : "\uE767";
-        if (!_isSyncingVolume && Math.Abs(VolumeSlider.Value - store.Volume * 100.0) > 1.0)
+        VolumeIcon.SetActive(IconAction.ShowMuted(store.IsMuted, store.Volume));
+        if (!_isSyncingVolume && Math.Abs(VolumeSlider.Value - store.Volume * 100.0) > 0.5)
         {
             _isSyncingVolume = true;
             VolumeSlider.Value = store.Volume * 100.0;
             _isSyncingVolume = false;
         }
 
-        var p = _services.ThemeManager.CurrentPalette;
-        RouteDot.Fill = new SolidColorBrush(_services.RouteManager.CurrentRoute switch
+        var routeColor = _services.RouteManager.CurrentRoute switch
         {
             NetworkRouteKind.LanDirect => p.Ok,
             NetworkRouteKind.WanHttps => p.Teal,
             NetworkRouteKind.SandboxOffline => p.Stone,
             _ => p.Bad,
-        });
+        };
+        if (RouteDot.Fill is not SolidColorBrush dot || dot.Color != routeColor)
+            RouteDot.Fill = new SolidColorBrush(routeColor);
     }
 
-    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args) => UpdateRenderState();
+
+    private void UpdateRenderState()
     {
-        var minimized = sender.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Minimized;
-        var paused = minimized || !sender.IsVisible || ImmersiveOverlayHost.Visibility != Visibility.Visible;
+        var minimized = _appWindow.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Minimized;
+        var paused = minimized || !_appWindow.IsVisible || ImmersiveOverlayHost.Visibility != Visibility.Visible;
         _immersiveOverlayPage?.SetRenderPaused(paused);
     }
 
@@ -677,7 +675,7 @@ public sealed partial class MainWindow : Window
     private void OnToggleSidebarClick(object sender, RoutedEventArgs e)
     {
         _isSidebarCollapsed = !_isSidebarCollapsed;
-        SidebarCol.Width = _isSidebarCollapsed ? new GridLength(0) : new GridLength(248);
+        SidebarCol.Width = _isSidebarCollapsed ? new GridLength(0) : _sidebarWidth;
         SidebarCard.Visibility = _isSidebarCollapsed ? Visibility.Collapsed : Visibility.Visible;
         ExpandSidebarBtn.Visibility = _isSidebarCollapsed ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -741,20 +739,42 @@ public sealed partial class MainWindow : Window
 
     private void OnBarSeekValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
-        if (_isSyncingSeek) return;
+        var store = _services.PlaybackStore;
+        if (_isSyncingSeek || sender is not Slider { IsLoaded: true } || store.CurrentTrack == null ||
+            store.DurationSeconds <= 0.1 || store.IsSwitchingTrack) return;
+        _seekTrackId = store.CurrentTrack.Id;
         _isUserSeekingBar = true;
+        _seekTimer.Stop();
+        if (!_barPointerDown) _seekTimer.Start();
     }
 
-    private async void OnBarSeekCommitted(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    private void OnBarSeekPressed(object sender, PointerRoutedEventArgs args)
     {
-        if (!_isUserSeekingBar) return;
+        if (!args.GetCurrentPoint(BarSeekSlider).Properties.IsLeftButtonPressed) return;
+        _barPointerDown = true;
+        _seekTimer.Stop();
+    }
+
+    private async void OnBarSeekCommitted(object sender, PointerRoutedEventArgs args)
+    {
+        _barPointerDown = false;
+        await CommitBarSeekAsync();
+    }
+
+    private void ResetBarSeek()
+    {
+        _seekTimer.Stop();
+        _seekTrackId = null;
         _isUserSeekingBar = false;
-        var dur = _services.PlaybackStore.DurationSeconds;
-        if (dur > 0.1)
-        {
-            var targetSec = Math.Clamp(BarSeekSlider.Value / 100.0, 0, 1) * dur;
-            await _services.PlaybackStore.CommitSeekAsync(TimeSpan.FromSeconds(targetSec));
-        }
+    }
+
+    private async Task CommitBarSeekAsync()
+    {
+        var store = _services.PlaybackStore;
+        var commit = _isUserSeekingBar && _seekTrackId == store.CurrentTrack?.Id &&
+            !store.IsSwitchingTrack && store.DurationSeconds > 0.1;
+        ResetBarSeek();
+        if (commit) await store.CommitSeekAsync(TimeSpan.FromSeconds(BarSeekSlider.Value * store.DurationSeconds / 100));
     }
 
     public async Task OpenAddToPlaylistSheetAsync(TrackItem track)
@@ -815,7 +835,7 @@ public sealed partial class MainWindow : Window
             {
                 await _services.ActiveRepository.AddTrackToPlaylistAsync(playlist.Id, track.Id);
             }
-            ShowToast(res.Ok ? $"已将《{track.Title}》加入歌单「{playlist.Name}」" : res.Message);
+            ShowToast(res.Message);
         }
         await LoadSidebarPlaylistsAsync();
     }
@@ -864,16 +884,13 @@ public sealed partial class MainWindow : Window
     }
 
     public void SetThemeMode(ThemeModePreference mode)
-    {
-        _services.ThemeManager.SetMode(mode, RootShell, AppWindow);
-        ApplyThemePreset(_services.ThemeManager.CurrentPreset);
-    }
+        => ApplyWindowTheme(() => _services.ThemeManager.SetMode(mode, RootShell, _appWindow));
+
+    public void SetThemePreferences(ThemeModePreference mode, ThemePreset light, ThemePreset dark)
+        => ApplyWindowTheme(() => _services.ThemeManager.SetPreferences(mode, light, dark, RootShell, _appWindow));
 
     public void PickThemePreset(ThemePreset preset)
-    {
-        _services.ThemeManager.PickPreset(preset, RootShell, AppWindow);
-        ApplyThemePreset(_services.ThemeManager.CurrentPreset);
-    }
+        => ApplyWindowTheme(() => _services.ThemeManager.PickPreset(preset, RootShell, _appWindow));
 
     private void OnCycleThemeClick(object sender, RoutedEventArgs e)
     {
@@ -901,13 +918,7 @@ public sealed partial class MainWindow : Window
     {
         _services.PlaybackStore.CyclePlaybackMode();
         var mode = _services.PlaybackStore.PlaybackMode;
-        PlayModeIcon.Glyph = mode switch
-        {
-            PlaybackMode.RepeatOne => "\uE8ED",
-            PlaybackMode.Shuffle => "\uE8B1",
-            PlaybackMode.RepeatAll => "\uE8EE",
-            _ => "\uE8AB"
-        };
+        PlayModeIcon.SetPlaybackMode(mode);
         var modeName = mode switch
         {
             PlaybackMode.RepeatOne => "单曲循环",
@@ -926,6 +937,7 @@ public sealed partial class MainWindow : Window
     }
 
     private bool _queueReorderMode;
+    private int _queueShown = ListRules.Page;
 
     private async void OnOpenOutputTargetMenuClick(object sender, RoutedEventArgs e)
     {
@@ -1019,7 +1031,7 @@ public sealed partial class MainWindow : Window
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var devIcon = new FontIcon { Glyph = OutputGlyph(t.Kind), FontSize = 15, Foreground = new SolidColorBrush(palette.Stone) };
+            var devIcon = new MorphIcon { Kind = MorphIcon.Output(t.Kind), Size = 15, Foreground = new SolidColorBrush(palette.Stone) };
             head.Children.Add(devIcon);
 
             var devTitle = new TextBlock { Text = t.Name, FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(palette.Ink), VerticalAlignment = VerticalAlignment.Center };
@@ -1066,7 +1078,7 @@ public sealed partial class MainWindow : Window
                     Padding = new Thickness(8, 6, 8, 6),
                     CornerRadius = new CornerRadius(9),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Content = new Controls.PlayGlyph { IsPlaying = isPlayingNow, Size = 10, Foreground = new SolidColorBrush(palette.Ink) }
+                    Content = new MorphIcon { Kind = IconKind.Playback, Active = isPlayingNow, ActionSubject = t.Name, Size = 12, Foreground = new SolidColorBrush(palette.Ink) }
                 };
                 ctrlBtn.Click += async (_, _) =>
                 {
@@ -1154,11 +1166,17 @@ public sealed partial class MainWindow : Window
         }
         DeviceSwitchDrawer.Visibility = Visibility.Collapsed;
         RightDrawerBorder.Visibility = Visibility.Visible;
+        _queueShown = ListRules.Page;
         RenderQueueDrawer();
     }
 
     private void OnToggleQueueReorderClick(object sender, RoutedEventArgs e)
     {
+        if (_services.PlaybackStore.ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop)
+        {
+            ShowToast("远端设备暂不支持调整顺序");
+            return;
+        }
         _queueReorderMode = !_queueReorderMode;
         QueueReorderBtn.Content = _queueReorderMode ? "完成排序" : "调整顺序";
         RenderQueueDrawer();
@@ -1168,6 +1186,11 @@ public sealed partial class MainWindow : Window
     {
         var store = _services.PlaybackStore;
         if (store.CurrentTrack is null) return;
+        if (store.ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop)
+        {
+            ShowToast("远端设备暂不支持一键清空队列");
+            return;
+        }
         store.RetainCurrentQueueTrack();
         _queueReorderMode = false;
         QueueReorderBtn.Content = "调整顺序";
@@ -1228,14 +1251,22 @@ public sealed partial class MainWindow : Window
         if (store.Queue.Count > (curIdx >= 0 ? 1 : 0))
         {
             QueueItemsPanel.Children.Add(new TextBlock { Text = "接下来", FontSize = 11.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(palette.Ink3), Margin = new Thickness(4, 12, 0, 4) });
-            // 按放的顺序：当前之后的先列，放到头再从第一首接上（循环）；不把已经放过的排在前面
-            var n = store.Queue.Count;
-            var from = curIdx >= 0 ? curIdx + 1 : 0;
-            for (var k = 0; k < n; k++)
+            // 按 ListRules 排（各端同一份规则）：当前之后的先列，只有列表循环才把前面的接上；整曲库分段时段内不绕回
+            var paged = store.HasPreviousQueuePage || store.HasNextQueuePage;
+            var coming = ListRules.Upcoming(store.Queue.Count, curIdx, paged || _queueReorderMode ? "order" : store.PlaybackModeWire);
+            var shown = Math.Min(coming.Count, _queueShown);
+            for (var k = 0; k < shown; k++)
+                QueueItemsPanel.Children.Add(BuildQueueRow(store.Queue[coming[k]], coming[k], isCurrent: false));
+            if (coming.Count > shown || store.HasMoreRemoteQueue)
             {
-                var i = (from + k) % n;
-                if (i == curIdx) continue;
-                QueueItemsPanel.Children.Add(BuildQueueRow(store.Queue[i], i, isCurrent: false));
+                var more = new Button { Content = "再显示一些", HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 8) };
+                more.Click += async (_, _) =>
+                {
+                    _queueShown += ListRules.Page;
+                    if (coming.Count <= shown) await store.ShowMoreRemoteQueueAsync();
+                    RenderQueueDrawer();
+                };
+                QueueItemsPanel.Children.Add(more);
             }
         }
         else if (cur is null)
@@ -1283,14 +1314,18 @@ public sealed partial class MainWindow : Window
         grid.Children.Add(info);
 
         var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        if (_queueReorderMode && !isCurrent)
+        if (_queueReorderMode && !isCurrent && _services.PlaybackStore.ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop)
         {
-            var up = new Button { Content = "↑", Padding = new Thickness(6, 2, 6, 2), FontSize = 11, Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
+            var up = new Button { Content = new MorphIcon { Kind = IconKind.MoveUp, Size = 11 }, IsEnabled = index > 0, Padding = new Thickness(6, 2, 6, 2), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(up, $"上移《{track.Title}》");
+            ToolTipService.SetToolTip(up, "上移");
             up.Click += (_, _) =>
             {
                 if (index > 0) { _services.PlaybackStore.MoveQueueItem(index, index - 1); RenderQueueDrawer(); }
             };
-            var down = new Button { Content = "↓", Padding = new Thickness(6, 2, 6, 2), FontSize = 11, Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
+            var down = new Button { Content = new MorphIcon { Kind = IconKind.MoveDown, Size = 11 }, IsEnabled = index + 1 < _services.PlaybackStore.Queue.Count, Padding = new Thickness(6, 2, 6, 2), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(down, $"下移《{track.Title}》");
+            ToolTipService.SetToolTip(down, "下移");
             down.Click += (_, _) =>
             {
                 if (index < _services.PlaybackStore.Queue.Count - 1) { _services.PlaybackStore.MoveQueueItem(index, index + 1); RenderQueueDrawer(); }
@@ -1305,13 +1340,16 @@ public sealed partial class MainWindow : Window
             BorderThickness = new Thickness(0),
             Padding = new Thickness(6, 4, 6, 4),
             CornerRadius = new CornerRadius(7),
-            Content = new FontIcon { Glyph = "\uE711", FontSize = 11, Foreground = new SolidColorBrush(palette.Ink3) }
+            Content = new MorphIcon { Kind = IconKind.Close, Size = 11, Foreground = new SolidColorBrush(palette.Ink3) }
         };
-        rm.Click += (_, _) =>
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(rm, $"从队列移出《{track.Title}》");
+        ToolTipService.SetToolTip(rm, "移出队列");
+        rm.Click += async (_, _) =>
         {
             if (index >= 0 && index < _services.PlaybackStore.Queue.Count)
             {
-                _services.PlaybackStore.RemoveQueueItem(index);
+                var result = await _services.PlaybackStore.RemoveAsync(index);
+                if (!result.Ok) ShowToast(result.Message);
                 RenderQueueDrawer();
             }
         };
@@ -1347,7 +1385,7 @@ public sealed partial class MainWindow : Window
     private async void OnRootShellKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (NativeUpdateGate.Visibility == Visibility.Visible) return;
-        if (FocusManager.GetFocusedElement(RootShell.XamlRoot) is TextBox or AutoSuggestBox or PasswordBox) return;
+        if (FocusOwnsPlaybackKey()) return;
         if (e.Key == VirtualKey.Space)
         {
             e.Handled = true;
@@ -1367,7 +1405,12 @@ public sealed partial class MainWindow : Window
 
     private void OnFocusSearchAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        SidebarSearchBox.Focus(FocusState.Programmatic);
+        if (NativeUpdateGate.Visibility == Visibility.Visible || LoginGateHost.Visibility == Visibility.Visible) return;
+        if (_isSidebarCollapsed) OnToggleSidebarClick(sender, new RoutedEventArgs());
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (SidebarSearchBox.Focus(FocusState.Keyboard)) SidebarSearchBox.SelectAll();
+        });
         args.Handled = true;
     }
 
@@ -1424,13 +1467,13 @@ public sealed partial class MainWindow : Window
         ShowToast($"音量 {Math.Round(_services.PlaybackStore.Volume * 100)}%");
     }
 
-    /// <summary>空格播放 / 暂停；在输入框里打字、焦点在按钮或列表上时让给它们自己。</summary>
+    private bool FocusOwnsPlaybackKey() =>
+        FocusManager.GetFocusedElement(RootShell.XamlRoot) is TextBox or PasswordBox or AutoSuggestBox or RichEditBox
+            or Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or ComboBox or ListViewItem or Slider or ToggleSwitch;
+
     private async void OnPlayPauseAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (Content?.XamlRoot is { } root
-            && Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) is TextBox or PasswordBox or AutoSuggestBox
-                or RichEditBox or Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or ComboBox or ListViewItem or Slider)
-            return;
+        if (FocusOwnsPlaybackKey()) return;
         args.Handled = true;
         await _services.PlaybackStore.TogglePlayPauseAsync();
     }
@@ -1485,11 +1528,4 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>输出设备图标：本机是电脑，小爱音箱和投放设备是音箱，电视是电视；不用品牌图。</summary>
-    private static string OutputGlyph(OutputTargetKind kind) => kind switch
-    {
-        OutputTargetKind.XiaoAiSpeaker or OutputTargetKind.DlnaRenderer => "\uE7F5",
-        OutputTargetKind.AndroidTv => "\uE7F4",
-        _ => "\uE7F8",
-    };
 }

@@ -8,6 +8,36 @@ namespace TrackFerry.Desktop.Tests;
 
 public sealed class PlaybackStoreTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FavoriteChangeKeepsCurrentTrackAndQueueInSync(bool missing)
+    {
+        using var engine = new SynthFallbackAudioEngine();
+        var repository = new SandboxMusicRepository();
+        using var store = new PlaybackStore(engine, repository, new NetworkRouteManager());
+        var tracks = await repository.GetLibraryTracksAsync();
+        var track = missing ? tracks[0] with { Id = "missing-pick", IsFavorite = false } : tracks[0];
+        await store.PrepareQueueAsync([track, tracks[1], track]);
+        var changes = new List<bool>();
+        store.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(PlaybackStore.CurrentTrack))
+                changes.Add(store.CurrentTrack!.IsFavorite);
+        };
+
+        var error = await store.ToggleCurrentFavoriteAsync();
+        var expected = missing ? track.IsFavorite : !track.IsFavorite;
+        Assert.Equal(missing, error != null);
+        Assert.Equal(expected, store.CurrentTrack!.IsFavorite);
+        Assert.Equal(expected, store.Queue[0].IsFavorite);
+        Assert.Equal(expected, store.Queue[2].IsFavorite);
+        Assert.Equal(tracks[1].IsFavorite, store.Queue[1].IsFavorite);
+        Assert.Equal(!track.IsFavorite, changes[0]);
+        Assert.Equal(expected, changes[^1]);
+        Assert.False(store.IsPlaying);
+    }
+
     [Fact]
     public async Task PlayQueue_OptimisticUpdates_AndTracksClock()
     {

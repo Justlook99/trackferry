@@ -22,7 +22,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-internal const val MAX_QUEUE = 20_000
+internal const val MAX_QUEUE = ListRules.MAX_QUEUE
 private fun String.refKey() = toLongOrNull()?.let { JSONObject().put("id", it) } ?: JSONObject().put("online", this)
 internal val MediaItem.identity: String? get() = mediaRef(mediaId)
 /** 媒体编号「nas/曲目或在线 key/随机串」里的那首歌；按歌名记下的 key 里可能带斜杠，所以从两头切。 */
@@ -53,11 +53,16 @@ internal fun mediaUri(ref: String, title: String, artist: String): Uri = Uri.par
 }.build()
 
 internal fun Player.modeName() = if (repeatMode == Player.REPEAT_MODE_ONE) "one" else if (shuffleModeEnabled) "shuffle" else if (repeatMode == Player.REPEAT_MODE_OFF) "order" else "loop"
+private val modes = listOf("loop", "one", "shuffle", "order")
+
+/** Changes the play mode; shuffle reorders the list for real (TvOrder). */
 internal fun Player.setMode(name: String) {
-    if (name !in listOf("loop", "one", "shuffle", "order")) return
-    repeatMode = when (name) { "one" -> Player.REPEAT_MODE_ONE; "order" -> Player.REPEAT_MODE_OFF; else -> Player.REPEAT_MODE_ALL }
-    shuffleModeEnabled = name == "shuffle"
+    if (name in modes) TvOrder.changed(this, name)
 }
+
+/** A new list was just put on in this mode; arranged: it is already in playing order. */
+internal fun Player.startMode(name: String, arranged: Boolean = false) =
+    TvOrder.started(this, name.takeIf { it in modes } ?: "loop", arranged)
 
 /** Owns the local snapshot and the remote command channel of the same ExoPlayer. */
 internal class TvRemote(
@@ -210,7 +215,7 @@ internal class TvRemote(
                 val items = withContext(Dispatchers.IO) { nas.resolve(refs) }
                 if (link !== nas || player.mediaItemCount != 0 || items.isEmpty()) return@launch
                 player.setMediaItems(items.map { it.mediaItem(true) }, data.optInt("index").coerceIn(items.indices), data.optLong("position_ms").coerceAtLeast(0))
-                player.setMode(data.optString("mode"))
+                player.startMode(data.optString("mode"), arranged = true)
                 setContinuation(data.optBoolean("drift", false), data.optString("list"), data.optString("playlist_id"), data.optLong("session_ms"))
                 player.prepare()
             } catch (e: CancellationException) { throw e }
@@ -354,7 +359,7 @@ internal class TvRemote(
                     }
                     val start = if (action == "insert") 0 else index.coerceIn(0, media.lastIndex)
                     player.setMediaItems(media,start,pos)
-                    player.setMode(cmd.optString("mode").ifBlank { "loop" })
+                    player.startMode(cmd.optString("mode"))
                     setContinuation(cmd.optBoolean("drift", false), cmd.optString("list"), cmd.optString("playlist_id"), cmd.optLong("session_ms"))
                     player.prepare(); player.play()
                     NasPlayback.remoteSelection.value = media[start].mediaId
@@ -369,7 +374,7 @@ internal class TvRemote(
                 }
                 "pause" -> { player.pause(); reply(id,true) }
                 "stop" -> { player.pause(); player.seekToDefaultPosition(); reply(id,true) }
-                "next" -> { if (!player.hasNextMediaItem()) { reply(id,false,"没有下一首"); return }; player.seekToNextMediaItem(); reply(id,true) }
+                "next" -> { if (!player.hasNextMediaItem()) { reply(id,false,"没有下一首"); return }; TvOrder.next(player); reply(id,true) }
                 "previous" -> { player.seekToPrevious(); reply(id,true) }
                 "jump" -> {
                     if (index !in 0 until player.mediaItemCount) { reply(id,false,"曲目不在队列里"); return }

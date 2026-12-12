@@ -5,7 +5,7 @@ namespace TrackFerry.CoreBridge.State;
 
 public sealed partial class PlaybackStore
 {
-    private const int QueuePageSize = 48;
+    private const int QueuePageSize = ListRules.Page;
     private const int HandoffPageSize = 300;
     private static readonly TrackItem UnavailableTrack = new(
         "", "曲目已移出曲库", "", "", "", "", TimeSpan.Zero, "", 0, 0, 0,
@@ -24,7 +24,21 @@ public sealed partial class PlaybackStore
     private ulong _shuffleSeed = NewShuffleSeed();
     private ulong _savedShuffleSeed;
 
-    public int QueueTotalCount => _libraryQueue is null ? _queue.Count : _libraryCount;
+    public int QueueTotalCount => _libraryQueue is not null ? _libraryCount
+        : ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop && ActiveRemoteSnapshot is { Total: >= 0 } remote ? remote.Total : _queue.Count;
+
+    /// <summary>遥控音箱时「接下来」想看多少首：先一页，滑到底再加一页，和网页、手机一样。</summary>
+    public int RemoteQueueWanted { get; private set; } = ListRules.Page;
+
+    /// <summary>音箱「接下来」还有没读回来的。</summary>
+    public bool HasMoreRemoteQueue => ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop && ActiveRemoteSnapshot is { Left: > 0 };
+
+    /// <summary>再读一页音箱的「接下来」。</summary>
+    public Task ShowMoreRemoteQueueAsync(CancellationToken ct = default)
+    {
+        RemoteQueueWanted += ListRules.Page;
+        return RefreshActiveRemoteSnapshotAsync(ct);
+    }
     public int QueuePageOffset => _libraryQueue is null ? 0 : _libraryOffset;
     public bool HasPreviousQueuePage => _libraryQueue is not null && _libraryOffset > 0;
     public bool HasNextQueuePage => _libraryQueue is not null && _libraryOffset + _queue.Count < _libraryCount;
@@ -65,7 +79,13 @@ public sealed partial class PlaybackStore
             }
 
             var candidate = queue;
-            var selection = await Task.Run(() => candidate.Select(0, QueuePageSize, 1, false, null), ct).ConfigureAwait(false);
+            // 随机模式下放整个曲库：整张真打乱，从打乱后的第一首放起（同网页）
+            var shuffle = PlaybackMode == PlaybackMode.Shuffle && ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop;
+            var selection = await Task.Run(() =>
+            {
+                if (shuffle) candidate.Arrange(-1, true);
+                return candidate.Select(0, QueuePageSize, 1, shuffle, null);
+            }, ct).ConfigureAwait(false);
             if (selection is null) return;
             await RunOnUiAsync(() =>
             {

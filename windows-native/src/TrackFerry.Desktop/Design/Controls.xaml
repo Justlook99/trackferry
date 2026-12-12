@@ -1,6 +1,5 @@
 <!--
   全端统一的控件质感（手写，不是生成文件）。
-  按钮：一套模板，悬停盖一层半透明薄纱、按下轻微缩小，不再跳成系统灰；
   滑块、开关、强调色统一改用 TrackFerry 自己的墨色与石黄，不出现系统蓝和青色圆环。
 -->
 <ResourceDictionary
@@ -52,11 +51,7 @@
                         Background="{TemplateBinding Background}"
                         BorderBrush="{TemplateBinding BorderBrush}"
                         BorderThickness="{TemplateBinding BorderThickness}"
-                        CornerRadius="{TemplateBinding CornerRadius}"
-                        RenderTransformOrigin="0.5,0.5">
-                        <Border.RenderTransform>
-                            <ScaleTransform x:Name="Press" />
-                        </Border.RenderTransform>
+                        CornerRadius="{TemplateBinding CornerRadius}">
                         <Grid>
                             <Border x:Name="Veil" Background="{ThemeResource TfHoverBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0" />
                             <ContentPresenter
@@ -74,23 +69,17 @@
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal">
                                     <Storyboard>
-                                        <DoubleAnimation Storyboard.TargetName="Veil" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.18" />
-                                        <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.22" />
-                                        <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.22" />
+                                        <DoubleAnimation Storyboard.TargetName="Veil" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.14" />
                                     </Storyboard>
                                 </VisualState>
                                 <VisualState x:Name="PointerOver">
                                     <Storyboard>
-                                        <DoubleAnimation Storyboard.TargetName="Veil" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.12" />
-                                        <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.22" />
-                                        <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.22" />
+                                        <DoubleAnimation Storyboard.TargetName="Veil" Storyboard.TargetProperty="Opacity" To="0.52" Duration="0:0:0.09" />
                                     </Storyboard>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
                                     <Storyboard>
-                                        <DoubleAnimation Storyboard.TargetName="Veil" Storyboard.TargetProperty="Opacity" To="0.55" Duration="0:0:0.06" />
-                                        <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleX" To="0.96" Duration="0:0:0.08" />
-                                        <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleY" To="0.96" Duration="0:0:0.08" />
+                                        <DoubleAnimation Storyboard.TargetName="Veil" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.05" />
                                     </Storyboard>
                                 </VisualState>
                                 <VisualState x:Name="Disabled">
@@ -121,13 +110,13 @@
         <Setter Property="Foreground" Value="{ThemeResource TfOnStoneBrush}" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Padding" Value="18,9" />
-        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="CornerRadius" Value="8" />
     </Style>
 
     <!-- 次操作：浅墨底，无描边 -->
     <Style x:Key="TfSecondaryButtonStyle" TargetType="Button" BasedOn="{StaticResource TfButtonStyle}">
         <Setter Property="Padding" Value="16,9" />
-        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="CornerRadius" Value="8" />
     </Style>
 
     <!-- 圆形播放主钮 -->
@@ -162,7 +151,7 @@
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="Thumb">
-                                            <Rectangle Fill="{ThemeResource TfSliderValueBrush}" />
+                                            <Rectangle Fill="{TemplateBinding Background}" />
                                         </ControlTemplate>
                                     </Setter.Value>
                                 </Setter>

@@ -63,7 +63,7 @@ fun DiagnosticsSubPage(onBack: () -> Unit) {
     fun extra(): String = buildString {
         app?.let {
             val ps = it.playbackStore.state.value
-            append("输出：").append(ps.outputTargetId).append(" · 当前：").append(ps.currentTrack?.title.orEmpty())
+            append("输出：").append(if (ps.outputTargetId == "local") "本机" else "远端")
             append(" · 播放中 ").append(ps.isPlaying).append('\n')
             append(runCatching { it.playbackController.audioDebugReport() }.getOrElse { e -> "音频快照失败：${e.message}" })
         }
@@ -110,7 +110,7 @@ fun DiagnosticsSubPage(onBack: () -> Unit) {
             start = DesignTokens.Layout.gutterDp,
             end = DesignTokens.Layout.gutterDp,
             top = DesignTokens.Layout.trackCoverRadiusDp,
-            bottom = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.space6xlDp + DesignTokens.Layout.spaceLgDp,
+            bottom = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.space6xlDp + DesignTokens.Layout.spaceLgDp + navBarBottom(),
         ),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.space2xlDp),
         modifier = Modifier.fillMaxSize().statusBarsPadding(),
@@ -120,7 +120,7 @@ fun DiagnosticsSubPage(onBack: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp)) {
                 Text("诊断日志", color = palette.inkBright, fontSize = DesignTokens.TypeSize.displayLarge, lineHeight = DesignTokens.TypeSize.displayLargeLineHeight, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "闪退、报错、播放、网络和音频链路（输出设备、均衡器真实参数、系统音效）都记在这台手机上，不会自动上传。听到问题时先点「记录此刻」，再「导出文件」发给开发者。令牌和密码已自动隐去。",
+                    "本机日志包含播放、网络、调音参数、限幅前后峰值和系统报错，不记录音频。听到问题时先点「记录此刻」，再导出。分享前请检查曲名、设备信息和服务器地址。",
                     color = palette.ink2, fontSize = DesignTokens.TypeSize.dockLabelLineHeight, lineHeight = DesignTokens.TypeSize.versionNumber,
                 )
             }

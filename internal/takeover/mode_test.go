@@ -94,7 +94,7 @@ func TestModeChangesKeepTheSong(t *testing.T) {
 	if !slices.Equal(q.ids, []int64{1, 2, 5, 9}) || q.pos != 3 {
 		t.Fatal(q.ids, q.pos)
 	}
-	if _, ok := d.step(q, 1); !ok || q.ids[q.pos] != 1 || !slices.Equal(q.ids, q.order) {
+	if _, ok := d.step(q, 1, false); !ok || q.ids[q.pos] != 1 || !slices.Equal(q.ids, q.order) {
 		t.Fatal("not in order", q.ids)
 	}
 	d.SetPlayMode(ctx, "d1", ModeShuffle)

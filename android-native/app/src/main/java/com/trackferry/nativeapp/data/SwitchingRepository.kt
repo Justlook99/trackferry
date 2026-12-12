@@ -101,30 +101,30 @@ class SwitchingRepository(
     override fun toggleFavorite(trackId: String) = currentDelegate().toggleFavorite(trackId)
     override fun setFavorite(track: Track, enabled: Boolean) = currentDelegate().setFavorite(track, enabled)
 
-    override fun addTrackToPlaylist(playlistId: String, trackId: String) =
+    override suspend fun addTrackToPlaylist(playlistId: String, trackId: String) =
         currentDelegate().addTrackToPlaylist(playlistId, trackId)
 
-    override fun removeTrackFromPlaylist(playlistId: String, trackId: String) =
+    override suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String) =
         currentDelegate().removeTrackFromPlaylist(playlistId, trackId)
 
-    override fun createPlaylist(name: String, description: String): Playlist =
+    override suspend fun createPlaylist(name: String, description: String): Playlist =
         currentDelegate().createPlaylist(name, description)
 
-    override fun renamePlaylist(playlistId: String, name: String) =
+    override suspend fun renamePlaylist(playlistId: String, name: String) =
         currentDelegate().renamePlaylist(playlistId, name)
 
-    override fun deletePlaylist(playlistId: String) = currentDelegate().deletePlaylist(playlistId)
+    override suspend fun deletePlaylist(playlistId: String) = currentDelegate().deletePlaylist(playlistId)
 
-    override fun followNeteasePlaylist(linkOrId: String?, liked: Boolean): Result<NeteasePlaylist> =
+    override suspend fun followNeteasePlaylist(linkOrId: String?, liked: Boolean): Result<NeteasePlaylist> =
         currentDelegate().followNeteasePlaylist(linkOrId, liked)
 
-    override fun syncNeteasePlaylist(id: String): Result<Unit> =
+    override suspend fun syncNeteasePlaylist(id: String): Result<Unit> =
         currentDelegate().syncNeteasePlaylist(id)
 
-    override fun unfollowNeteasePlaylist(id: String): Result<Unit> =
+    override suspend fun unfollowNeteasePlaylist(id: String): Result<Unit> =
         currentDelegate().unfollowNeteasePlaylist(id)
 
-    override fun saveChartAsPlaylist(platform: String, chartKey: String): Playlist? =
+    override suspend fun saveChartAsPlaylist(platform: String, chartKey: String): Playlist? =
         currentDelegate().saveChartAsPlaylist(platform, chartKey)
 
     override fun recordPlayHistory(track: Track, outputName: String) =

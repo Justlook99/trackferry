@@ -28,6 +28,8 @@ public sealed partial class TvCastPage : Page
     private async Task RefreshAllAsync(bool rescan)
     {
         var palette = _services.ThemeManager.CurrentPalette;
+        var canManage = _services.CanSettings;
+        PairPanel.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
 
         var tvs = await _services.ApiClient.GetTvDevicesAsync();
         TvListStack.Children.Clear();
@@ -66,6 +68,7 @@ public sealed partial class TvCastPage : Page
             info.Children.Add(new TextBlock { Text = $"{playing} · 音量 {tv.Volume}% · 配对于 {tv.PairedAt}", FontSize = 12, Foreground = new SolidColorBrush(palette.Ink2) });
 
             var manageBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            manageBtns.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
             var renameBox = new TextBox { PlaceholderText = "新名称", Text = tv.Name, Width = 140, Visibility = Visibility.Collapsed };
             var confirmRenameBtn = new Button { Content = "保存", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5), Visibility = Visibility.Collapsed };
             var renameBtn = new Button { Content = "改名", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5), Background = new SolidColorBrush(Colors.Transparent), BorderBrush = new SolidColorBrush(palette.Line), BorderThickness = new Thickness(1) };
@@ -189,6 +192,7 @@ public sealed partial class TvCastPage : Page
                 IsOn = cast.Enabled,
                 OnContent = "已启用投放",
                 OffContent = "已停用",
+                IsEnabled = canManage,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center
             };

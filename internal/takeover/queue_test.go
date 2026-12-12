@@ -294,7 +294,7 @@ func TestOnlineSingerPlaysOnRoundAndRound(t *testing.T) {
 	}
 	d.follow(q)
 	for range 2 {
-		if _, ok := d.step(q, 1); !ok {
+		if _, ok := d.step(q, 1, false); !ok {
 			t.Fatal("no next song")
 		}
 	}
@@ -325,7 +325,7 @@ func TestOnlineListPlaysInItsOrderFromTheSongPicked(t *testing.T) {
 		t.Fatalf("%+v", q)
 	}
 	for range 2 {
-		rt, ok := d.step(q, 1)
+		rt, ok := d.step(q, 1, false)
 		if !ok || rt.List != "陈奕迅的歌" {
 			t.Fatal("the list did not go on as itself", rt)
 		}

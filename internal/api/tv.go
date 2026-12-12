@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"trackferry/internal/library"
+	"trackferry/internal/listrules"
 	"trackferry/internal/lists"
 	"trackferry/internal/online"
 	"trackferry/internal/store"
@@ -288,7 +289,7 @@ func (s *Server) tvQueue(w http.ResponseWriter, r *http.Request) {
 	var songs []listSong
 	if q.Get("source") == "random" { // what comes after a song that was put on alone, as in the browser
 		name = "接着随机放"
-		for _, id := range s.following(fullList) {
+		for _, id := range s.following(listrules.Follow) {
 			if t, ok := s.Library.Track(id); ok {
 				songs = append(songs, listSong{Item: takeover.Item{ID: t.ID}})
 			}

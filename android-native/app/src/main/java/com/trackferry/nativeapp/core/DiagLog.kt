@@ -40,7 +40,8 @@ object DiagLog {
 
     private var dir: File? = null
     private var cacheDir: File? = null
-    private val clock = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
+    private val clocks = ThreadLocal.withInitial { SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US) }
+    private val clock get() = clocks.get()!!
 
     fun init(context: Context) {
         val d = File(context.filesDir, "diag").apply { mkdirs() }
@@ -130,9 +131,12 @@ object DiagLog {
         val d = dir
         if (d != null) {
             append("\n===== 日志 =====\n")
-            listOf("log.1.txt", "log.txt").map { File(d, it) }.filter { it.exists() }.forEach {
-                append(runCatching { it.readText() }.getOrDefault(""))
+            val files = writer.submit<String> {
+                listOf("log.1.txt", "log.txt").joinToString("") { name ->
+                    runCatching { File(d, name).readText() }.getOrDefault("")
+                }
             }
+            append(files.get())
         }
         append("\n===== 系统日志（本应用） =====\n")
         append(redact(ownLogcat()))

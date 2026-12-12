@@ -3,13 +3,68 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"trackferry/internal/online"
 	"trackferry/internal/store"
+
+	"gopkg.in/yaml.v3"
 )
+
+func TestClientOpenAPIRegistration(t *testing.T) {
+	data, err := os.ReadFile("../../docs/openapi-client-v1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		Paths map[string]map[string]struct {
+			Security  []map[string][]string `yaml:"security"`
+			Responses map[string]any        `yaml:"responses"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{}
+	server.mountClientV1(http.NewServeMux())
+	registered := server.RegisteredRoutes()
+	for path, methods := range spec.Paths {
+		for method, operation := range methods {
+			pattern := strings.ToUpper(method) + " " + strings.Replace(path, "/cover/{id}", "/cover/{id...}", 1)
+			role, exists := registered[pattern]
+			if !exists {
+				t.Errorf("文档路由未注册 %s", pattern)
+				continue
+			}
+			delete(registered, pattern)
+			if len(operation.Responses) == 0 {
+				t.Errorf("缺少响应说明 %s", pattern)
+			}
+			schemes := map[string]bool{}
+			for _, option := range operation.Security {
+				for name := range option {
+					schemes[name] = true
+				}
+			}
+			valid := map[RouteRole]bool{
+				RoutePublic: len(operation.Security) == 0,
+				RouteClient: schemes["DeviceBearer"] && !schemes["WebSession"] && !schemes["AdminAuth"],
+				RouteAdmin:  schemes["AdminAuth"] && !schemes["WebSession"] && !schemes["DeviceBearer"],
+				RouteMember: schemes["WebSession"] && schemes["DeviceBearer"],
+			}
+			if !valid[role] || schemes["DeviceQueryToken"] != (path == clientAPI+"/live") {
+				t.Errorf("接口身份不一致 %s 服务端 %s 文档 %v", pattern, role, schemes)
+			}
+		}
+	}
+	for pattern := range registered {
+		t.Errorf("缺少接口说明 %s", pattern)
+	}
+}
 
 // TestGoRustWireContractGolden 锁定 Go 服务端真实结构体 JSON 输出与 Rust tf-core 契约文件一致。
 // 如服务端调整了对外字段，执行：

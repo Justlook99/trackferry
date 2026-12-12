@@ -105,9 +105,9 @@ class PlaybackStore(
     }
 
     private fun syncClockAnchor(posMs: Long, durMs: Long, playing: Boolean) {
-        val safeDur = durMs.coerceAtLeast(1L)
+        val safeDur = durMs.coerceAtLeast(0L)
         _clock.value = PlaybackClock(
-            anchorPosMs = posMs.coerceIn(0L, safeDur),
+            anchorPosMs = posMs.coerceIn(0L, safeDur.takeIf { it > 0L } ?: Long.MAX_VALUE),
             anchorWallMs = clockMs(),
             isPlaying = playing,
             durationMs = safeDur,
@@ -245,10 +245,12 @@ class PlaybackStore(
         syncClockAnchor(0L, track.durationMs, true)
     }
 
-    fun enqueueNext(track: Track) = synchronized(queueLock) {
+    fun enqueueNext(track: Track) = enqueue(track, true)
+
+    fun enqueue(track: Track, next: Boolean) = synchronized(queueLock) {
         val change = queueCommand("insert") {
             put("id", track.id)
-            put("next", true)
+            put("next", next)
             put("unique", true)
         }
         _state.update { s ->
@@ -257,7 +259,7 @@ class PlaybackStore(
                 change.position
             } else {
                 if (s.queue.any { it.id == track.id }) return@update s
-                (s.currentIndex + 1).coerceIn(0, s.queue.size)
+                if (next) (s.currentIndex + 1).coerceIn(0, s.queue.size) else s.queue.size
             }
             val mutable = s.queue.toMutableList().apply { add(insertAt, track) }
             s.copy(queue = mutable)
@@ -342,7 +344,7 @@ class PlaybackStore(
         val now = clockMs()
         var clamped = targetMs
         _state.update { s ->
-            clamped = targetMs.coerceIn(0L, s.durationMs.coerceAtLeast(1L))
+            clamped = targetMs.coerceIn(0L, s.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
             s.copy(
                 isScrubbing = false,
                 scrubPreviewMs = clamped,
@@ -359,12 +361,12 @@ class PlaybackStore(
      */
     fun advanceClock(actualPositionMs: Long, actualDurationMs: Long? = null) {
         val s = _state.value
-        if (s.pendingSeekTargetMs != null) {
+        if (s.pendingSeekTargetMs != null || actualDurationMs != null && actualDurationMs > 0L && actualDurationMs != s.durationMs) {
             reconcileClock(actualPositionMs = actualPositionMs, actualDurationMs = actualDurationMs)
             return
         }
-        val dur = (actualDurationMs?.takeIf { it > 0L } ?: s.durationMs).coerceAtLeast(1L)
-        val clampedPos = actualPositionMs.coerceIn(0L, dur)
+        val dur = (actualDurationMs?.takeIf { it > 0L } ?: s.durationMs).coerceAtLeast(0L)
+        val clampedPos = actualPositionMs.coerceIn(0L, dur.takeIf { it > 0L } ?: Long.MAX_VALUE)
         val now = clockMs()
         val predicted = _clock.value.positionAt(now)
         if (abs(clampedPos - predicted) > 180L || _clock.value.durationMs != dur || _clock.value.isPlaying != s.isPlaying) {
@@ -379,8 +381,8 @@ class PlaybackStore(
     fun reconcileClock(actualPositionMs: Long, actualDurationMs: Long? = null, isPlaying: Boolean? = null) {
         val now = clockMs()
         _state.update { s ->
-            val dur = (actualDurationMs?.takeIf { it > 0L } ?: s.durationMs).coerceAtLeast(1L)
-            val clampedPos = actualPositionMs.coerceIn(0L, dur)
+            val dur = (actualDurationMs?.takeIf { it > 0L } ?: s.durationMs).coerceAtLeast(0L)
+            val clampedPos = actualPositionMs.coerceIn(0L, dur.takeIf { it > 0L } ?: Long.MAX_VALUE)
             val pending = s.pendingSeekTargetMs
             val resolvedPending: Long? = if (pending != null) {
                 val matched = abs(clampedPos - pending) <= 600L
@@ -426,13 +428,13 @@ class PlaybackStore(
     fun cyclePlayMode(): PlayMode {
         var next = PlayMode.Sequential
         _state.update { s ->
-            next = TfCoreBridge.queueRule(5, 0, 0, s.playMode.coreValue, flags = 1)?.let { value ->
+            next = TfCoreBridge.queueRule(5, 0, 0, s.playMode.coreValue)?.let { value ->
                 PlayMode.entries.first { it.coreValue == value }
             } ?: when (s.playMode) {
                 PlayMode.Sequential -> PlayMode.Loop
-                PlayMode.Loop -> PlayMode.RepeatOne
-                PlayMode.RepeatOne -> PlayMode.Shuffle
-                PlayMode.Shuffle -> PlayMode.Sequential
+                PlayMode.Loop -> PlayMode.Shuffle
+                PlayMode.Shuffle -> PlayMode.RepeatOne
+                PlayMode.RepeatOne -> PlayMode.Sequential
             }
             s.copy(playMode = next)
         }
@@ -440,32 +442,37 @@ class PlaybackStore(
     }
 
     /**
-     * 计算下一曲索引。
-     * - `autoAdvance = true`（自然播完）时，`Sequential` 播到队尾返回 -1 表示停止；
-     * - `autoAdvance = false`（用户主动点下一首）时，`Sequential` 循环回队首。
+     * 同网页、音箱：随机是把列表真打乱。打开时当前这首排第一、其余随机，关掉时回到打乱前的顺序；
+     * 「接下来」看到的就是真正要放的顺序。
      */
+    fun arrange(shuffle: Boolean) = synchronized(queueLock) {
+        queueCommand("arrange") { put("shuffle", shuffle) }?.let(::applyOrder)
+    }
+
+    private fun applyOrder(change: TfCoreBridge.QueueChange) {
+        if (change.order.isEmpty()) return
+        _state.update { s ->
+            if (change.order.size != s.queue.size) return@update s
+            s.copy(queue = change.order.map(s.queue::get), currentIndex = change.current.coerceIn(0, s.queue.lastIndex))
+        }
+    }
+
     fun computeNextIndex(autoAdvance: Boolean = false): Int = synchronized(queueLock) {
         val s = _state.value
-        if (s.queue.isEmpty()) return@synchronized 0
-        val policy = if (autoAdvance) 4 else 7
+        if (s.queue.isEmpty()) return@synchronized -1
+        val policy = if (autoAdvance) 0 else 1
         queueCommand("navigate") {
             put("previous", false)
             put("mode", s.playMode.coreValue)
             put("flags", policy)
-        }?.let { return@synchronized it.position }
+        }?.let { applyOrder(it); return@synchronized it.position }
         when (s.playMode) {
-            PlayMode.RepeatOne -> s.currentIndex
-            PlayMode.Shuffle -> {
-                if (s.queue.size == 1) 0
-                else {
-                    val candidates = s.queue.indices.filter { it != s.currentIndex }
-                    candidates.random()
-                }
-            }
+            PlayMode.RepeatOne -> if (autoAdvance) s.currentIndex else (s.currentIndex + 1) % s.queue.size
+            PlayMode.Shuffle -> (s.currentIndex + 1) % s.queue.size // 列表已真打乱，按列表往下
             PlayMode.Loop -> (s.currentIndex + 1) % s.queue.size
             PlayMode.Sequential -> {
                 if (s.currentIndex + 1 < s.queue.size) s.currentIndex + 1
-                else if (autoAdvance) -1 else 0
+                else -1
             }
         }
     }

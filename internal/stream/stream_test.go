@@ -2,6 +2,7 @@ package stream
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestToneIsServedAndFetchRecorded(t *testing.T) {
@@ -201,5 +203,66 @@ func TestFailedSourceSaysWhyWithoutTheAddress(t *testing.T) {
 	}
 	if got := withoutAddress(errors.New("飞牛音乐返回 HTTP 404 from https://nas.example.com/x")); got != "飞牛音乐返回 HTTP 404 from …" {
 		t.Fatal(got)
+	}
+}
+
+// A song that played through and is asked for from the start again is held back: the next one is
+// put on meanwhile. Release lets it through; a speaker that moved on gets nothing.
+func TestReplayIsHeldUntilReleased(t *testing.T) {
+	s := New("http://nas:18561/", t.TempDir())
+	h, err := s.Tone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.HoldReplays()
+	path := strings.TrimPrefix(h.URL, "http://nas:18561")
+	s.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+	h.mu.Lock()
+	h.first.At = h.first.At.Add(-ToneLength)
+	h.mu.Unlock()
+
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil)); close(done) }()
+	<-h.Restarted()
+	select {
+	case <-done:
+		t.Fatal("replay served at once")
+	case <-time.After(80 * time.Millisecond):
+	}
+	h.Release()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("release did not let it through")
+	}
+	if !strings.HasPrefix(rec.Body.String(), "RIFF") {
+		t.Fatal("released replay got no audio")
+	}
+
+	// Once more, and the speaker hangs up: nothing is written.
+	h2, _ := s.Tone()
+	h2.HoldReplays()
+	p2 := strings.TrimPrefix(h2.URL, "http://nas:18561")
+	s.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, p2, nil))
+	h2.mu.Lock()
+	h2.first.At = h2.first.At.Add(-ToneLength)
+	h2.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	rec2 := httptest.NewRecorder()
+	done2 := make(chan struct{})
+	go func() {
+		s.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, p2, nil).WithContext(ctx))
+		close(done2)
+	}()
+	<-h2.Restarted()
+	cancel()
+	select {
+	case <-done2:
+	case <-time.After(2 * time.Second):
+		t.Fatal("hung up request still waiting")
+	}
+	if rec2.Body.Len() != 0 {
+		t.Fatal("bytes written after the speaker moved on")
 	}
 }

@@ -18,6 +18,7 @@ public sealed partial class MiniPlayerWindow : Window
 {
     private readonly AppServices _services = AppServices.Instance;
     private readonly DispatcherTimer _syncTimer;
+    private readonly global::Windows.UI.ViewManagement.UISettings _ui = new();
     private string? _lastTrackId;
     private bool _isPinned = true;
     private DateTimeOffset _volumeToastUntilUtc = DateTimeOffset.MinValue;
@@ -59,8 +60,8 @@ public sealed partial class MiniPlayerWindow : Window
         var targetTheme = p.IsDark ? ElementTheme.Dark : ElementTheme.Light;
         if (RootGrid.RequestedTheme != targetTheme) RootGrid.RequestedTheme = targetTheme;
         ThemeManager.ApplyTitleBarButtonColors(appWindow, p);
-        try { SystemBackdrop = ThemeManager.CreateSystemBackdrop(tm.Backdrop); } catch { }
-        RootGrid.Background = new SolidColorBrush(tm.GetShellSurfaceColor());
+        try { SystemBackdrop = ThemeManager.CreateSystemBackdrop(tm.Backdrop); } catch { SystemBackdrop = null; }
+        RootGrid.Background = new SolidColorBrush(SystemBackdrop is null ? p.Bg : tm.GetShellSurfaceColor());
         UpdateAmbientGlow(_services.PlaybackStore.CurrentTrack);
         UpdatePinVisual();
     }
@@ -77,7 +78,7 @@ public sealed partial class MiniPlayerWindow : Window
             accent = Color.FromArgb(255, r, g, b);
         }
 
-        var alpha = p.IsDark ? (byte)54 : (byte)32;
+        var alpha = p.IsDark ? (byte)24 : (byte)15;
         AmbientGlowLayer.Background = new LinearGradientBrush
         {
             StartPoint = new Point(0, 0.2),
@@ -94,8 +95,8 @@ public sealed partial class MiniPlayerWindow : Window
     private void UpdatePinVisual()
     {
         var p = _services.ThemeManager.CurrentPalette;
+        PinIcon.SetActive(_isPinned);
         PinIcon.Foreground = new SolidColorBrush(_isPinned ? p.Stone : p.Ink3);
-        ToolTipService.SetToolTip(PinBtn, _isPinned ? "窗口置顶：开（点击取消置顶）" : "窗口置顶：关（点击置顶）");
     }
 
     private void ConfigureChrome()
@@ -122,6 +123,12 @@ public sealed partial class MiniPlayerWindow : Window
 
     private void RefreshUi()
     {
+        static void SetInk(TextBlock text, Color color)
+        {
+            if (text.Foreground is not SolidColorBrush current || current.Color != color)
+                text.Foreground = new SolidColorBrush(color);
+        }
+
         var store = _services.PlaybackStore;
         var track = store.CurrentTrack;
         var p = _services.ThemeManager.CurrentPalette;
@@ -135,44 +142,44 @@ public sealed partial class MiniPlayerWindow : Window
                 UpdateAmbientGlow(track);
             }
             TitleText.Text = track.Title;
-            MiniFavIcon.Glyph = track.IsFavorite ? "\uEB52" : "\uEB51";
         }
 
-        PlayPauseIcon.IsPlaying = store.IsPlaying;
+        MiniFavIcon.SetActive(track?.IsFavorite == true);
+        PlayPauseIcon.SetActive(store.IsPlaying);
 
         var doc = store.CurrentLyrics;
         if (doc is not null && store.ActiveLyricLineIndex >= 0 && store.ActiveLyricLineIndex < doc.Lines.Count)
         {
             SublineText.Text = doc.Lines[store.ActiveLyricLineIndex].Text;
-            SublineText.Foreground = new SolidColorBrush(p.Stone);
+            SetInk(SublineText, p.StoneHi);
         }
         else if (track is not null)
         {
-            var spec = track.SampleRateHz > 0 ? $"{track.Format.ToUpperInvariant()} {track.SampleRateHz / 1000}k" : track.Format.ToUpperInvariant();
+            var spec = track.QualityBadge;
             SublineText.Text = doc?.IsInstrumental == true
                 ? $"{track.ArtistName} · 纯音乐 · {spec}"
                 : $"{track.ArtistName} · {spec}";
-            SublineText.Foreground = new SolidColorBrush(p.Ink2);
+            SetInk(SublineText, p.Ink2);
         }
 
         var lyricsOn = _services.DesktopLyricsWindow?.IsVisible == true;
-        LyricsBtnText.Foreground = new SolidColorBrush(lyricsOn ? p.Stone : p.Ink2);
+        SetInk(LyricsBtnText, lyricsOn ? p.StoneHi : p.Ink2);
 
         if (DateTimeOffset.UtcNow < _volumeToastUntilUtc)
         {
             TimeOrVolText.Text = $"音量 {(int)Math.Round(store.Volume * 100)}%";
-            TimeOrVolText.Foreground = new SolidColorBrush(p.Stone);
+            SetInk(TimeOrVolText, p.StoneHi);
         }
         else
         {
             var cur = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DisplayedPositionSeconds));
             var dur = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DurationSeconds));
             TimeOrVolText.Text = store.IsSwitchingTrack ? "正在换歌…" : $"{cur} / {dur}";
-            TimeOrVolText.Foreground = new SolidColorBrush(p.Ink3);
+            SetInk(TimeOrVolText, p.Ink3);
         }
 
         // 实时 FFT 4 柱微音浪（复用带阻尼平滑的 SpectrumReader）
-        if (store.IsPlaying)
+        if (store.IsPlaying && _ui.AnimationsEnabled)
         {
             _services.SpectrumReader.SampleFrame(0.06f);
             var bands = _services.SpectrumReader.SmoothedBands;

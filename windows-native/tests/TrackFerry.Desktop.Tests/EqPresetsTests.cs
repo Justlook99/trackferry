@@ -31,13 +31,15 @@ public sealed class EqPresetsTests
     }
 
     [Fact]
-    public void AutoPreamp_FollowsAndroidFormula()
+    public void AutoPreamp_FollowsSummedResponseLikeNativeEngine()
     {
+        // 参考值来自原生引擎 tf_dsp::auto_preamp_db，三端必须一致
         var bass = EqSettings.Flat.WithPreset(EqPresets.GetById("bass"));
-        // 最大提升 6.5 + 低音增强 0.55×2 = 7.6
-        Assert.Equal(-7.6f, bass.EffectivePreampDb, 3);
+        Assert.InRange(bass.EffectivePreampDb, -11.6529f, -11.6329f);
+        var electronic = EqSettings.Flat.WithPreset(EqPresets.GetById("electronic"));
+        Assert.InRange(electronic.EffectivePreampDb, -7.7006f, -7.6806f);
         Assert.Equal(0f, EqSettings.Flat.EffectivePreampDb);
-        Assert.Equal(-15f, (bass with { PreampDb = -12f }).EffectivePreampDb);
+        Assert.InRange((bass with { PreampDb = -12f }).EffectivePreampDb, -23.66f, -23.63f);
         Assert.Equal(-12f, (bass with { PreampDb = -12f, AutoPreamp = false }).EffectivePreampDb);
     }
 

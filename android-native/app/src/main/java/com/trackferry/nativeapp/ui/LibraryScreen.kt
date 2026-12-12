@@ -84,6 +84,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.R
+import com.trackferry.nativeapp.core.ListRules
 import com.trackferry.nativeapp.core.PinyinSearch
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LiquidGlassSurface
@@ -343,8 +344,8 @@ fun LibraryScreen(
                         onOpenOutputSheet = onOpenOutputSheet,
                         onBack = { route = LibraryRoute.PlaylistsCatalog },
                         onPlayTracks = { list, idx -> onPlayQueue(list, idx) },
-                        onSyncNow = { actions?.syncNeteasePlaylist(ne.id) ?: Result.success(Unit) },
-                        onUnfollow = { actions?.unfollowNeteasePlaylist(ne.id) },
+                        onSyncNow = { actions?.syncNeteasePlaylist(ne.id) ?: Result.failure(IllegalStateException("未连接服务器")) },
+                        onUnfollow = { actions?.unfollowNeteasePlaylist(ne.id) ?: Result.failure(IllegalStateException("未连接服务器")) },
                         onOpenSearch = { onOpenSearch("") },
                     )
                 } else {
@@ -371,7 +372,7 @@ fun LibraryScreen(
                     onBack = { leaveOnlineShelf(r) },
                     onPlayTracks = { list, idx -> onPlayQueue(list, idx) },
                     onSyncNow = { Result.success(Unit) },
-                    onUnfollow = {},
+                    onUnfollow = { Result.failure(UnsupportedOperationException()) },
                     onOpenSearch = { onOpenSearch("") },
                     online = sh,
                     onlineBackLabel = r.parent?.name ?: "搜索",
@@ -380,11 +381,25 @@ fun LibraryScreen(
             }
 
             LibraryRoute.Favorites -> {
-                val favs = remember(library.tracks, library.catalogRevision) {
-                    mirrorRepository?.favoriteTracks() ?: library.tracks.filter { it.isFavorite }
+                var favs by remember(mirrorRepository) { mutableStateOf(library.tracks.filter { it.isFavorite }) }
+                var favoriteStatus by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(library.tracks, library.catalogRevision, mirrorRepository) {
+                    if (mirrorRepository == null) {
+                        favs = library.tracks.filter { it.isFavorite }
+                        return@LaunchedEffect
+                    }
+                    favoriteStatus = "正在读取收藏…"
+                    mirrorRepository.readFavorites().onSuccess {
+                        favs = it.tracks
+                        favoriteStatus = null
+                    }.onFailure {
+                        favs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { mirrorRepository.favoriteTracks().orEmpty() }
+                        favoriteStatus = "收藏读取失败，仅显示本地曲库中的收藏"
+                    }
                 }
                 FavoritesDetailScreen(
                     tracks = favs,
+                    status = favoriteStatus,
                     fallbackArtwork = library.tracks.firstOrNull()?.artwork
                         ?: ArtworkPalette(Color(0xFF3E2628), Color(0xFF1F1619), Color(0xFFEC6A5C)),
                     currentTrackId = currentTrackId,
@@ -524,10 +539,35 @@ private fun LibraryHomeContent(
         val (loaded, _) = loadMissingTracks(app)
         missingCount = loaded.size
     }
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp
-    val favorites = remember(library.tracks, library.catalogRevision) {
-        if (library.trackCount != null) app?.networkRepository?.favoriteTracks(12).orEmpty()
-        else library.tracks.filter { it.isFavorite }
+    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
+    var favorites by remember(mirrorRepository) { mutableStateOf(library.tracks.filter { it.isFavorite }) }
+    var favoriteTotal by remember(mirrorRepository) { mutableStateOf<Int?>(null) }
+    val favoriteScope = rememberCoroutineScope()
+    LaunchedEffect(mirrorRepository, library.tracks, library.catalogRevision, isLive) {
+        if (mirrorRepository == null) {
+            favorites = library.tracks.filter { it.isFavorite }
+            favoriteTotal = favorites.size
+        } else {
+            mirrorRepository.readFavorites(12).onSuccess {
+                favorites = it.tracks
+                favoriteTotal = it.total
+            }.onFailure {
+                favorites = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { mirrorRepository.favoriteTracks(12).orEmpty() }
+                favoriteTotal = null
+            }
+        }
+    }
+    fun playFavorites(index: Int) {
+        val selected = favorites.getOrNull(index) ?: return
+        favoriteScope.launch {
+            val all = if (mirrorRepository == null || favoriteTotal == favorites.size) favorites
+                else mirrorRepository.readFavorites().getOrNull()?.tracks
+                    ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { mirrorRepository.favoriteTracks().orEmpty() }
+            val playable = all.filterNot { it.sourceKey == "missing" }
+            val start = playable.indexOfFirst { it.id == selected.id }
+            if (start >= 0) onPlayQueue(playable, start)
+            else app?.playbackStore?.setErrorMessage("这首歌暂时无法播放")
+        }
     }
     var drawRequest by remember { mutableStateOf(0) }
     var shelf by remember(mirrorRepository) { mutableStateOf<NetworkRepository.LibraryShelf?>(null) }
@@ -791,7 +831,7 @@ private fun LibraryHomeContent(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = favorites.size.toString(),
+                            text = favoriteTotal?.toString() ?: "离线",
                             color = palette.ink3,
                             fontSize = DesignTokens.TypeSize.dockLabelLineHeight,
                         )
@@ -803,7 +843,7 @@ private fun LibraryHomeContent(
                                 .height(DesignTokens.Layout.sheetHandleWidthDp - DesignTokens.Layout.dockCapsulePaddingDp / 2)
                                 .clip(CircleShape)
                                 .background(palette.ink.copy(alpha = if (palette.isDark) 0.15f else 0.10f))
-                                .clickable { onPlayQueue(favorites, 0) }
+                                .clickable { playFavorites(favorites.indexOfFirst { it.sourceKey != "missing" }) }
                                 .padding(horizontal = DesignTokens.Layout.gutterDp - DesignTokens.Layout.dockCapsulePaddingDp / 2),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
@@ -843,7 +883,7 @@ private fun LibraryHomeContent(
                                     track = track,
                                     isPlayingCurrent = track.id == currentTrackId,
                                     showDivider = localIdx < pageTracks.lastIndex,
-                                    onClick = { onPlayQueue(favorites, globalIdx) },
+                                    onClick = { playFavorites(globalIdx) },
                                     onToggleFavorite = { onToggleFavorite(track.id) },
                                     onOpenMenu = { onOpenTrackMenu(track) },
                                 )
@@ -1176,7 +1216,7 @@ internal class AllSongsState {
 
     private companion object {
         /** 手机一屏放不下 50 首，一页 20 首，翻页按钮离得近。 */
-        const val PAGE_SIZE = 20
+        const val PAGE_SIZE = ListRules.LIBRARY_PAGE
     }
 
     /** 从最近一个已知页往后走到 goal；返回实际到达的页和这一页的歌。 */
@@ -1973,7 +2013,7 @@ fun TrackListRow(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "${track.artist} · ${formatDuration(track.durationMs)}",
+                text = if (track.durationMs > 0L) "${track.artist} · ${formatDuration(track.durationMs)}" else track.artist,
                 color = palette.ink2,
                 fontSize = DesignTokens.TypeSize.caption,
                 maxLines = 1,

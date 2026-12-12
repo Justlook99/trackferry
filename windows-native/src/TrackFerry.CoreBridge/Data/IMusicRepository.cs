@@ -29,6 +29,8 @@ public interface IMusicRepository
     Task AddTrackToPlaylistAsync(string playlistId, string trackId, CancellationToken ct = default);
     Task ReorderPlaylistTrackAsync(string playlistId, int oldIndex, int newIndex, CancellationToken ct = default);
     Task SavePlaylistProgressAsync(string playlistId, string trackId, TimeSpan position, CancellationToken ct = default);
+    Task ReportPlaylistProgressAsync(string playlistId, string trackId, TimeSpan position, long sessionMs, long sampledMs, bool finished, CancellationToken ct = default)
+        => SavePlaylistProgressAsync(playlistId, trackId, position, ct);
 
     Task<bool> ToggleFavoriteAsync(string trackId, CancellationToken ct = default);
 
@@ -61,6 +63,23 @@ public interface IMusicRepository
 
     Task<IReadOnlyList<DownloadTaskItem>> GetDownloadTasksAsync(CancellationToken ct = default);
     Task<DownloadTaskItem> EnqueueDownloadAsync(TrackItem track, AudioQuality quality, CancellationToken ct = default);
+
+    async Task<string> DownloadSelectionAsync(IReadOnlyList<TrackItem> tracks, CancellationToken ct = default)
+    {
+        var completed = 0;
+        var pending = 0;
+        foreach (var track in tracks)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (track.IsMissing) continue;
+            var task = await EnqueueDownloadAsync(track, AudioQuality.Original, ct).ConfigureAwait(false);
+            if (task.Status == "Completed") completed++;
+            else if (!task.Status.StartsWith("Failed", StringComparison.OrdinalIgnoreCase)) pending++;
+        }
+        var failed = tracks.Count - completed - pending;
+        return $"已缓存 {completed} 首" + (pending > 0 ? $"，等待下载 {pending} 首" : "") +
+            (failed > 0 ? $"，失败或不可用 {failed} 首" : "");
+    }
     Task<CachePoolStatus> GetCachePoolStatusAsync(CancellationToken ct = default);
     Task UpdateCachePolicyAsync(long limitBytes, bool wifiOnlyLossless, CancellationToken ct = default);
     Task ClearCachePoolAsync(CancellationToken ct = default);

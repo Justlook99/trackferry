@@ -22,6 +22,7 @@ import (
 	"trackferry/internal/lists"
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
+	"trackferry/internal/tv"
 )
 
 func setupAdminUser(t *testing.T, s *Server, password string) {
@@ -429,6 +430,15 @@ func TestClientV1MultiUserAuthAndPairing(t *testing.T) {
 	}
 	if u, _ := me["user"].(map[string]any); u["role"] != "member" || u["name"] != "孩子" {
 		t.Fatalf("client me user mismatch: %v", me)
+	}
+	s.Remote = tv.NewRemote()
+	s.Remote.Sync("tv-member-1", tv.Heartbeat{Epoch: "member-test", Sequence: 1, Playback: tv.Playback{Phase: "idle"}})
+	if w, _ := doJSONReq(t, h, http.MethodGet, "/api/client/v1/outputs/tv-member-1/snapshot", nil, nil, kidTok); w.Code != http.StatusOK {
+		t.Fatalf("member client TV snapshot: %d %s", w.Code, w.Body.String())
+	}
+	if w, _ := doJSONReq(t, h, http.MethodPost, "/api/client/v1/outputs/tv-member-1/commands",
+		map[string]any{"action": "pause"}, nil, kidTok); w.Code != http.StatusAccepted {
+		t.Fatalf("member client TV command: %d %s", w.Code, w.Body.String())
 	}
 
 	// 管理员也有一台设备

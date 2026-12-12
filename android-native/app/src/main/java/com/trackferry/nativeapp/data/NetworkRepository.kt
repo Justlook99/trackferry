@@ -36,7 +36,6 @@ import com.trackferry.nativeapp.network.RouteSelector
 import com.trackferry.nativeapp.network.SongTech
 import com.trackferry.nativeapp.network.SpeakerControlState
 import com.trackferry.nativeapp.network.SpeakerHandoffSnapshot
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,7 +54,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantReadWriteLock
@@ -193,6 +191,32 @@ class NetworkRepository(
     internal fun favoriteTracks(limit: Int = 0): List<Track>? =
         (mirrorQuery(JSONObject().put("op", "favorites").put("limit", limit)) as? JSONArray)
             ?.let { mirrorRows(it, ::mirrorTrack) }
+
+    private val favoriteWrites = Mutex()
+    private val onlineFavorites = ConcurrentHashMap<String, Track>()
+    internal var onFavoriteConfirmed: (String, Boolean) -> Unit = { _, _ -> }
+    internal var onWriteError: (String) -> Unit = {}
+
+    internal suspend fun readFavorites(limit: Int = 0): Result<ClientApiService.FavoritePage> = withContext(Dispatchers.IO) {
+        val generation = syncGeneration.get()
+        val (baseUrl, token) = resolveConnection()
+            ?: return@withContext Result.failure(IllegalStateException("离线，仅显示本地收藏"))
+        val tracks = mutableListOf<Track>()
+        var total: Int
+        do {
+            val page = apiService.getFavorites(baseUrl, token, tracks.size,
+                if (limit == 0) 200 else minOf(200, limit - tracks.size), qualityKey = activeQualityKey())
+                .getOrElse { return@withContext Result.failure(it) }
+            if (generation != syncGeneration.get()) return@withContext Result.failure(IllegalStateException("服务端已切换"))
+            total = page.total
+            if (page.tracks.isEmpty() && tracks.size < total)
+                return@withContext Result.failure(IllegalStateException("收藏清单不完整"))
+            tracks.addAll(page.tracks)
+        } while (tracks.size < total && (limit == 0 || tracks.size < limit))
+        if (limit == 0) onlineFavorites.clear()
+        tracks.filter { it.id.toLongOrNull() == null }.forEach { onlineFavorites[it.id] = it }
+        Result.success(ClientApiService.FavoritePage(tracks, total))
+    }
 
     internal data class LibraryShelf(val tracks: List<Track>, val albums: List<Album>)
 
@@ -347,8 +371,6 @@ class NetworkRepository(
     private val searchCache = ConcurrentHashMap<String, List<Track>>()
     private val playlistTracksCache = ConcurrentHashMap<String, List<Track>>()
     private val playlistEntryRefMap = ConcurrentHashMap<String, String>()
-    private val pendingPlaylistCreates = ConcurrentHashMap<String, CompletableDeferred<String>>()
-    private val tempToRealPlaylistId = ConcurrentHashMap<String, String>()
     private val inflightLyrics = ConcurrentHashMap.newKeySet<String>()
     private val inflightComments = ConcurrentHashMap.newKeySet<String>()
     private val inflightCharts = ConcurrentHashMap.newKeySet<String>()
@@ -403,7 +425,8 @@ class NetworkRepository(
     override fun getTrack(trackId: String): Track? {
         return _library.value.tracks.firstOrNull { it.id == trackId }
             ?: (mirrorQuery(JSONObject().put("op", "track").put("id", trackId)) as? JSONObject)?.let(::mirrorTrack)
-            ?: playlistTracksCache.values.flatten().firstOrNull { it.id == trackId }
+            ?: onlineFavorites[trackId]
+            ?: playlistTracksCache.values.asSequence().flatten().firstOrNull { it.id == trackId }
             ?: searchCache.values.flatten().firstOrNull { it.id == trackId }
             ?: chartsCache.values.flatten().flatMap { it.items }.map { it.track }.firstOrNull { it.id == trackId }
     }
@@ -548,293 +571,193 @@ class NetworkRepository(
     }
 
     private fun writeFavorite(trackId: String, targetTrack: Track?, nextFav: Boolean) {
-        _library.update { snap ->
-            snap.copy(
-                tracks = snap.tracks.map { t ->
-                    if (t.id == trackId) {
-                        t.copy(isFavorite = nextFav)
-                    } else t
+        val generation = syncGeneration.get()
+        scope.launch(Dispatchers.IO) {
+            favoriteWrites.withLock {
+                if (generation != syncGeneration.get()) return@launch
+                val (baseUrl, token) = resolveConnection() ?: return@launch onWriteError("未连接服务器，收藏未修改")
+                val numericId = trackId.toLongOrNull()
+                val key = if (numericId == null) trackId.removePrefix("online:") else null
+                val result = if (nextFav) apiService.addFavorite(baseUrl, token, numericId, key, targetTrack?.title, targetTrack?.artist)
+                    else apiService.removeFavorite(baseUrl, token, numericId, key)
+                if (generation != syncGeneration.get()) return@launch
+                result.getOrElse {
+                    onWriteError(it.message ?: "收藏未确认，请刷新")
+                    _library.update { snapshot -> snapshot.copy(catalogRevision = snapshot.catalogRevision + 1) }
+                    return@launch
                 }
-            )
-        }
-        persistMirrorAsync()
-        scope.launch {
-            val handle = sqliteMirror
-            if (handle != 0L) syncMutex.withLock {
-                mirrorCall(handle, JSONObject().put("op", "set_favorite").put("id", trackId)
-                    .put("enabled", nextFav).toString())
-                _library.update { it.copy(catalogRevision = it.catalogRevision + 1) }
-            }
-            val (baseUrl, token) = resolveConnection() ?: return@launch
-            val numericId = trackId.toLongOrNull()
-            val onlineKey = if (numericId == null) trackId.removePrefix("online:") else null
-            if (nextFav) {
-                apiService.addFavorite(
-                    baseUrl = baseUrl,
-                    token = token,
-                    trackId = numericId,
-                    onlineKey = onlineKey,
-                    title = targetTrack?.title,
-                    artist = targetTrack?.artist,
-                )
-            } else {
-                apiService.removeFavorite(
-                    baseUrl = baseUrl,
-                    token = token,
-                    trackId = numericId,
-                    onlineKey = onlineKey,
-                )
-            }
-        }
-    }
-
-    override fun addTrackToPlaylist(playlistId: String, trackId: String) {
-        val track = getTrack(trackId)
-        val mappedId = tempToRealPlaylistId[playlistId]
-        if (track != null) {
-            listOfNotNull(playlistId, mappedId).distinct().forEach { key ->
-                playlistTracksCache.compute(key) { _, cur ->
-                    val existing = cur.orEmpty()
-                    if (existing.any { it.id == trackId }) existing else existing + track
-                }
-            }
-        }
-        _library.update { snap ->
-            snap.copy(
-                playlists = snap.playlists.map { pl ->
-                    if ((pl.id == playlistId || (mappedId != null && pl.id == mappedId)) && trackId !in pl.trackIds) {
-                        pl.copy(trackIds = pl.trackIds + trackId, trackCount = pl.trackCount + 1, updatedLabel = "刚刚添加")
-                    } else pl
-                }
-            )
-        }
-        persistMirrorAsync()
-        scope.launch {
-            val (baseUrl, token) = resolveConnection() ?: return@launch
-            val resolvedPlId = pendingPlaylistCreates[playlistId]?.await()
-                ?: tempToRealPlaylistId[playlistId]
-                ?: playlistId
-            if (resolvedPlId.isBlank() || resolvedPlId.startsWith("pl-local-")) return@launch
-            if (track != null && resolvedPlId != playlistId) {
-                playlistTracksCache.compute(resolvedPlId) { _, cur ->
-                    val existing = cur.orEmpty()
-                    if (existing.any { it.id == trackId }) existing else existing + track
-                }
-            }
-            val songObj = JSONObject().apply {
-                val numId = trackId.toLongOrNull()
-                if (numId != null && numId > 0L) {
-                    put("track_id", numId)
-                } else {
-                    val key = trackId.removePrefix("online:").let { raw ->
-                        if (raw.contains(':')) raw else "${track?.sourceKey ?: "online"}:$raw"
+                syncMutex.withLock {
+                    if (generation != syncGeneration.get()) return@launch
+                    if (sqliteMirror != 0L && numericId != null) {
+                        mirrorCall(sqliteMirror, JSONObject().put("op", "set_favorite").put("id", trackId)
+                            .put("enabled", nextFav).toString())
                     }
-                    put("key", key)
-                }
-                if (track != null) {
-                    put("title", track.title)
-                    put("artist", track.artist)
-                    if (track.album.isNotBlank()) put("album", track.album)
-                    if (track.durationMs > 0L) put("duration_ms", track.durationMs)
+                    if (numericId == null && targetTrack != null) {
+                        if (nextFav) onlineFavorites[trackId] = targetTrack.copy(isFavorite = true)
+                        else onlineFavorites.remove(trackId)
+                    }
+                    _library.update { snap -> snap.copy(
+                        tracks = snap.tracks.map { if (it.id == trackId) it.copy(isFavorite = nextFav) else it },
+                        catalogRevision = snap.catalogRevision + 1,
+                    ) }
+                    onFavoriteConfirmed(trackId, nextFav)
+                    persistMirrorAsync()
                 }
             }
-            val body = JSONObject()
-                .put("ids", JSONArray().put(resolvedPlId))
-                .put("song", songObj)
-            postAdminJson(baseUrl, token, "POST", "/api/lists/playlist-writes", body)
         }
     }
 
-    override fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
-        val track = getTrack(trackId)
-        val mappedId = tempToRealPlaylistId[playlistId]
-        listOfNotNull(playlistId, mappedId).distinct().forEach { key ->
-            playlistTracksCache.computeIfPresent(key) { _, cur ->
-                cur.filterNot { it.id == trackId }
+    override suspend fun addTrackToPlaylist(playlistId: String, trackId: String) {
+        val track = withContext(Dispatchers.IO) { getTrack(trackId) }
+        val song = JSONObject().apply {
+            val number = trackId.toLongOrNull()
+            if (number != null) put("track_id", number)
+            else put("key", track?.let(::resolveOnlineKeyForTrack) ?: trackId.removePrefix("online:"))
+            track?.let {
+                put("title", it.title)
+                put("artist", it.artist)
             }
         }
-        _library.update { snap ->
-            snap.copy(
-                playlists = snap.playlists.map { pl ->
-                    if ((pl.id == playlistId || (mappedId != null && pl.id == mappedId)) && trackId in pl.trackIds) {
-                        pl.copy(trackIds = pl.trackIds.filterNot { it == trackId }, trackCount = (pl.trackCount - 1).coerceAtLeast(0), updatedLabel = "刚刚更新")
-                    } else pl
-                }
-            )
+        val body = JSONObject().put("ids", JSONArray().put(playlistId)).put("song", song)
+        val response = confirmedWrite("POST", "/api/lists/playlist-writes", body).getOrThrow()
+        val result = TfCoreBridge.writeOutcome(response, listOf(playlistId)) ?: error("未收到歌单写入结果")
+        check(result.getString("error").isBlank()) { result.getString("error") }
+        if (result.optInt("queued") > 0) {
+            onWriteError("正在转存，入库后自动加入歌单")
+            return
+        }
+        if (result.optInt("changed") > 0) {
+            if (track != null) playlistTracksCache.computeIfPresent(playlistId) { _, rows -> rows + track }
+            updatePlaylist(playlistId) { it.copy(trackIds = it.trackIds + trackId, trackCount = it.trackCount + 1) }
+        }
+    }
+
+    private fun updatePlaylist(id: String, change: (Playlist) -> Playlist) {
+        _library.update { snapshot ->
+            snapshot.copy(playlists = snapshot.playlists.map { if (it.id == id || it.guid == id) change(it) else it })
         }
         persistMirrorAsync()
-        scope.launch {
-            val (baseUrl, token) = resolveConnection() ?: return@launch
-            val resolvedPlId = pendingPlaylistCreates[playlistId]?.await()
-                ?: tempToRealPlaylistId[playlistId]
-                ?: playlistId
-            if (resolvedPlId.isBlank() || resolvedPlId.startsWith("pl-local-")) return@launch
-            val cachedRef = playlistEntryRefMap["$resolvedPlId|$trackId"]
-                ?: playlistEntryRefMap["$playlistId|$trackId"]
-            val ref = cachedRef ?: trackId.toLongOrNull()?.let { "lib:$it" } ?: "on:${trackId.removePrefix("online:")}"
-            val body = JSONObject().apply {
-                put("ref", ref)
-                if (track != null) {
-                    put("title", track.title)
-                    put("artist", track.artist)
-                }
-            }
-            postAdminJson(baseUrl, token, "DELETE", "/api/lists/${encodePathSegment(resolvedPlId)}/items", body)
+    }
+
+    override suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
+        val ref = playlistEntryRefMap["$playlistId|$trackId"] ?: error("未找到歌单条目标识，请刷新歌单")
+        val body = JSONObject().put("ref", ref)
+        val response = confirmedWrite("DELETE", "/api/lists/${encodePathSegment(playlistId)}/items", body).getOrThrow()
+        check(response.optBoolean("changed")) { "歌单已有变化，请刷新后再试" }
+        playlistTracksCache.computeIfPresent(playlistId) { _, rows ->
+            val index = rows.indexOfFirst { it.id == trackId }
+            if (index < 0) rows else rows.toMutableList().apply { removeAt(index) }
+        }
+        updatePlaylist(playlistId) {
+            it.copy(trackIds = it.trackIds - trackId, trackCount = (it.trackCount - 1).coerceAtLeast(0))
         }
     }
 
-    override fun createPlaylist(name: String, description: String): Playlist {
-        val trimmed = name.trim().ifBlank { "新建歌单" }
-        val tempId = "pl-local-${UUID.randomUUID().toString().take(8)}"
-        val createDeferred = CompletableDeferred<String>()
-        pendingPlaylistCreates[tempId] = createDeferred
+    override suspend fun createPlaylist(name: String, description: String): Playlist {
+        val trimmed = name.trim()
+        require(trimmed.isNotEmpty()) { "请输入歌单名" }
+        val response = confirmedWrite("POST", "/api/lists", JSONObject().put("name", trimmed)).getOrThrow()
+        val id = response.optString("guid").ifBlank { response.optString("id") }
+        check(id.isNotBlank()) { "未收到歌单编号，请刷新" }
         val playlist = Playlist(
-            id = tempId,
-            name = trimmed,
+            id = id,
+            name = response.optString("name", trimmed),
             description = "0 首曲目",
             trackIds = emptyList(),
-            artwork = ClientApiService.paletteForSeed(tempId + trimmed),
+            artwork = ClientApiService.paletteForSeed(id + trimmed),
             updatedLabel = "刚刚创建",
-            guid = tempId,
+            guid = id,
             isLocal = true,
         )
         _library.update { snap ->
-            snap.copy(playlists = listOf(playlist) + snap.playlists)
+            snap.copy(playlists = listOf(playlist) + snap.playlists.filterNot { it.id == id })
         }
         persistMirrorAsync()
-        scope.launch {
-            try {
-                val (baseUrl, token) = resolveConnection() ?: run {
-                    createDeferred.complete("")
-                    return@launch
-                }
-                val body = JSONObject().put("name", trimmed)
-                postAdminJson(baseUrl, token, "POST", "/api/lists", body).onSuccess { res ->
-                    val realId = res.optString("guid").ifBlank { res.optString("id") }
-                    if (realId.isNotBlank()) {
-                        tempToRealPlaylistId[tempId] = realId
-                        playlistTracksCache.remove(tempId)?.let { playlistTracksCache[realId] = it }
-                        createDeferred.complete(realId)
-                        _library.update { snap ->
-                            snap.copy(
-                                playlists = snap.playlists.map { pl ->
-                                    if (pl.id == tempId) pl.copy(id = realId, guid = realId, name = res.optString("name", trimmed)) else pl
-                                }
-                            )
-                        }
-                        persistMirrorAsync()
-                    } else {
-                        createDeferred.complete("")
-                    }
-                }.onFailure {
-                    createDeferred.complete("")
-                }
-            } finally {
-                pendingPlaylistCreates.remove(tempId)
-            }
-        }
         return playlist
     }
 
-    override fun renamePlaylist(playlistId: String, name: String) {
+    override suspend fun renamePlaylist(playlistId: String, name: String) {
         val trimmed = name.trim()
-        if (trimmed.isEmpty()) return
-        _library.update { snap ->
-            snap.copy(
-                playlists = snap.playlists.map { pl ->
-                    if (pl.id == playlistId) pl.copy(name = trimmed, updatedLabel = "刚刚重命名") else pl
-                }
-            )
-        }
-        persistMirrorAsync()
-        scope.launch {
-            val (baseUrl, token) = resolveConnection() ?: return@launch
-            postAdminJson(baseUrl, token, "PATCH", "/api/lists/${encodePathSegment(playlistId)}", JSONObject().put("name", trimmed))
-        }
+        require(trimmed.isNotEmpty()) { "请输入歌单名" }
+        confirmedWrite("PATCH", "/api/lists/${encodePathSegment(playlistId)}", JSONObject().put("name", trimmed)).getOrThrow()
+        updatePlaylist(playlistId) { it.copy(name = trimmed, updatedLabel = "刚刚重命名") }
     }
 
-    override fun deletePlaylist(playlistId: String) {
+    override suspend fun deletePlaylist(playlistId: String) {
+        confirmedWrite("DELETE", "/api/lists/${encodePathSegment(playlistId)}", null).getOrThrow()
+        playlistTracksCache.remove(playlistId)
+        playlistEntryRefMap.keys.removeAll { it.startsWith("$playlistId|") }
         _library.update { snap ->
             snap.copy(playlists = snap.playlists.filterNot { it.id == playlistId })
         }
         persistMirrorAsync()
-        scope.launch {
-            val (baseUrl, token) = resolveConnection() ?: return@launch
-            postAdminJson(baseUrl, token, "DELETE", "/api/lists/${encodePathSegment(playlistId)}", null)
-        }
     }
 
-    override fun followNeteasePlaylist(linkOrId: String?, liked: Boolean): Result<NeteasePlaylist> {
+    private suspend fun confirmedWrite(method: String, path: String, body: JSONObject?): Result<JSONObject> =
+        withContext(Dispatchers.IO) {
+            val generation = syncGeneration.get()
+            val (baseUrl, token) = resolveConnection()
+                ?: return@withContext Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
+            postAdminJson(baseUrl, token, method, path, body).mapCatching { response ->
+                check(generation == syncGeneration.get()) { "服务端已切换" }
+                response
+            }
+        }
+
+    override suspend fun followNeteasePlaylist(linkOrId: String?, liked: Boolean): Result<NeteasePlaylist> {
         val key = if (liked) "liked" else linkOrId?.trim().orEmpty()
         if (key.isEmpty()) return Result.failure(IllegalArgumentException("请输入网易云歌单的分享链接或 ID"))
         val snap = _library.value
         val existing = snap.neteasePlaylists.firstOrNull { (liked && it.liked) || it.id.endsWith(":$key") }
         if (existing != null) return Result.success(existing)
-        val tempId = "mirror:ne:$key"
+        val body = if (liked) JSONObject().put("liked", true) else JSONObject().put("link", key)
+        val response = confirmedWrite("POST", "/api/lists/netease", body).getOrElse { return Result.failure(it) }
+        val list = response.optJSONObject("list") ?: response
+        val id = list.optString("guid").ifBlank { list.optString("id") }
+        if (id.isBlank()) return Result.failure(IllegalStateException("未收到歌单编号"))
         val created = NeteasePlaylist(
-            id = tempId,
-            name = if (liked) "我喜欢的音乐" else "网易云歌单 ${key.takeLast(6)}",
-            trackCount = 0,
+            id = id,
+            name = list.optString("name", "网易云歌单"),
+            trackCount = list.optInt("trackCount"),
             liked = liked,
-            syncedAtMs = System.currentTimeMillis(),
-            artwork = ClientApiService.paletteForSeed("ne-$key"),
+            syncedAtMs = list.optLong("synced_ms"),
+            artwork = ClientApiService.paletteForSeed(id),
             entries = emptyList(),
             summary = SyncedPlaylistSummary(),
         )
         _library.update { current ->
             current.copy(
-                neteasePlaylists = listOf(created) + current.neteasePlaylists,
+                neteasePlaylists = listOf(created) + current.neteasePlaylists.filterNot { it.id == id },
                 neteaseAccountPlaylists = current.neteaseAccountPlaylists.map { item ->
                     if ((liked && item.liked) || item.id == key) item.copy(followed = true) else item
                 },
             )
         }
-        scope.launch {
-            val (baseUrl, token) = resolveConnection() ?: return@launch
-            val body = if (liked) JSONObject().put("liked", true) else JSONObject().put("link", key)
-            postAdminJson(baseUrl, token, "POST", "/api/lists/netease", body).onSuccess { res ->
-                val listObj = res.optJSONObject("list") ?: res
-                val realId = listObj.optString("guid").ifBlank { listObj.optString("id") }.ifBlank { tempId }
-                val realName = listObj.optString("name").ifBlank { created.name }
-                val realTracks = listObj.optInt("trackCount", listObj.optInt("tracks", 0))
-                _library.update { cur ->
-                    cur.copy(
-                        neteasePlaylists = cur.neteasePlaylists.map { pl ->
-                            if (pl.id == tempId) pl.copy(id = realId, name = realName, trackCount = realTracks) else pl
-                        }
-                    )
-                }
-                _dataRevision.update { it + 1 }
-            }
-        }
+        _dataRevision.update { it + 1 }
         return Result.success(created)
     }
 
-    override fun syncNeteasePlaylist(id: String): Result<Unit> {
+    override suspend fun syncNeteasePlaylist(id: String): Result<Unit> {
+        val result = confirmedWrite("POST", "/api/lists/${encodePathSegment(id)}/sync", JSONObject()).mapCatching {
+            check(it.optString("guid") == id) { "服务端未确认这张歌单" }
+            check(it.optString("sync_error").isBlank()) { it.optString("sync_error") }
+            it
+        }
         _library.update { current ->
             current.copy(
                 neteasePlaylists = current.neteasePlaylists.map { pl ->
-                    if (pl.id == id) pl.copy(syncedAtMs = System.currentTimeMillis(), syncError = null) else pl
+                    if (pl.id != id) pl else result.fold(
+                        onSuccess = { pl.copy(syncedAtMs = it.optLong("synced_ms", pl.syncedAtMs), trackCount = it.optInt("trackCount", pl.trackCount), syncError = null) },
+                        onFailure = { pl.copy(syncError = it.message ?: "同步失败") },
+                    )
                 }
             )
         }
-        scope.launch {
-            val (baseUrl, token) = resolveConnection() ?: return@launch
-            postAdminJson(baseUrl, token, "POST", "/api/lists/${encodePathSegment(id)}/sync", JSONObject())
-                .onFailure { err ->
-                    _library.update { current ->
-                        current.copy(
-                            neteasePlaylists = current.neteasePlaylists.map { pl ->
-                                if (pl.id == id) pl.copy(syncError = err.message ?: "同步失败") else pl
-                            }
-                        )
-                    }
-                }
-        }
-        return Result.success(Unit)
+        return result.map { Unit }
     }
 
-    override fun unfollowNeteasePlaylist(id: String): Result<Unit> {
+    override suspend fun unfollowNeteasePlaylist(id: String): Result<Unit> {
+        confirmedWrite("DELETE", "/api/lists/${encodePathSegment(id)}", null).getOrElse { return Result.failure(it) }
         val rawKey = id.substringAfterLast(':')
         _library.update { current ->
             current.copy(
@@ -844,31 +767,30 @@ class NetworkRepository(
                 },
             )
         }
-        scope.launch {
-            val (baseUrl, token) = resolveConnection() ?: return@launch
-            postAdminJson(baseUrl, token, "DELETE", "/api/lists/${encodePathSegment(id)}", null)
-        }
         return Result.success(Unit)
     }
 
-    override fun saveChartAsPlaylist(platform: String, chartKey: String): Playlist? {
+    override suspend fun saveChartAsPlaylist(platform: String, chartKey: String): Playlist? {
         val boards = getCharts(platform)
         val board = boards.firstOrNull { it.key == chartKey || it.boardName == chartKey } ?: boards.firstOrNull()
         val tracks = board?.items?.map { it.track }.orEmpty()
         val platKey = platformKeyForApi(platform)
         val cKey = board?.key?.ifBlank { chartKey } ?: chartKey
-        val tempId = "pl-chart-${abs((platKey + cKey).hashCode())}-${System.currentTimeMillis() % 10000}"
+        val result = confirmedWrite("POST", "/api/charts/${encodePathSegment(platKey)}/${encodePathSegment(cKey)}/save", JSONObject()).getOrNull() ?: return null
+        val saved = result.optJSONObject("list") ?: result
+        val savedId = saved.optString("guid").ifBlank { saved.optString("id") }.ifBlank { return null }
         val playlist = Playlist(
-            id = tempId,
-            name = "${board?.platform ?: platform} · ${board?.boardName ?: chartKey}",
+            id = savedId,
+            guid = savedId,
+            name = saved.optString("name", "${board?.platform ?: platform} · ${board?.boardName ?: chartKey}"),
             description = "来自榜单收藏（${tracks.size} 首）",
             trackIds = tracks.map { it.id },
-            artwork = tracks.firstOrNull()?.artwork ?: ClientApiService.paletteForSeed(tempId),
+            artwork = tracks.firstOrNull()?.artwork ?: ClientApiService.paletteForSeed(savedId),
             updatedLabel = "刚刚转存",
-            trackCount = tracks.size,
+            trackCount = saved.optInt("trackCount", tracks.size),
         )
         if (tracks.isNotEmpty()) {
-            playlistTracksCache[tempId] = tracks
+            playlistTracksCache[savedId] = tracks
         }
         _library.update { snap ->
             snap.copy(
@@ -876,27 +798,6 @@ class NetworkRepository(
             )
         }
         persistMirrorAsync()
-        scope.launch {
-            val (baseUrl, token) = resolveConnection() ?: return@launch
-            postAdminJson(baseUrl, token, "POST", "/api/charts/${encodePathSegment(platKey)}/${encodePathSegment(cKey)}/save", JSONObject()).onSuccess { res ->
-                val listObj = res.optJSONObject("list") ?: res
-                val realId = listObj.optString("guid").ifBlank { listObj.optString("id") }.ifBlank { tempId }
-                val realName = listObj.optString("name").ifBlank { playlist.name }
-                val realCount = listObj.optInt("trackCount", playlist.trackCount)
-                if (realId != tempId) {
-                    tempToRealPlaylistId[tempId] = realId
-                    playlistTracksCache.remove(tempId)?.let { playlistTracksCache[realId] = it }
-                }
-                _library.update { snap ->
-                    snap.copy(
-                        playlists = snap.playlists.map { pl ->
-                            if (pl.id == tempId) pl.copy(id = realId, guid = realId, name = realName, trackCount = realCount) else pl
-                        }
-                    )
-                }
-                persistMirrorAsync()
-            }
-        }
         return playlist
     }
 
@@ -915,7 +816,16 @@ class NetworkRepository(
                 "DELETE" -> if (reqBody != null) builder.delete(reqBody) else builder.delete()
                 else -> builder.get()
             }
-            apiService.okHttpClient().newCall(builder.build()).execute().use { resp ->
+            val client = apiService.okHttpClient()
+            val timeout = when {
+                body?.optBoolean("wait_for_confirmation") == true -> 30L
+                path.endsWith("/sync") || path == "/api/lists/netease" -> 65L
+                else -> 0L
+            }
+            val transport = if (timeout > 0) client.newBuilder()
+                .readTimeout(timeout, java.util.concurrent.TimeUnit.SECONDS)
+                .callTimeout(timeout + 5, java.util.concurrent.TimeUnit.SECONDS).build() else client
+            transport.newCall(builder.build()).execute().use { resp ->
                 val text = resp.body?.string().orEmpty().trim()
                 if (!resp.isSuccessful) error(ClientApiService.extractErrorMessage(text, "HTTP ${resp.code}"))
                 if (text.isBlank()) JSONObject() else JSONObject(text)
@@ -954,10 +864,8 @@ class NetworkRepository(
         chartsCache.clear()
         searchCache.clear()
         playlistTracksCache.clear()
+        onlineFavorites.clear()
         playlistEntryRefMap.clear()
-        tempToRealPlaylistId.clear()
-        pendingPlaylistCreates.values.forEach { it.cancel() }
-        pendingPlaylistCreates.clear()
         inflightLyrics.clear()
         inflightComments.clear()
         inflightCharts.clear()
@@ -1104,7 +1012,8 @@ class NetworkRepository(
         postAdminJson(baseUrl, token, "GET", "/api/library/playlists?source=all", null).map { res ->
             val allPlaylists = ClientApiService.parsePlaylistsJson(res.toString(), baseUrl)
             android.util.Log.i("TfCore", "歌单已刷新：count=${allPlaylists.size}，rawKeys=${res.names()}")
-            if (gen == syncGeneration.get() && (allPlaylists.isNotEmpty() || _library.value.playlists.isEmpty())) {
+            if (gen == syncGeneration.get() && res.optJSONArray("playlists") != null &&
+                (allPlaylists.isNotEmpty() || res.optJSONArray("unavailable").let { it == null || it.length() == 0 })) {
                 val prevById = _library.value.playlists.associateBy { it.id }
                 val mergedPls = allPlaylists.map { pl ->
                     val prev = prevById[pl.id] ?: prevById[pl.guid]
@@ -1583,6 +1492,58 @@ class NetworkRepository(
         }
     }
 
+    data class TvSnapshot(
+        val device: String, val revision: String, val entry: String, val tracks: List<Track>,
+        val index: Int, val position: Long, val phase: String, val mode: String, val volume: Int?,
+        val list: String, val playlistId: String?, val drift: Boolean,
+    )
+
+    suspend fun tvSnapshot(id: String): Result<TvSnapshot> = withContext(Dispatchers.IO) {
+        val (base, token) = resolveConnection()
+            ?: return@withContext Result.failure(IllegalStateException("未连接服务器"))
+        postAdminJson(base, token, "GET", "/api/client/v1/outputs/${encodePathSegment(id)}/snapshot", null).mapCatching { response ->
+            val state = response.getJSONObject("playback")
+            val items = response.getJSONArray("items")
+            val quality = activeQualityKey()
+            val tracks = List(items.length()) { index ->
+                ClientApiService.parseTrackObject(items.getJSONObject(index), base, token, quality)
+            }
+            check(state.optInt("count") == tracks.size) { "正在等待电视同步队列" }
+            TvSnapshot(id, state.optString("revision"), state.optString("entry"), tracks, state.optInt("index"),
+                state.optLong("position_ms"), state.optString("phase"), state.optString("mode"),
+                state.optInt("volume", -1).takeIf { it in 0..100 }, state.optString("list"),
+                state.optString("playlist_id").ifBlank { null }, state.optBoolean("drift"))
+        }
+    }
+
+    suspend fun tvQueueCommand(snapshot: TvSnapshot, action: String, index: Int): Result<Unit> {
+        if (snapshot.revision.isBlank() || index !in snapshot.tracks.indices)
+            return Result.failure(IllegalStateException("队列已更新，请刷新"))
+        val body = JSONObject().put("action", action).put("index", index).put("revision", snapshot.revision)
+            .put("entry", snapshot.entry).put("wait_for_confirmation", true)
+        return confirmedWrite("POST", "/api/client/v1/outputs/${encodePathSegment(snapshot.device)}/commands", body)
+            .mapCatching { check(it.optBoolean("confirmed")) { "电视未确认操作" } }
+    }
+
+    suspend fun queueRemote(target: OutputTarget, track: Track, next: Boolean): Result<String> {
+        val tv = target.kind == OutputKind.Tv || target.kind == OutputKind.Cast
+        val body = TfCoreBridge.clientPolicy("queue_insert") {
+            put("tv", tv)
+            put("next", next)
+            put("id", if (isLibraryTrack(track)) track.id else resolveOnlineKeyForTrack(track))
+            put("title", track.title)
+            put("artist", track.artist)
+        } as? JSONObject ?: return Result.failure(IllegalStateException("无法生成队列操作"))
+        if (body.has("error")) return Result.failure(IllegalStateException(body.optString("error")))
+        val device = encodePathSegment(target.id)
+        val path = if (tv) "/api/client/v1/outputs/$device/commands" else "/api/devices/$device/play"
+        return confirmedWrite("POST", path, body).mapCatching {
+            if (tv) check(it.optBoolean("confirmed")) { "电视未确认队列操作" }
+            if (!tv && !it.optBoolean("queued")) "已向音箱发送播放请求"
+            else if (next) "已加入下一首" else "已放到队尾"
+        }
+    }
+
     suspend fun sendRemoteControl(
         target: OutputTarget,
         action: String,
@@ -1597,15 +1558,28 @@ class NetworkRepository(
             put("action", action)
             if (volume != null) put("volume", volume.coerceIn(0, 100))
             if (!mode.isNullOrBlank()) put("mode", mode)
-            if (positionMs != null) put("position", positionMs.coerceAtLeast(0L))
+            if (positionMs != null) {
+                if (target.kind == OutputKind.Tv || target.kind == OutputKind.Cast) {
+                    put("position_ms", positionMs.coerceAtLeast(0L))
+                } else {
+                    put("position", positionMs.coerceAtLeast(0L))
+                }
+            }
         }
         val path = when (target.kind) {
-            OutputKind.Tv, OutputKind.Cast -> "/api/tv/outputs/${encodePathSegment(target.id)}/commands"
+            OutputKind.Tv, OutputKind.Cast -> "/api/client/v1/outputs/${encodePathSegment(target.id)}/commands"
             OutputKind.XiaoAi -> "/api/devices/${encodePathSegment(target.id)}/control"
             OutputKind.Local -> return Result.success(JSONObject())
         }
         // 调用方（播放控制）在主线程协程里，这里必须切到 IO，否则抛 NetworkOnMainThreadException（无消息）
-        return withContext(Dispatchers.IO) { postAdminJson(baseUrl, token, "POST", path, body) }
+        val tv = target.kind == OutputKind.Tv || target.kind == OutputKind.Cast
+        if (tv) body.put("wait_for_confirmation", true)
+        return withContext(Dispatchers.IO) {
+            postAdminJson(baseUrl, token, "POST", path, body).mapCatching {
+                if (tv) check(it.optBoolean("confirmed")) { "电视未确认操作" }
+                it
+            }
+        }
     }
 
     private fun applyAuthCredentials(
@@ -1938,7 +1912,7 @@ class NetworkRepository(
                         artistId = obj.optString("artist_id", "art-0"),
                         album = album,
                         albumId = obj.optString("album_id", "alb-0"),
-                        durationMs = obj.optLong("duration_ms", 180_000L).coerceAtLeast(1_000L),
+                        durationMs = obj.optLong("duration_ms").coerceAtLeast(0L),
                         qualityLabel = obj.optString("quality_label", ""),
                         sampleRateHz = obj.optInt("sample_rate", 0),
                         bitDepth = obj.optInt("bit_depth", 0),

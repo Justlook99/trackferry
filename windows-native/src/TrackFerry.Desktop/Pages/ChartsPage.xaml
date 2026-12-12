@@ -63,7 +63,7 @@
                             Width="40"
                             Height="40"
                             ToolTipService.ToolTip="从这首歌开始放">
-                            <controls:PlayGlyph Size="12.3" />
+                            <controls:MorphIcon Kind="Play" Size="14" />
                         </Button>
                     </Grid>
 
@@ -106,7 +106,7 @@
                             Click="OnPlayAllChartClick"
                             HorizontalAlignment="Stretch">
                             <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Center">
-                                <controls:PlayGlyph Size="9.8" />
+                                <controls:MorphIcon Kind="Play" Size="11" />
                                 <TextBlock x:Name="PlayAllChartLabel" Text="播放全榜" FontSize="13" />
                             </StackPanel>
                         </Button>

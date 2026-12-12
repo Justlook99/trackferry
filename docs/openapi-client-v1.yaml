@@ -25,7 +25,7 @@ components:
     AdminAuth:
       type: http
       scheme: bearer
-      description: 管理员会话（网页端 Cookie + X-Requested-With: trackferry 或管理脚本 Bearer Token）。
+      description: '管理员会话（网页端 Cookie + X-Requested-With: trackferry 或管理脚本 Bearer Token）。'
     WebSession:
       type: apiKey
       in: cookie
@@ -126,7 +126,7 @@ components:
           description: 服务端是否已添加家庭成员（为 true 时登录页应显示用户名框）
         capabilities:
           type: object
-          description: 服务端能力位（含 users: true 表示支持多用户接口）
+          description: '服务端能力位（含 users: true 表示支持多用户接口）'
           additionalProperties:
             type: boolean
 
@@ -468,6 +468,10 @@ components:
       type: object
       required: [target_type, target_id]
       properties:
+        wait_for_confirmation:
+          type: boolean
+          default: false
+          description: 等待音箱播放确认或电视命令完成。源设备收到 confirmed 为 true 后才能暂停。
         target_type:
           type: string
           enum: [speaker, tv]
@@ -663,9 +667,11 @@ paths:
 
   /api/client/v1/pair/approve:
     post:
-      summary: 管理员按 6 位码或配对 ID 确认配对
+      summary: 按 6 位码或配对 ID 确认配对，成员仅能批准给自己
       tags: [AdminDevices]
       security:
+        - WebSession: []
+        - DeviceBearer: []
         - AdminAuth: []
       requestBody:
         required: true
@@ -710,6 +716,8 @@ paths:
       summary: 确认配对（管理员可指定归属成员，成员仅能批准给自己）
       tags: [AdminDevices]
       security:
+        - WebSession: []
+        - DeviceBearer: []
         - AdminAuth: []
       parameters:
         - name: id
@@ -766,9 +774,11 @@ paths:
 
   /api/client/v1/pair/qr/create:
     post:
-      summary: 管理员生成一次性配对二维码令牌
+      summary: 生成一次性配对二维码令牌
       tags: [AdminDevices]
       security:
+        - WebSession: []
+        - DeviceBearer: []
         - AdminAuth: []
       responses:
         '201':
@@ -902,9 +912,11 @@ paths:
 
   /api/client/v1/devices:
     get:
-      summary: 管理员查看已配对客户端设备及待确认配对请求
+      summary: 查看当前账号可管理的已配对设备和待确认请求
       tags: [AdminDevices]
       security:
+        - WebSession: []
+        - DeviceBearer: []
         - AdminAuth: []
       responses:
         '200':
@@ -926,9 +938,11 @@ paths:
 
   /api/client/v1/devices/{id}:
     patch:
-      summary: 管理员修改客户端设备名称
+      summary: 修改有权管理的客户端设备名称
       tags: [AdminDevices]
       security:
+        - WebSession: []
+        - DeviceBearer: []
         - AdminAuth: []
       parameters:
         - name: id
@@ -962,9 +976,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
     delete:
-      summary: 管理员即时吊销客户端设备
+      summary: 即时吊销有权管理的客户端设备
       tags: [AdminDevices]
       security:
+        - WebSession: []
+        - DeviceBearer: []
         - AdminAuth: []
       parameters:
         - name: id
@@ -1223,6 +1239,52 @@ paths:
         '200':
           description: 歌词文本与 offset_ms
 
+  /api/client/v1/tracks/{id}/lyrics:
+    get:
+      summary: 按曲目编号读取歌词
+      tags: [Music]
+      security:
+        - DeviceBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: 歌词和偏移量
+
+  /api/client/v1/tracks/{id}/lyrics/offset:
+    put:
+      summary: 按曲目编号更新歌词偏移
+      tags: [Music]
+      security:
+        - DeviceBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [offset_ms]
+              properties:
+                offset_ms:
+                  type: integer
+                  minimum: -60000
+                  maximum: 60000
+      responses:
+        '200':
+          description: 已保存歌词偏移
+
   /api/client/v1/lyrics/offset:
     put:
       summary: 更新曲目歌词偏移（毫秒，范围 ±60000，与网页/电视共用）
@@ -1269,7 +1331,7 @@ paths:
             type: string
       responses:
         '200':
-          description: 收藏列表
+          description: 收藏列表。按 entries 的原始条目数推进 from，缺少 entries 时使用 tracks，直到 total。
     post:
       summary: 添加收藏（曲库曲目或线上歌曲）
       tags: [Music]
@@ -1297,7 +1359,7 @@ paths:
                     type: string
       responses:
         '200':
-          description: 已收藏
+          description: 收藏操作结果。favorite 为当前状态，targets 中每个目标分别报告 changed、unchanged、queued、failed 或 skipped。
     delete:
       summary: 取消收藏
       tags: [Music]
@@ -1315,7 +1377,7 @@ paths:
             type: string
       responses:
         '200':
-          description: 已取消收藏
+          description: 取消收藏操作结果。读取 favorite 和 targets 判断实际状态及各目标结果。
 
   /api/client/v1/playlists:
     get:
@@ -1341,7 +1403,27 @@ paths:
             type: string
       responses:
         '200':
-          description: 歌单详情
+          description: 歌单详情。entries 保留顺序、重复、在线和暂不可播条目，tracks 仅包含曲库歌曲。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, tracks, total, listening]
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                  tracks:
+                    type: array
+                    items:
+                      type: object
+                  total:
+                    type: integer
+                  listening:
+                    type: object
+                  resume:
+                    type: [object, 'null']
 
   /api/client/v1/playlists/{id}/progress:
     put:
@@ -1487,6 +1569,57 @@ paths:
                     type: integer
                     format: int64
 
+  /api/client/v1/outputs/{id}/snapshot:
+    get:
+      summary: 读取电视或投放设备当前播放快照
+      tags: [Outputs]
+      security:
+        - DeviceBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 电视播放状态和当前队列
+        '409':
+          description: 设备离线
+
+  /api/client/v1/outputs/{id}/commands:
+    post:
+      summary: 向电视或投放设备发送播放控制指令
+      tags: [Outputs]
+      security:
+        - DeviceBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 设备已确认操作
+        '202':
+          description: 指令已下发，尚未确认
+        '409':
+          description: 设备离线、队列已变化或未确认
+        '400':
+          description: 参数无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /api/client/v1/handoff:
     post:
       summary: 将当前播放队列与进度接力至小爱音箱或电视
@@ -1500,8 +1633,21 @@ paths:
             schema:
               $ref: '#/components/schemas/HandoffRequest'
       responses:
+        '200':
+          description: 目标已确认接力
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [confirmed]
+                properties:
+                  confirmed:
+                    type: boolean
+                    enum: [true]
+        '504':
+          description: 目标未及时确认，源设备继续播放
         '202':
-          description: 接力指令已下发
+          description: 接力指令已下发，尚未确认
         '400':
           description: 参数无效
           content:

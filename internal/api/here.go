@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"trackferry/internal/listrules"
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
@@ -168,7 +169,7 @@ func (s *Server) hereList(w http.ResponseWriter, r *http.Request) {
 	var songs []listSong
 	if q.Get("source") == "random" { // what comes after a song that was put on alone
 		list = "接着随机放"
-		for _, id := range s.following(fullList) {
+		for _, id := range s.following(listrules.Follow) {
 			if t, ok := s.Library.Track(id); ok {
 				songs = append(songs, listSong{Item: takeover.Item{ID: t.ID, Title: t.Title, Artist: t.Artist}, Album: t.Album, Cover: t.Cover, DurationMS: t.DurationMS})
 			}

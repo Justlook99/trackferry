@@ -114,6 +114,10 @@ public sealed class TrackFerryApiClientTests
                         ("POST", "/api/home/token") => "{\"token\":\"real_server_ha_token_999\"}",
                         ("GET", "/api/tv/devices") => "{\"devices\":[{\"id\":\"tv1\",\"name\":\"客厅电视\",\"paired_at\":\"2026-12-10\"}]}",
                         ("GET", "/api/tv/outputs") => "{\"devices\":[{\"id\":\"tv1\",\"online\":true,\"playback\":{\"phase\":\"playing\",\"volume\":66,\"mode\":\"shuffle\",\"current\":{\"title\":\"夜渡潮声\",\"artist\":\"林渡\"}}}]}",
+                        ("GET", "/api/client/v1/outputs") => "{\"tvs\":[{\"id\":\"tv1\",\"type\":\"tv\",\"kind\":\"tv\",\"name\":\"客厅电视\",\"online\":true,\"playing\":true,\"current_title\":\"夜渡潮声\",\"current_artist\":\"林渡\"},{\"id\":\"cast-1\",\"type\":\"tv\",\"kind\":\"dlna\",\"name\":\"客厅功放\",\"online\":true}]}",
+                        ("GET", "/api/client/v1/outputs/tv1/snapshot") => "{\"playback\":{\"phase\":\"playing\",\"volume\":66,\"mode\":\"shuffle\",\"current\":{\"title\":\"夜渡潮声\",\"artist\":\"林渡\"}},\"items\":[]}",
+                        ("GET", "/api/client/v1/outputs/tv-1/snapshot") => "{\"playback\":{\"phase\":\"playing\",\"position_ms\":12000,\"duration_ms\":180000,\"volume\":66,\"index\":0,\"revision\":\"rev-1\",\"entry\":\"entry-1\",\"current\":{\"title\":\"夜渡潮声\",\"artist\":\"林渡\"}},\"items\":[{\"id\":1,\"title\":\"夜渡潮声\",\"artist\":\"林渡\",\"duration_ms\":180000}]}",
+                        ("POST", "/api/client/v1/outputs/tv-1/commands") => "{\"confirmed\":true}",
                         ("POST", "/api/tv/devices") => "{\"id\":\"tv2\",\"name\":\"Android TV\"}",
                         ("GET", var p) when p.StartsWith("/api/logs") => "{\"entries\":[{\"seq\":1,\"time\":\"12:00:00\",\"level\":\"info\",\"topic\":\"api\",\"message\":\"ok\"}]}",
                         ("GET", "/api/config/export") => "{\"version\":1,\"settings\":{}}",
@@ -132,7 +136,7 @@ public sealed class TrackFerryApiClientTests
             }
         });
 
-        using var api = new HttpTrackFerryApiClient($"http://127.0.0.1:{port}");
+        using var api = new HttpTrackFerryApiClient($"http://127.0.0.1:{port}", bearerToken: "tok-member");
         Assert.True((await api.LoginAsync("secret")).Ok);
         Assert.True((await api.UpdateSpeakerOptionsAsync("spk1", "normal", true)).Ok);
         Assert.True((await api.TestSpeakerTakeoverAsync("spk1")).Ok);
@@ -151,6 +155,10 @@ public sealed class TrackFerryApiClientTests
         Assert.Equal("夜渡潮声", tvs[0].CurrentTitle);
         Assert.Equal(66, tvs[0].Volume);
         Assert.True((await api.PairTvByCodeAsync("123456", "书房投影")).Ok);
+        var remoteSnapshot = await api.GetRemotePlaybackSnapshotAsync(OutputTargetKind.AndroidTv, "tv-1");
+        Assert.NotNull(remoteSnapshot);
+        Assert.Equal("夜渡潮声", remoteSnapshot!.Title);
+        Assert.True((await api.SendTvCommandAsync("tv-1", "pause")).Ok);
 
         // A6: AI config unpack + save + test with chat object
         var aiCfg = await api.GetAiConfigAsync();
@@ -187,6 +195,15 @@ public sealed class TrackFerryApiClientTests
         Assert.True((await api.CreateAlarmAsync("晨起", "d1", 7, 0, "cn_workday", "收藏", 35)).Ok);
         Assert.True((await api.ToggleAlarmAsync(7, true)).Ok);
         Assert.True((await api.CheckUpdateAsync()).Ok);
+        var unconfirmed = await api.GetClientMeAsync();
+        Assert.False(unconfirmed.User.IsAdmin);
+        Assert.False(unconfirmed.Can.Settings);
+        Assert.False((await api.SaveAccountAsync(0, "bad login", "", "temporary")).Ok);
+        Assert.True((await api.SaveAccountAsync(0, "test-member", "测试成员", "test-only-pass")).Ok);
+        Assert.True((await api.SetMemberAlarmsAsync(3, new[] { "room1", "room2" })).Ok);
+        Assert.True((await api.SetListManagersAsync("list-1", new long[] { 2, 3 })).Ok);
+        Assert.True((await api.SetMemberDisabledAsync(3, true)).Ok);
+        Assert.True((await api.DeleteMemberAsync(3)).Ok);
 
         cts.Cancel();
         listener.Stop();
@@ -197,6 +214,8 @@ public sealed class TrackFerryApiClientTests
         Assert.Contains(recorded, r => r.Method == "PATCH" && r.Path == "/api/devices/spk1" && r.Body.Contains("\"mp3\""));
         Assert.Contains(recorded, r => r.Method == "POST" && r.Path == "/api/devices/spk1/takeover-test" && r.Body.Contains("\"tone\""));
         Assert.Contains(recorded, r => r.Method == "POST" && r.Path == "/api/devices/spk1/control" && r.Body.Contains("\"previous\""));
+        Assert.Contains(recorded, r => r.Method == "GET" && r.Path == "/api/client/v1/outputs");
+        Assert.Contains(recorded, r => r.Method == "GET" && r.Path == "/api/client/v1/outputs/tv1/snapshot");
         Assert.Contains(recorded, r => r.Method == "PUT" && r.Path == "/api/ai-mode" &&
             System.Text.Json.JsonDocument.Parse(r.Body).RootElement.GetProperty("phrase").GetString() == "问渡口" &&
             System.Text.Json.JsonDocument.Parse(r.Body).RootElement.GetProperty("chat").GetProperty("kind").GetString() == "chat" &&
@@ -204,11 +223,19 @@ public sealed class TrackFerryApiClientTests
         Assert.Contains(recorded, r => r.Method == "POST" && r.Path == "/api/ai-mode/test" && r.Body.Contains("\"chat\"") && r.Body.Contains("\"text\""));
         Assert.Contains(recorded, r => r.Method == "PUT" && r.Path == "/api/tv/devices/tv2" &&
             System.Text.Json.JsonDocument.Parse(r.Body).RootElement.GetProperty("name").GetString() == "书房投影");
+        Assert.Contains(recorded, r => r.Method == "GET" && r.Path == "/api/client/v1/outputs/tv-1/snapshot");
+        Assert.Contains(recorded, r => r.Method == "POST" && r.Path == "/api/client/v1/outputs/tv-1/commands" &&
+            r.Body.Contains("\"wait_for_confirmation\":true"));
         Assert.Contains(recorded, r => r.Method == "POST" && r.Path == "/api/home/token");
         Assert.Contains(recorded, r => r.Method == "POST" && r.Path == "/api/acquire/tasks" && r.Body.Contains("\"songs\""));
         Assert.Contains(recorded, r => r.Method == "POST" && r.Path == "/api/alarms" && r.Body.Contains("\"weekdays_mask\":62"));
         Assert.Contains(recorded, r => r.Method == "PUT" && r.Path == "/api/alarms/7" && r.Body.Contains("\"enabled\":true"));
         Assert.Contains(recorded, r => r.Method == "POST" && r.Path == "/api/update");
+        Assert.Single(recorded, request => request.Method == "POST" && request.Path == "/api/users");
+        Assert.Contains(recorded, request => request.Path == "/api/users/3/alarm-devices" && request.Body.Contains("\"device_ids\""));
+        Assert.Contains(recorded, request => request.Path == "/api/lists/list-1/managers" && request.Body.Contains("\"user_ids\":[2,3]"));
+        Assert.Contains(recorded, request => request.Method == "PATCH" && request.Path == "/api/users/3" && request.Body.Contains("\"disabled\":true"));
+        Assert.Contains(recorded, request => request.Method == "DELETE" && request.Path == "/api/users/3");
     }
 
     [Fact]
@@ -259,6 +286,12 @@ public sealed class TrackFerryApiClientTests
                         ("GET", "/api/client/v1/outputs") => "{\"speakers\":[{\"id\":\"spk-1\",\"name\":\"客厅音箱\",\"kind\":\"oh2p\",\"online\":true}],\"tvs\":[{\"id\":\"tv-1\",\"name\":\"客厅电视\",\"kind\":\"tv\",\"online\":true}]}",
                         ("GET", var p) when p.StartsWith("/api/client/v1/comments?") => "{\"on\":true,\"total\":25,\"more\":true,\"items\":[{\"id\":99,\"user\":\"渡客\",\"text\":\"太好听了\",\"likes\":88,\"at\":1700000000000}]}",
                         ("GET", var p) when p.StartsWith("/api/client/v1/search?") => "{\"tracks\":[],\"online\":[{\"key\":\"netease:123\",\"source\":\"netease\",\"title\":\"晴天\",\"artist\":\"周杰伦\",\"duration_ms\":269000}],\"albums\":[{\"id\":\"a1\",\"name\":\"叶惠美\",\"artist\":\"周杰伦\"}],\"artists\":[{\"name\":\"周杰伦\"}]}",
+                        ("POST", "/api/client/v1/handoff") when body.Contains("\"target_id\":\"unconfirmed\"") => "{\"command\":{\"state\":\"pending\"}}",
+                        ("POST", "/api/client/v1/handoff") => "{\"confirmed\":true}",
+                        ("DELETE", "/api/client/v1/favorites") => "{\"favorite\":false}",
+                        ("GET", "/api/client/v1/favorites?from=0&limit=200") => """{"total":3,"tracks":[{"id":2}],"entries":[{"track":{"id":2}},{"key":"demo:3","state":"online"}]}""",
+                        ("GET", "/api/client/v1/favorites?from=2&limit=200") => """{"total":3,"entries":[{"track":{"id":4}}]}""",
+                        ("GET", "/api/client/v1/playlists/pl-guid-1") => """{"tracks":[{"id":2}],"entries":[{"track":{"id":2}},{"key":"demo:3","state":"online"},{"state":"missing"},{"track":{"id":2}}],"resume":{"index":3,"position_ms":42000}}""",
                         ("GET", "/api/client/v1/playlists") => "{\"playlists\":[{\"guid\":\"pl-guid-1\",\"name\":\"深夜\",\"trackCount\":12,\"local\":true}]}",
                         _ => "{\"ok\":true}"
                     };
@@ -287,6 +320,7 @@ public sealed class TrackFerryApiClientTests
         Assert.Contains(outputs, o => o.Id == "tv-1" && o.Kind == OutputTargetKind.AndroidTv);
         // P3: handoff 含 target_type 与 items
         Assert.True(await repo.HandoffToRemoteAsync(OutputTargetKind.AndroidTv, "tv-1", tracks, 0, TimeSpan.FromSeconds(15)));
+        Assert.False(await repo.HandoffToRemoteAsync(OutputTargetKind.AndroidTv, "unconfirmed", tracks, 0, TimeSpan.Zero));
         // P4: comments 读 items[] 且传 tab=new
         var cmt = await repo.GetCommentsAsync("1", "第一首", "林渡", "new", 0);
         Assert.True(cmt.HasMore);
@@ -305,6 +339,16 @@ public sealed class TrackFerryApiClientTests
         Assert.Single(pls);
         Assert.Equal("pl-guid-1", pls[0].Id);
         Assert.Equal(12, pls[0].DisplayTrackCount);
+        var favorites = await repo.GetFavoriteTracksAsync();
+        Assert.Equal(new[] { "2", "demo:3", "4" }, favorites.Select(track => track.Id));
+        Assert.All(favorites, track => Assert.True(track.IsFavorite));
+        Assert.Equal("音质未知", favorites[1].QualityBadge);
+        var detail = await repo.GetPlaylistDetailAsync(pls[0].Id);
+        Assert.Equal(4, detail.Tracks.Count);
+        Assert.Equal("demo:3", detail.Tracks[1].Id);
+        Assert.True(detail.Tracks[2].IsMissing);
+        Assert.Equal(3, detail.Index);
+        Assert.Equal(TimeSpan.FromSeconds(42), detail.Position);
 
         cts.Cancel();
         listener.Stop();

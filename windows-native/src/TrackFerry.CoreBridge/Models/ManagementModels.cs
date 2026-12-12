@@ -506,7 +506,15 @@ public sealed record RemotePlaybackSnapshotModel(
     /// <summary>Queue 里正在放的那首；-1 表示不知道，按歌名找。</summary>
     int CurrentIndex = -1,
     /// <summary>与 Queue 一一对应：音箱队列里那一格（点它就让音箱跳过去）；正在放的那首为 null。</summary>
-    IReadOnlyList<RemoteQueuePick?>? Picks = null);
+    IReadOnlyList<RemoteQueuePick?>? Picks = null,
+    string? Revision = null,
+    string? Entry = null,
+    long RunId = 0,
+    string? PlaylistId = null,
+    /// <summary>音箱整个列表多少首（/queue 的 total）；-1 表示就是 Queue 的长度。</summary>
+    int Total = -1,
+    /// <summary>音箱「接下来」里还没读回来的首数（/queue 的 left）。</summary>
+    int Left = 0);
 
 /// <summary>音箱队列里的一格（GET /api/devices/{id}/queue 的 wish / at / id）。</summary>
 public sealed record RemoteQueuePick(long Wish, int At, long Id);

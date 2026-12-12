@@ -3,6 +3,8 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.CoreBridge.Native;
+using TrackFerry.CoreBridge.State;
 
 namespace TrackFerry.CoreBridge.Data;
 
@@ -898,6 +900,36 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         => SendJsonAsync(HttpMethod.Post, $"/api/devices/{Uri.EscapeDataString(deviceId)}/queue",
             new { action = "play", wish = pick.Wish, at = pick.At, id = pick.Id }, "已切过去", ct);
 
+    public Task<ApiActionResult> RemoveSpeakerItemAsync(string deviceId, RemoteQueuePick? pick, CancellationToken ct = default)
+        => SendJsonAsync(HttpMethod.Post, $"/api/devices/{Uri.EscapeDataString(deviceId)}/queue",
+            pick is null ? new { action = "remove", now = true } : new { action = "remove", wish = pick.Wish, at = pick.At, id = pick.Id }, "已移除", ct);
+
+    public Task<ApiActionResult> TvQueueCommandAsync(string deviceId, string action, int index, string revision, string? entry, CancellationToken ct = default)
+        => ConfirmTvCommandAsync(deviceId, new { action, index, revision, entry, wait_for_confirmation = true }, ct);
+
+    public Task<ApiActionResult> PauseSourceAsync(OutputTarget target, RemotePlaybackSnapshotModel snapshot, CancellationToken ct = default)
+    {
+        if (target.Kind is OutputTargetKind.AndroidTv or OutputTargetKind.DlnaRenderer && snapshot.Revision is { Length: > 0 })
+            return TvQueueCommandAsync(target.Id, "pause", snapshot.CurrentIndex, snapshot.Revision, snapshot.Entry, ct);
+        if (snapshot.RunId > 0)
+            return SendJsonAsync(HttpMethod.Post, $"/api/devices/{Uri.EscapeDataString(target.Id)}/handoff/pause",
+                new { run_id = snapshot.RunId }, "已暂停原设备", ct);
+        return Task.FromResult(new ApiActionResult(false, "播放记录已过期"));
+    }
+
+    public async Task<ApiActionResult> InsertRemoteAsync(OutputTarget target, TrackItem track, bool next, CancellationToken ct = default)
+    {
+        var tv = target.Kind is OutputTargetKind.AndroidTv or OutputTargetKind.DlnaRenderer;
+        var body = ClientPolicy.QueueInsert(tv, next, track.Id, track.Title, track.ArtistName);
+        if (body is not { } command) return new(false, "无法生成队列操作");
+        if (command.TryGetProperty("error", out var message)) return new(false, message.GetString() ?? "无法加入队列");
+        if (tv) return await ConfirmTvCommandAsync(target.Id, command, ct);
+        var (ok, doc, error) = await SendJsonWithBodyAsync(HttpMethod.Post, $"/api/devices/{Uri.EscapeDataString(target.Id)}/play", command, ct);
+        using var response = doc;
+        if (!ok) return new(false, error);
+        return new(true, response != null && GetBool(response.RootElement, "queued") ? "已加入音箱队列" : "已向音箱发送播放请求");
+    }
+
     private static List<RemoteQueuePick?> ParseQueuePicks(JsonElement root, string key)
     {
         var list = new List<RemoteQueuePick?>();
@@ -910,14 +942,14 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         return list;
     }
 
-    public async Task<RemotePlaybackSnapshotModel?> GetRemotePlaybackSnapshotAsync(OutputTargetKind targetKind, string targetId, CancellationToken ct = default)
+    public async Task<RemotePlaybackSnapshotModel?> GetRemotePlaybackSnapshotAsync(OutputTargetKind targetKind, string targetId, int want = ListRules.Page, CancellationToken ct = default)
     {
         try
         {
             if (targetKind is OutputTargetKind.AndroidTv or OutputTargetKind.DlnaRenderer)
             {
                 // T3：Go tvSnapshot 返回 {"playback": {phase, current, position_ms, duration_ms, volume, index}, "items": [...]}
-                using var doc = await GetJsonAsync($"/api/tv/outputs/{Uri.EscapeDataString(targetId)}/snapshot", ct);
+                using var doc = await GetJsonAsync($"/api/client/v1/outputs/{Uri.EscapeDataString(targetId)}/snapshot", ct);
                 if (doc is null) return null;
                 var r = doc.RootElement;
                 var pb = r.TryGetProperty("playback", out var pbObj) && pbObj.ValueKind == JsonValueKind.Object ? pbObj : r;
@@ -948,7 +980,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     GetLong(pb, "position_ms"),
                     GetLong(pb, "duration_ms"),
                     GetInt(pb, "volume", 50),
-                    queue);
+                    queue, GetInt(pb, "index", -1), Revision: GetString(pb, "revision"), Entry: GetString(pb, "entry"),
+                    PlaylistId: GetString(pb, "playlist_id"));
             }
             else
             {
@@ -966,6 +999,10 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 var queue = new List<TrackItem>();
                 var currentIndex = -1;
                 List<RemoteQueuePick?>? picks = null;
+                var total = -1;
+                var left = 0;
+                long runId = 0;
+                string? playlistId = null;
 
                 // T3：优先从 /handoff 的 tracks[] + index 还原带完整元数据的队列与当前曲目
                 using (var doc = tHandoff.Result)
@@ -974,6 +1011,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     {
                         var r = doc.RootElement;
                         posMs = GetLong(r, "position_ms");
+                        runId = GetLong(r, "run_id");
+                        playlistId = GetString(r, "playlist_id");
                         var tracks = ParseRemoteQueueItems(r, "tracks", "items", "queue");
                         queue.AddRange(tracks);
                         var hIdx = GetInt(r, "index", 0);
@@ -1020,6 +1059,20 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                         var songRows = ParseRemoteQueueItems(r, "songs");
                         var wishPicks = ParseQueuePicks(r, "wishes");
                         var songPicks = ParseQueuePicks(r, "songs");
+                        total = GetInt(r, "total", -1);
+                        left = GetInt(r, "left", 0);
+                        // 和网页、手机一样按服务端分页往后读，读到想看的条数为止（每页 ListRules.Page 首）
+                        while (left > 0 && songRows.Count < want)
+                        {
+                            using var more = await GetJsonAsync($"/api/devices/{Uri.EscapeDataString(targetId)}/queue?from={songRows.Count}", ct);
+                            if (more is null) break;
+                            var rows = ParseRemoteQueueItems(more.RootElement, "songs");
+                            var rowPicks = ParseQueuePicks(more.RootElement, "songs");
+                            if (rows.Count == 0) break;
+                            songRows.AddRange(rows);
+                            songPicks.AddRange(rowPicks);
+                            left = GetInt(more.RootElement, "left", 0);
+                        }
                         upcoming.AddRange(wishRows);
                         upcoming.AddRange(songRows);
                         var upPicks = wishPicks.Count == wishRows.Count && songPicks.Count == songRows.Count
@@ -1030,7 +1083,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                             now = new TrackItem($"remote:{targetId}:{title}", title!, "remote",
                                 string.IsNullOrWhiteSpace(artist) ? "未知歌手" : artist!, "remote", "",
                                 TimeSpan.FromMilliseconds(Math.Max(0, durMs)), "STREAM",
-                                44100, 16, 0, null, 0, 0, false, false, false, "远端", "");
+                                0, 0, 0, null, 0, 0, false, false, false, "远端", "");
                         }
                         if (now is not null || upcoming.Count > 0)
                         {
@@ -1047,7 +1100,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                         }
                     }
                 }
-                return new RemotePlaybackSnapshotModel(!string.IsNullOrWhiteSpace(title) || queue.Count > 0, title, artist, isPlaying, posMs, durMs, vol, queue, currentIndex, picks);
+                return new RemotePlaybackSnapshotModel(!string.IsNullOrWhiteSpace(title) || queue.Count > 0, title, artist, isPlaying, posMs, durMs, vol, queue, currentIndex, picks,
+                    RunId: runId, PlaylistId: playlistId, Total: total, Left: left);
             }
         }
         catch
@@ -1086,12 +1140,12 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             if (durMs <= 0)
             {
                 var durRaw = GetLong(el, "duration");
-                durMs = durRaw > 10000 ? durRaw : (durRaw > 0 ? durRaw * 1000 : 210000);
+                durMs = durRaw > 10000 ? durRaw : (durRaw > 0 ? durRaw * 1000 : 0);
             }
             list.Add(new TrackItem(
                 id, title, artist, artist, album, album,
                 TimeSpan.FromMilliseconds(durMs),
-                GetString(el, "format") ?? "mp3", 44100, 16, 320,
+                GetString(el, "format") ?? "", GetInt(el, "sample_rate"), GetInt(el, "bits"), GetInt(el, "bitrate_kbps"),
                 ResolveAbsoluteCoverUrl(GetString(el, "cover")),
                 0x1A4E5E, 0xF4C95D, false, false, false,
                 long.TryParse(id, out _) ? "曲库" : "在线", title, idx++));
@@ -1419,56 +1473,95 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     {
         try
         {
-            var devTask = GetJsonAsync("/api/tv/devices", ct);
-            var outTask = GetJsonAsync("/api/tv/outputs", ct);
-            await Task.WhenAll(devTask, outTask);
-            using var devDoc = devTask.Result;
-            using var outDoc = outTask.Result;
+            using var clientDoc = await GetJsonAsync("/api/client/v1/outputs", ct);
+            using var adminDoc = await GetJsonAsync("/api/tv/devices", ct);
 
-            var outputMap = new Dictionary<string, (bool Online, string Phase, string? Title, string? Artist, int Volume, string Mode)>(StringComparer.OrdinalIgnoreCase);
-            if (outDoc is not null && outDoc.RootElement.TryGetProperty("devices", out var outArr) && outArr.ValueKind == JsonValueKind.Array)
+            var outputMap = new Dictionary<string, (string Name, bool Online, string Phase, string? Title, string? Artist, int Volume, string Mode)>(StringComparer.OrdinalIgnoreCase);
+            var pairedAtMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (clientDoc is not null && clientDoc.RootElement.TryGetProperty("tvs", out var clientArr) && clientArr.ValueKind == JsonValueKind.Array)
             {
-                foreach (var o in outArr.EnumerateArray())
+                foreach (var o in clientArr.EnumerateArray())
                 {
                     var oid = GetString(o, "id");
                     if (string.IsNullOrEmpty(oid)) continue;
-                    var online = GetBool(o, "online");
-                    var phase = "idle";
-                    string? title = null;
-                    string? artist = null;
-                    var vol = 50;
-                    var mode = "loop";
-                    if (o.TryGetProperty("playback", out var pb) && pb.ValueKind == JsonValueKind.Object)
-                    {
-                        phase = GetString(pb, "phase") ?? "idle";
-                        vol = GetInt(pb, "volume", 50);
-                        mode = GetString(pb, "mode") ?? "loop";
-                        if (pb.TryGetProperty("current", out var cur) && cur.ValueKind == JsonValueKind.Object)
-                        {
-                            title = GetString(cur, "title");
-                            artist = GetString(cur, "artist");
-                        }
-                    }
-                    outputMap[oid] = (online, phase, title, artist, vol, mode);
+                    var kind = GetString(o, "kind") ?? "";
+                    if (!string.IsNullOrWhiteSpace(kind) &&
+                        !string.Equals(kind, "tv", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    outputMap[oid] = (
+                        GetString(o, "name") ?? "Android TV",
+                        GetBool(o, "online"),
+                        GetBool(o, "playing") ? "playing" : "idle",
+                        GetString(o, "current_title"),
+                        GetString(o, "current_artist"),
+                        50,
+                        GetString(o, "mode") ?? "loop");
+                }
+            }
+            foreach (var id in outputMap.Keys.ToArray())
+            {
+                if (!outputMap[id].Item2) continue;
+                using var snapshot = await GetJsonAsync($"/api/client/v1/outputs/{Uri.EscapeDataString(id)}/snapshot", ct);
+                if (snapshot is null) continue;
+                var root = snapshot.RootElement;
+                var playback = root.TryGetProperty("playback", out var playbackElement) &&
+                                playbackElement.ValueKind == JsonValueKind.Object
+                    ? playbackElement
+                    : root;
+                var current = outputMap[id];
+                string? title = current.Item4;
+                string? artist = current.Item5;
+                if (playback.TryGetProperty("current", out var currentElement) &&
+                    currentElement.ValueKind == JsonValueKind.Object)
+                {
+                    title = GetString(currentElement, "title") ?? title;
+                    artist = GetString(currentElement, "artist") ?? artist;
+                }
+                outputMap[id] = (
+                    current.Item1,
+                    current.Item2,
+                    GetString(playback, "phase") ?? current.Item3,
+                    title,
+                    artist,
+                    GetInt(playback, "volume", current.Item6),
+                    GetString(playback, "mode") ?? current.Item7);
+            }
+
+            if (adminDoc is not null && adminDoc.RootElement.TryGetProperty("devices", out var adminArr) &&
+                adminArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var d in adminArr.EnumerateArray())
+                {
+                    var id = GetString(d, "id");
+                    if (string.IsNullOrWhiteSpace(id)) continue;
+                    pairedAtMap[id] = GetString(d, "paired_at") ?? "";
+                    var current = outputMap.TryGetValue(id, out var known)
+                        ? known
+                        : (GetString(d, "name") ?? "Android TV", GetBool(d, "online"), "idle", (string?)null, (string?)null, 50, "loop");
+                    outputMap[id] = (
+                        GetString(d, "name") ?? current.Item1,
+                        current.Item2,
+                        current.Item3,
+                        current.Item4,
+                        current.Item5,
+                        current.Item6,
+                        current.Item7);
                 }
             }
 
-            if (devDoc is null || !devDoc.RootElement.TryGetProperty("devices", out var arr)) return Array.Empty<TvPairedDevice>();
             var list = new List<TvPairedDevice>();
-            foreach (var d in arr.EnumerateArray())
+            foreach (var (id, st) in outputMap)
             {
-                var id = GetString(d, "id") ?? "";
-                var hasOut = outputMap.TryGetValue(id, out var st);
                 list.Add(new TvPairedDevice(
                     id,
-                    GetString(d, "name") ?? "Android TV",
-                    hasOut ? st.Online : GetBool(d, "online"),
-                    GetString(d, "paired_at") ?? "",
-                    hasOut ? st.Phase : "idle",
-                    hasOut ? st.Title : null,
-                    hasOut ? st.Artist : null,
-                    hasOut ? st.Volume : 50,
-                    hasOut ? st.Mode : "loop"));
+                    st.Item1,
+                    st.Item2,
+                    pairedAtMap.TryGetValue(id, out var pairedAt) ? pairedAt : "",
+                    st.Item3,
+                    st.Item4,
+                    st.Item5,
+                    st.Item6,
+                    st.Item7));
             }
             return list;
         }
@@ -1500,12 +1593,18 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         var body = new Dictionary<string, object?> { ["action"] = normalized };
         if (volume.HasValue) body["volume"] = volume.Value;
         if (positionMs.HasValue) body["position_ms"] = positionMs.Value;
-        return SendJsonAsync(
-            HttpMethod.Post,
-            $"/api/tv/outputs/{Uri.EscapeDataString(tvId)}/commands",
-            body,
-            $"已向电视发送 {normalized}。",
-            ct);
+        body["wait_for_confirmation"] = true;
+        return ConfirmTvCommandAsync(tvId, body, ct);
+    }
+
+    private async Task<ApiActionResult> ConfirmTvCommandAsync(string tvId, object body, CancellationToken ct)
+    {
+        var (ok, doc, error) = await SendJsonWithBodyAsync(HttpMethod.Post,
+            $"/api/client/v1/outputs/{Uri.EscapeDataString(tvId)}/commands", body, ct, TimeSpan.FromSeconds(32));
+        using var response = doc;
+        if (!ok) return new(false, error);
+        return response != null && GetBool(response.RootElement, "confirmed")
+            ? new(true, "电视已确认操作") : new(false, "电视未确认操作");
     }
 
     public async Task<IReadOnlyList<CastOutputDevice>> GetCastDevicesAsync(bool rescan = false, CancellationToken ct = default)
@@ -1608,12 +1707,20 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         }
     }
 
-    public Task<ApiActionResult> AddTrackToServerPlaylistsAsync(IReadOnlyList<string> playlistIds, TrackItem track, CancellationToken ct = default)
+    public async Task<ApiActionResult> AddTrackToServerPlaylistsAsync(IReadOnlyList<string> playlistIds, TrackItem track, CancellationToken ct = default)
     {
         object song = long.TryParse(track.Id, out var numId)
             ? new { track_id = numId }
             : new { key = track.Id, title = track.Title, artist = track.ArtistName, album = track.AlbumTitle };
-        return SendJsonAsync(HttpMethod.Post, "/api/lists/playlist-writes", new { ids = playlistIds, song }, $"已将《{track.Title}》写入所选歌单。", ct);
+        var (ok, document, error) = await SendJsonWithBodyAsync(HttpMethod.Post, "/api/lists/playlist-writes", new { ids = playlistIds, song }, ct);
+        using var response = document;
+        if (!ok) return new(false, error);
+        var outcome = ClientPolicy.WriteOutcome(response?.RootElement ?? default, playlistIds);
+        if (outcome.Error.Length > 0)
+            return new(false, $"已加入 {outcome.Changed} 张，排队 {outcome.Queued} 张。{outcome.Error}");
+        if (outcome.Queued > 0)
+            return new(true, $"已加入 {outcome.Changed} 张，另有 {outcome.Queued} 张等待转存");
+        return new(true, outcome.Changed > 0 ? $"已将《{track.Title}》加入 {outcome.Changed} 张歌单" : "歌单中已有这首歌");
     }
 
     public async Task<IReadOnlyList<ChartPlatformInfo>> GetChartPlatformsAsync(CancellationToken ct = default)
@@ -1666,6 +1773,12 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         return list;
     }
 
+    public async Task<IReadOnlyList<TrackItem>> GetFollowTracksAsync(CancellationToken ct = default)
+    {
+        using var doc = await GetJsonAsync("/api/here?source=random", ct);
+        return doc is null ? Array.Empty<TrackItem>() : ParseRemoteQueueItems(doc.RootElement, "songs");
+    }
+
     public async Task<IReadOnlyList<TrackItem>> GetChartTracksAsync(string platform, string chartKey, CancellationToken ct = default)
     {
         var listId = $"chart:{platform}:{chartKey}";
@@ -1687,7 +1800,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     var cover = ResolveAbsoluteCoverUrl(GetString(tr, "cover") ?? GetString(e, "cover"));
                     list.Add(new TrackItem(tid, title, artist, artist, album, album,
                         TimeSpan.FromMilliseconds(GetLong(tr, "duration_ms", GetLong(e, "duration_ms"))),
-                        GetStrOr(tr, "format", "flac"), GetInt(tr, "sample_rate", 44100), GetInt(tr, "bits", 16), 0,
+                        GetStrOr(tr, "format", ""), GetInt(tr, "sample_rate"), GetInt(tr, "bits"), GetInt(tr, "bitrate_kbps"),
                         cover, 0x1A4E5E, 0xF4C95D, GetBool(tr, "favorite"), false, false, "曲库", title, idx++));
                 }
                 else
@@ -1699,8 +1812,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     var src = state == "missing" ? "缺失" : (GetString(e, "source") ?? platform);
                     list.Add(new TrackItem(key, title, artist, artist, album, album,
                         TimeSpan.FromMilliseconds(GetLong(e, "duration_ms")),
-                        "mp3", 44100, 16, 320, ResolveAbsoluteCoverUrl(GetString(e, "cover")),
-                        0x1A4E5E, 0xF4C95D, false, false, false, src, title, idx++));
+                        "", 0, 0, 0, ResolveAbsoluteCoverUrl(GetString(e, "cover")),
+                        0x1A4E5E, 0xF4C95D, false, false, false, src, title, idx++, IsMissing: state == "missing"));
                 }
             }
         }
@@ -3398,30 +3511,30 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         try
         {
             using var doc = await GetJsonAsync("/api/client/v1/me", ct).ConfigureAwait(false);
-            if (doc is null) return ClientMeInfo.DefaultAdmin;
+            if (doc is null) return ClientMeInfo.Unconfirmed;
             var root = doc.RootElement;
             if (!root.TryGetProperty("user", out var uEl) || uEl.ValueKind != JsonValueKind.Object)
-                return ClientMeInfo.DefaultAdmin;
+                return ClientMeInfo.Unconfirmed;
 
             var user = new ClientUserInfo(
-                GetLong(uEl, "id", 1),
-                GetString(uEl, "username") ?? "admin",
-                GetString(uEl, "name") ?? "管理员",
-                GetString(uEl, "role") ?? "admin");
+                GetLong(uEl, "id"),
+                GetString(uEl, "username") ?? "",
+                GetString(uEl, "name") ?? "身份待确认",
+                GetString(uEl, "role") ?? "unknown");
 
-            var settings = user.IsAdmin;
-            var allAlarms = user.IsAdmin;
+            var settings = false;
+            var allAlarms = false;
             var alarmDevs = new List<string>();
-            var manageLists = user.IsAdmin ? "all" : "some";
+            var manageLists = "none";
             if (root.TryGetProperty("can", out var canEl) && canEl.ValueKind == JsonValueKind.Object)
             {
-                settings = GetBool(canEl, "settings");
+                settings = user.IsAdmin && GetBool(canEl, "settings");
                 manageLists = GetString(canEl, "manage_lists") ?? manageLists;
                 if (canEl.TryGetProperty("alarm_devices", out var adEl))
                 {
                     if (adEl.ValueKind == JsonValueKind.String && adEl.GetString() == "*")
                     {
-                        allAlarms = true;
+                        allAlarms = user.IsAdmin;
                     }
                     else if (adEl.ValueKind == JsonValueKind.Array)
                     {
@@ -3441,7 +3554,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         }
         catch
         {
-            return ClientMeInfo.DefaultAdmin;
+            return ClientMeInfo.Unconfirmed;
         }
     }
 
@@ -3450,6 +3563,48 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     public async Task<ApiActionResult> KickMyDeviceAsync(string kind, string deviceId, CancellationToken ct = default)
         => await SendJsonAsync(HttpMethod.Delete, $"/api/me/devices/{Uri.EscapeDataString(kind)}/{Uri.EscapeDataString(deviceId)}", null, "已将设备踢下线", ct).ConfigureAwait(false);
+
+    public Task<ApiActionResult> SaveAccountAsync(long userId, string login, string displayName, string? initialPassword, CancellationToken ct = default)
+    {
+        var username = login.Trim();
+        var name = displayName.Trim();
+        if (username.Length is 0 or > 20 || username.Any(char.IsWhiteSpace) || name.Length > 20)
+            return Task.FromResult(new ApiActionResult(false, "用户名和显示名最多 20 个字，用户名不能留空或包含空格"));
+        if (userId == 0)
+        {
+            if (initialPassword is not { Length: >= 8 }) return Task.FromResult(new ApiActionResult(false, "密码至少 8 位"));
+            return SendJsonAsync(HttpMethod.Post, "/api/users", new { username, display_name = name, password = initialPassword }, "已添加成员", ct);
+        }
+        return SendJsonAsync(HttpMethod.Patch, $"/api/users/{userId}", new { username, display_name = name }, "资料已保存", ct);
+    }
+
+    public Task<ApiActionResult> SetMemberDisabledAsync(long userId, bool disabled, CancellationToken ct = default)
+        => SendJsonAsync(HttpMethod.Patch, $"/api/users/{userId}", new { disabled }, disabled ? "已停用，设备已退出登录" : "已启用", ct);
+
+    public Task<ApiActionResult> ResetMemberPasswordAsync(long userId, string password, CancellationToken ct = default)
+        => password.Length < 8 ? Task.FromResult(new ApiActionResult(false, "密码至少 8 位")) :
+            SendJsonAsync(HttpMethod.Put, $"/api/users/{userId}/password", new { password }, "密码已重设，旧设备已退出登录", ct);
+
+    public Task<ApiActionResult> DeleteMemberAsync(long userId, CancellationToken ct = default)
+        => SendJsonAsync(HttpMethod.Delete, $"/api/users/{userId}", null, "已删除成员", ct);
+
+    public Task<ApiActionResult> SetMemberAlarmsAsync(long userId, IEnumerable<string> ids, CancellationToken ct = default)
+        => SendJsonAsync(HttpMethod.Put, $"/api/users/{userId}/alarm-devices",
+            new { device_ids = ids.Distinct().ToArray() }, "闹钟权限已更新", ct);
+
+    public Task<ApiActionResult> SetListManagersAsync(string id, IEnumerable<long> userIds, CancellationToken ct = default)
+        => SendJsonAsync(HttpMethod.Put, $"/api/lists/{Uri.EscapeDataString(id)}/managers",
+            new { user_ids = userIds.Distinct().ToArray() }, "歌单权限已更新", ct);
+
+    public async Task<IReadOnlyList<(string Id, string Name)>> GetAssignablePlaylistsAsync(CancellationToken ct = default)
+    {
+        using var doc = await GetJsonAsync("/api/library/playlists?source=all", ct);
+        if (doc == null || !doc.RootElement.TryGetProperty("playlists", out var items) || items.ValueKind != JsonValueKind.Array)
+            throw new InvalidOperationException("无法读取歌单");
+        return items.EnumerateArray().Where(row => !GetBool(row, "read_only"))
+            .Select(row => (Id: GetString(row, "guid") ?? "", Name: GetString(row, "name") ?? ""))
+            .Where(item => item.Id.Length > 0).ToList();
+    }
 
     public async Task<IReadOnlyList<UserAccountSummary>> GetUsersAsync(CancellationToken ct = default)
     {

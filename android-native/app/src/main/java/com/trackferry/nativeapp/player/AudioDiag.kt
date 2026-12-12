@@ -48,7 +48,7 @@ object AudioDiag {
                     line("空间音频", "支持级别 ${sp.immersiveAudioLevel} · 可用 ${sp.isAvailable} · 开启 ${sp.isEnabled} · 头部追踪 ${runCatching { sp.isHeadTrackerAvailable }.getOrNull()}")
                 }
             }
-            section("输出设备") {
+        section("可用设备（不代表当前路由）") {
                 am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).forEach { d -> append("  - ").append(describe(d)).append('\n') }
                 if (Build.VERSION.SDK_INT >= 31) {
                     runCatching { am.communicationDevice }.getOrNull()?.let { line("通话设备", describe(it)) }
@@ -71,7 +71,7 @@ object AudioDiag {
             line("累计欠载", underruns)
         }
         section("均衡器") { append(dsp.debugReport()) }
-        section("本机所有系统音效") {
+        section("系统可用音效（不代表已启用）") {
             runCatching { AudioEffect.queryEffects() }.getOrNull().orEmpty().forEach { e ->
                 append("  - ").append(e.name).append(" · ").append(e.implementor)
                 append(" · ").append(e.connectMode).append(" · 类型 ").append(e.type).append('\n')
@@ -89,7 +89,7 @@ object AudioDiag {
     }
 
     fun describe(d: AudioDeviceInfo): String = buildString {
-        append(typeName(d.type)).append(" 「").append(d.productName).append("」 id=").append(d.id)
+        append(typeName(d.type))
         d.channelCounts.takeIf { it.isNotEmpty() }?.let { append(" 声道=").append(it.joinToString("/")) }
         d.sampleRates.takeIf { it.isNotEmpty() }?.let { append(" 采样率=").append(it.joinToString("/")) }
         d.encodings.takeIf { it.isNotEmpty() }?.let { append(" 编码=").append(it.joinToString("/") { e -> encodingName(e) }) }
@@ -143,11 +143,14 @@ object AudioDiag {
     /** 挂到播放器上的监听：音频管线每一步都留痕。 */
     val analytics: AnalyticsListener = object : AnalyticsListener {
         override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
+            underruns = 0
+            lastUnderrunLogAt = 0L
             lastTrackConfig = describe(audioTrackConfig)
             DiagLog.i("音频", "AudioTrack 建好：$lastTrackConfig")
         }
 
         override fun onAudioTrackReleased(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
+            lastTrackConfig = "已释放"
             DiagLog.i("音频", "AudioTrack 释放：${describe(audioTrackConfig)}")
         }
 

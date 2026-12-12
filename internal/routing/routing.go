@@ -647,6 +647,16 @@ func (r *Router) pick(rt *Route, in intent.Intent) {
 		l.Candidates = show([]library.Match{m})
 		rt.Because("选它", "从 %d 首里随机抽到", n)
 		rt.take(m)
+		if in.Kind == intent.KindRandom {
+			// "Play some music" asks for music, not for one song: random songs follow it, whatever
+			// the setting for what follows a song picked alone says.
+			if ids := r.Library.RandomIDs(randomList); len(ids) > 1 {
+				q := shuffled(ids, m.ID)
+				rt.List, rt.queue, rt.order = "随机播放", q, q
+				l.Detail = fmt.Sprintf("从 %d 首里随机，连着放", n)
+				rt.Basis[len(rt.Basis)-1].Text = l.Detail
+			}
+		}
 		if in.Kind == intent.KindArtist {
 			if ids := r.Library.ArtistIDs(in.Artist); len(ids) > 1 {
 				rt.List, rt.queue, rt.order = in.Artist+"的歌", shuffled(ids, m.ID), ids
@@ -665,6 +675,9 @@ func (r *Router) pick(rt *Route, in intent.Intent) {
 	l.MS = time.Since(start).Milliseconds()
 	rt.Layers = append(rt.Layers, l)
 }
+
+// randomList is how many songs "play some music" lines up.
+const randomList = 500
 
 func show(ms []library.Match) []Candidate {
 	out := []Candidate{}

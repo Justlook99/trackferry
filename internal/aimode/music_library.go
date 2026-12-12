@@ -9,6 +9,7 @@ import (
 
 	"trackferry/internal/cast"
 	"trackferry/internal/library"
+	"trackferry/internal/listrules"
 	"trackferry/internal/names"
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
@@ -281,7 +282,7 @@ func (m *MusicTools) submit(ctx context.Context, a musicAction) error {
 		}
 		command.Action, command.QueueMode, command.Revision, command.Entry = "insert", "next", p.Revision, p.Entry
 	} else {
-		for _, id := range takeover.Following(ctx, m.Store, m.Router.Library, 500) {
+		for _, id := range takeover.Following(ctx, m.Store, m.Router.Library, listrules.Follow) {
 			if id != track.id {
 				command.Items = append(command.Items, tv.Ref{ID: id})
 			}

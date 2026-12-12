@@ -622,7 +622,7 @@ fun SearchScreen(
     }
 
     val fling = rememberIosFlingBehavior()
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp
+    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
     val inputStyle = TextStyle(color = palette.inkBright, fontSize = DesignTokens.TypeSize.bodyLarge)
     val sectionTitleStyle = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
 

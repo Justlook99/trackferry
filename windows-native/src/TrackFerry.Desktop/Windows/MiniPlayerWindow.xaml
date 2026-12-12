@@ -101,19 +101,19 @@
                             Click="OnPinToggleClick"
                             Padding="5,4"
                             ToolTipService.ToolTip="窗口置顶：开（点击切换）">
-                            <FontIcon x:Name="PinIcon" Glyph="&#xE718;" FontSize="12" Foreground="{ThemeResource TfStoneBrush}" />
+                            <controls:MorphIcon x:Name="PinIcon" Kind="Pin" Size="12" Foreground="{ThemeResource TfStoneBrush}" />
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}"
                             Click="OnRestoreMainClick"
                             Padding="5,4"
                             ToolTipService.ToolTip="返回主窗口">
-                            <FontIcon Glyph="&#xE740;" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
+                            <controls:MorphIcon Kind="Expand" Size="12" Foreground="{ThemeResource TfInk2Brush}" />
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}"
                             Click="OnCloseMiniClick"
                             Padding="5,4"
                             ToolTipService.ToolTip="关闭迷你窗">
-                            <FontIcon Glyph="&#xE8BB;" FontSize="11" Foreground="{ThemeResource TfInk3Brush}" />
+                            <controls:MorphIcon Kind="Close" Size="11" Foreground="{ThemeResource TfInk2Brush}" />
                         </Button>
                     </StackPanel>
                 </Grid>
@@ -140,7 +140,7 @@
                             Click="OnPrevClick"
                             Padding="6,5"
                             ToolTipService.ToolTip="上一首">
-                            <FontIcon Glyph="&#xE892;" FontSize="13" Foreground="{ThemeResource TfInkBrush}" />
+                            <controls:MorphIcon Kind="Previous" Size="13" Foreground="{ThemeResource TfInkBrush}" />
                         </Button>
 
                         <Button Style="{StaticResource TfPlayButtonStyle}"
@@ -149,21 +149,21 @@
                             Width="30"
                             Height="30"
                             ToolTipService.ToolTip="播放 / 暂停">
-                            <controls:PlayGlyph x:Name="PlayPauseIcon" Size="10.2" IsPlaying="True" />
+                            <controls:MorphIcon x:Name="PlayPauseIcon" Kind="Playback" Size="13" />
                         </Button>
 
                         <Button Style="{StaticResource TfIconButtonStyle}"
                             Click="OnNextClick"
                             Padding="6,5"
                             ToolTipService.ToolTip="下一首">
-                            <FontIcon Glyph="&#xE893;" FontSize="13" Foreground="{ThemeResource TfInkBrush}" />
+                            <controls:MorphIcon Kind="Next" Size="13" Foreground="{ThemeResource TfInkBrush}" />
                         </Button>
 
                         <Button Style="{StaticResource TfIconButtonStyle}"
                             Click="OnFavClick"
                             Padding="6,5"
                             ToolTipService.ToolTip="收藏当前歌曲">
-                            <FontIcon x:Name="MiniFavIcon" Glyph="&#xEB51;" FontSize="13" Foreground="{ThemeResource TfHeartBrush}" />
+                            <controls:MorphIcon x:Name="MiniFavIcon" Kind="Favorite" Size="13" Foreground="{ThemeResource TfHeartBrush}" />
                         </Button>
 
                         <Button Style="{StaticResource TfIconButtonStyle}"

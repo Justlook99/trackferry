@@ -37,7 +37,7 @@ pub fn parse_lrc(
             continue;
         }
         if let Some(off) = parse_offset_tag(line) {
-            offset_ms = off;
+            offset_ms = off.clamp(-60_000, 60_000);
             continue;
         }
 
@@ -59,7 +59,7 @@ pub fn parse_lrc(
     let mut grouped: BTreeMap<u64, LyricLine> = BTreeMap::new();
     for (ts, text, words) in raw_entries {
         if let Some(existing) = grouped.get_mut(&ts) {
-            if existing.translation.is_none() && !text.is_empty() {
+            if existing.translation.is_none() && !text.is_empty() && existing.text != text {
                 existing.translation = Some(text);
             }
         } else {
@@ -346,6 +346,9 @@ fn parse_timestamp_str(s: &str) -> Option<u64> {
         None => (sec_part, "0"),
     };
     let seconds: u64 = sec_str.parse().ok()?;
+    if seconds >= 60 || min_str.len() > 4 || sec_str.len() > 2 || frac_str.len() > 3 {
+        return None;
+    }
     if !frac_str.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }

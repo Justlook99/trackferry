@@ -245,7 +245,7 @@ internal fun PlaylistsCatalogScreenV2(
     onPlayPlaylist: (Playlist) -> Unit,
     onOpenNeteasePlaylist: (String) -> Unit,
     onPlayNeteasePlaylist: (NeteasePlaylist) -> Unit,
-    onFollowNetease: (String?, Boolean) -> Result<NeteasePlaylist>,
+    onFollowNetease: suspend (String?, Boolean) -> Result<NeteasePlaylist>,
     onOpenCreatePlaylist: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -270,7 +270,7 @@ internal fun PlaylistsCatalogScreenV2(
         if (k.isEmpty()) sourceFiltered
         else sourceFiltered.filter { it.name.lowercase().contains(k) || PinyinSearch.matches(it.name, k) }
     }
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp
+    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
 
     LazyColumn(
         flingBehavior = rememberIosFlingBehavior(),
@@ -541,10 +541,12 @@ private fun NeteasePlaylistTile(
 private fun FollowNeteasePanel(
     linked: Boolean,
     accountPlaylists: List<NeteaseAccountPlaylist>,
-    onFollow: (String?, Boolean, Boolean) -> Result<NeteasePlaylist>,
+    onFollow: suspend (String?, Boolean, Boolean) -> Result<NeteasePlaylist>,
 ) {
     val palette = LocalPalette.current
     var link by remember { mutableStateOf("") }
+    val followScope = rememberCoroutineScope()
+    var following by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     val cardShape = RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp)
     val inputShape = RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp)
@@ -597,11 +599,15 @@ private fun FollowNeteasePanel(
                 text = "同步",
                 kind = PwaBtnKind.Default,
                 small = true,
-                enabled = link.trim().isNotEmpty(),
+                enabled = link.trim().isNotEmpty() && !following,
                 onClick = {
-                    val res = onFollow(link.trim(), false, true)
-                    res.onSuccess { link = "" }
-                        .onFailure { errorMsg = it.message ?: "同步失败" }
+                    following = true
+                    errorMsg = null
+                    followScope.launch {
+                        onFollow(link.trim(), false, true).onSuccess { link = "" }
+                            .onFailure { errorMsg = it.message ?: "同步失败" }
+                        following = false
+                    }
                 },
             )
         }
@@ -664,9 +670,15 @@ private fun FollowNeteasePanel(
                                 text = "同步",
                                 kind = PwaBtnKind.Quiet,
                                 small = true,
+                                enabled = !following,
                                 onClick = {
-                                    onFollow(if (item.liked) null else item.id, item.liked, false)
-                                        .onFailure { errorMsg = it.message ?: "同步失败" }
+                                    following = true
+                                    errorMsg = null
+                                    followScope.launch {
+                                        onFollow(if (item.liked) null else item.id, item.liked, false)
+                                            .onFailure { errorMsg = it.message ?: "同步失败" }
+                                        following = false
+                                    }
                                 },
                             )
                         }
@@ -804,8 +816,8 @@ internal fun NeteasePlaylistDetailScreen(
     onOpenOutputSheet: () -> Unit,
     onBack: () -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
-    onSyncNow: () -> Result<Unit>,
-    onUnfollow: () -> Unit,
+    onSyncNow: suspend () -> Result<Unit>,
+    onUnfollow: suspend () -> Result<Unit>,
     onOpenSearch: () -> Unit,
     online: OnlineShelf? = null,
     onlineBackLabel: String = "搜索",
@@ -816,13 +828,14 @@ internal fun NeteasePlaylistDetailScreen(
     val app = remember(context) { context.applicationContext as? TrackFerryApp }
     val isLive = AdminApiHelper.rememberIsLive(app)
     val scope = rememberCoroutineScope()
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp
+    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
     var onlyLibrary by remember(playlist.id) { mutableStateOf(false) }
     var query by remember(playlist.id) { mutableStateOf("") }
     var statusNotice by remember(playlist.id) { mutableStateOf<String?>(null) }
     var confirmDrop by remember { mutableStateOf(false) }
     var showMissingExpanded by remember(playlist.id) { mutableStateOf(false) }
     var syncNonce by remember(playlist.id) { mutableStateOf(0) }
+    var syncing by remember(playlist.id) { mutableStateOf(false) }
     var remoteEntries by remember(playlist.id) { mutableStateOf<List<SyncedPlaylistEntry>?>(null) }
     var remoteSummary by remember(playlist.id) { mutableStateOf<SyncedPlaylistSummary?>(null) }
     var remoteSyncedAtMs by remember(playlist.id) { mutableStateOf(playlist.syncedAtMs) }
@@ -1083,16 +1096,22 @@ internal fun NeteasePlaylistDetailScreen(
                             )
                         }
                         if (online == null) PwaButton(
-                            text = "现在刷新",
+                            text = if (syncing) "正在刷新…" else "现在刷新",
+                            enabled = !syncing,
                             kind = PwaBtnKind.Quiet,
                             small = true,
                             onClick = {
-                                onSyncNow()
-                                    .onSuccess {
-                                        statusNotice = "刷新好了"
-                                        syncNonce += 1
-                                    }
-                                    .onFailure { statusNotice = it.message ?: "刷新失败" }
+                                syncing = true
+                                statusNotice = null
+                                scope.launch {
+                                    onSyncNow()
+                                        .onSuccess {
+                                            statusNotice = "刷新好了"
+                                            syncNonce += 1
+                                        }
+                                        .onFailure { statusNotice = it.message ?: "刷新失败" }
+                                    syncing = false
+                                }
                             },
                         )
                         if (effectiveSummary.library < effectiveSummary.total) {
@@ -1316,8 +1335,10 @@ internal fun NeteasePlaylistDetailScreen(
                                 small = true,
                                 onClick = {
                                     confirmDrop = false
-                                    onUnfollow()
-                                    onBack()
+                                    scope.launch {
+                                        onUnfollow().onSuccess { onBack() }
+                                            .onFailure { statusNotice = it.message ?: "取消同步失败" }
+                                    }
                                 },
                             )
                         }
@@ -1560,7 +1581,7 @@ internal fun LibraryCatalogScreen(
         }
     }
     val title = if (isArtists) "歌手" else "专辑"
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp
+    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -1853,14 +1874,14 @@ internal fun PlaylistDetailScreen(
     onPlayFromIndex: (List<Track>, Int) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onOpenTrackMenu: (Track) -> Unit,
-    onRenamePlaylist: (String) -> Unit = {},
-    onDeletePlaylist: () -> Unit = {},
+    onRenamePlaylist: suspend (String) -> Unit = {},
+    onDeletePlaylist: suspend () -> Unit = {},
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as? TrackFerryApp }
     val scope = rememberCoroutineScope()
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp
+    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
     var query by remember(playlist.id) { mutableStateOf("") }
     var displayName by remember(playlist.id, playlist.name) { mutableStateOf(playlist.name) }
     var editingMode by remember { mutableStateOf<String?>(null) }
@@ -1876,7 +1897,7 @@ internal fun PlaylistDetailScreen(
     val listGuid = playlist.guid.ifBlank { playlist.id }
     val actions = LocalTrackFerryActions.current
     val isLive = AdminApiHelper.rememberIsLive(app)
-    LaunchedEffect(listGuid, isLive) {
+    LaunchedEffect(listGuid, isLive, playlist.trackIds) {
         if (!isLive || app == null) return@LaunchedEffect
         val encId = URLEncoder.encode(listGuid, "UTF-8").replace("+", "%20")
         AdminApiHelper.requestJson(app, "GET", "/api/library/playlists/$encId").onSuccess { root ->
@@ -2004,9 +2025,7 @@ internal fun PlaylistDetailScreen(
                                 icon = TfIcon.Play,
                                 onClick = {
                                     if (hasResume) {
-                                        val targetTrack = sortedTracks.getOrNull(resumeIdx)
-                                        val startIdx = targetTrack?.let { t -> playableSorted.indexOfFirst { it.id == t.id } }
-                                            ?.takeIf { it >= 0 } ?: 0
+                                        val startIdx = sortedTracks.take(resumeIdx).count { it.sourceKey != "missing" }.coerceAtMost(playableSorted.lastIndex)
                                         app?.playbackController?.playQueue(playableSorted, startIdx, startFromMs = resumePosMs, playlistId = listGuid)
                                             ?: onPlayFromIndex(playableSorted, startIdx)
                                     } else {
@@ -2154,7 +2173,7 @@ internal fun PlaylistDetailScreen(
                             onClick = {
                                 if (!isMissing) {
                                     val playable = filteredTracks.filterNot { it.sourceKey == "missing" }
-                                    val targetIdx = playable.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                                    val targetIdx = filteredTracks.take(idx).count { it.sourceKey != "missing" }
                                     if (playable.isNotEmpty()) {
                                         app?.playbackController?.playQueue(playable, targetIdx, playlistId = listGuid)
                                             ?: onPlayFromIndex(playable, targetIdx)
@@ -2230,15 +2249,14 @@ internal fun PlaylistDetailScreen(
                                 small = true,
                                 enabled = canSubmit,
                                 onClick = {
-                                    if (isDelete) {
-                                        editingMode = null
-                                        onDeletePlaylist()
-                                        onBack()
-                                    } else {
+                                    scope.launch {
                                         val next = draftName.trim()
-                                        displayName = next
-                                        onRenamePlaylist(next)
-                                        editingMode = null
+                                        runCatching {
+                                            if (isDelete) onDeletePlaylist() else onRenamePlaylist(next)
+                                        }.onSuccess {
+                                            editingMode = null
+                                            if (isDelete) onBack() else displayName = next
+                                        }.onFailure { app?.playbackStore?.setErrorMessage(it.message ?: "歌单修改失败") }
                                     }
                                 },
                             )
@@ -2257,6 +2275,7 @@ internal fun PlaylistDetailScreen(
 @Composable
 internal fun FavoritesDetailScreen(
     tracks: List<Track>,
+    status: String?,
     fallbackArtwork: ArtworkPalette,
     currentTrackId: String?,
     activeOutput: OutputTarget,
@@ -2267,7 +2286,8 @@ internal fun FavoritesDetailScreen(
     onOpenTrackMenu: (Track) -> Unit,
 ) {
     val palette = LocalPalette.current
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp
+    val playable = remember(tracks) { tracks.filterNot { it.sourceKey == "missing" } }
+    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
 
     LazyColumn(
         flingBehavior = rememberIosFlingBehavior(),
@@ -2320,18 +2340,21 @@ internal fun FavoritesDetailScreen(
                         color = palette.ink2,
                         fontSize = DesignTokens.TypeSize.body,
                     )
-                    if (tracks.isNotEmpty()) {
+                    if (playable.isNotEmpty()) {
                         PwaButton(
                             text = "播放收藏",
                             kind = PwaBtnKind.Default,
                             icon = TfIcon.Play,
-                            onClick = { onPlayFromIndex(tracks, 0) },
+                            onClick = { onPlayFromIndex(playable, 0) },
                         )
                     }
                 }
             }
         }
-        if (tracks.isEmpty()) {
+        if (status != null) {
+            item(key = "fav_status") { Text(status, color = palette.ink2, fontSize = DesignTokens.TypeSize.body) }
+        }
+        if (tracks.isEmpty() && status == null) {
             item(key = "fav_empty") {
                 Text(
                     text = "还没有收藏。",
@@ -2343,7 +2366,7 @@ internal fun FavoritesDetailScreen(
         } else {
             keyedItemsIndexed(
                 items = tracks,
-                key = { _, t -> "fav_${t.id}" },
+                key = { index, track -> "fav_${track.id}_$index" },
                 contentType = { _, _ -> "detail_track" },
             ) { idx, track ->
                 DetailTrackRow(
@@ -2352,7 +2375,10 @@ internal fun FavoritesDetailScreen(
                     showAlbum = true,
                     isCurrent = track.id == currentTrackId,
                     showDivider = idx < tracks.lastIndex,
-                    onClick = { onPlayFromIndex(tracks, idx) },
+                    onClick = {
+                        if (track.sourceKey != "missing")
+                            onPlayFromIndex(playable, tracks.take(idx).count { it.sourceKey != "missing" })
+                    },
                     onToggleFavorite = { onToggleFavorite(track.id) },
                     onOpenMenu = { onOpenTrackMenu(track) },
                 )
@@ -2386,7 +2412,7 @@ internal fun AlbumDetailScreen(
     val app = remember(context) { context.applicationContext as? TrackFerryApp }
     val isLive = AdminApiHelper.rememberIsLive(app)
     val scope = rememberCoroutineScope()
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp
+    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
     var sortByTitle by remember(album.id) { mutableStateOf(false) }
     var randomExcluded by remember(album.id) { mutableStateOf(false) }
     var orderedOnce by remember(album.id) { mutableStateOf(false) }
@@ -2586,7 +2612,7 @@ internal fun ArtistDetailScreen(
     onOpenTrackMenu: (Track) -> Unit,
 ) {
     val palette = LocalPalette.current
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp
+    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
     var query by remember(artist.id) { mutableStateOf("") }
     val filteredTracks = remember(tracks, query) {
         val k = query.trim().lowercase()

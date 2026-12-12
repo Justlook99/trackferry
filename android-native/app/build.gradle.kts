@@ -12,6 +12,25 @@ val base = parts[0] * 10_000 + parts[1] * 100 + parts[2]
 val keyFile = rootProject.file("../.private/trackferry-app.properties")
 val key = Properties().apply { if (keyFile.isFile) keyFile.inputStream().use(::load) }
 
+val nativeRoot = rootProject.file("../native-core")
+val nativeLibraries = file("src/main/jniLibs")
+val buildReleaseCore = tasks.register<Exec>("buildReleaseCore") {
+    workingDir(nativeRoot)
+    inputs.files(nativeRoot.resolve("Cargo.toml"), nativeRoot.resolve("Cargo.lock"),
+        rootProject.file("../internal/names/t2s.txt"), rootProject.file("../internal/update/release-public-key.txt"))
+    inputs.dir(nativeRoot.resolve("crates"))
+    outputs.files(listOf("arm64-v8a", "armeabi-v7a").map { nativeLibraries.resolve("$it/libtf_core.so") })
+    val local = rootProject.file("local.properties")
+    if (local.isFile && System.getenv("ANDROID_HOME").isNullOrBlank()) {
+        val sdk = Properties().apply { local.inputStream().use(::load) }.getProperty("sdk.dir")
+        if (!sdk.isNullOrBlank()) environment("ANDROID_HOME", sdk)
+    }
+    commandLine("cargo", "ndk", "-P", "26", "-t", "aarch64-linux-android", "-t", "armv7-linux-androideabi",
+        "-o", nativeLibraries.absolutePath, "build", "--profile", "android", "--locked", "-p", "tf-core")
+}
+
+tasks.matching { it.name == "mergeReleaseJniLibFolders" }.configureEach { dependsOn(buildReleaseCore) }
+
 android {
     namespace = "com.trackferry.nativeapp"
     compileSdk = 36
@@ -73,7 +92,12 @@ android {
             it.systemProperty("trackferry.test.jvm", "true")
             providers.gradleProperty("trackferryNativeTestLibrary").orNull?.let { path ->
                 it.systemProperty("trackferry.test.nativeLibrary", path)
+                it.inputs.file(path)
+                it.reports.junitXml.outputLocation.set(layout.buildDirectory.dir("native-contract/${it.name}/xml"))
+                it.reports.html.outputLocation.set(layout.buildDirectory.dir("native-contract/${it.name}/html"))
+                it.binaryResultsDirectory.set(layout.buildDirectory.dir("native-contract/${it.name}/binary"))
             }
+            it.inputs.dir(rootProject.file("../native-core/testdata"))
             it.systemProperty("trackferry.policy.fixtures", rootProject.file("../native-core/testdata/policy_cases.json").absolutePath)
         }
     }

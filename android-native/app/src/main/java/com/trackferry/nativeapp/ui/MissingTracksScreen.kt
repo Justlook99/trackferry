@@ -225,7 +225,7 @@ fun MissingTracksScreen(
     val app = context.applicationContext as? TrackFerryApp
     val scope = rememberCoroutineScope()
     val fling = rememberIosFlingBehavior()
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp
+    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
 
     var songs by remember { mutableStateOf<List<MissingTrackItem>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }

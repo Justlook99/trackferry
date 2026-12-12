@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::decoder::{PcmSource, SymphoniaDecoder, SynthAudioSource};
 use crate::dsp::{
-    DspSettings, EqPreset, FadeProcessor, ParametricEq5, ReplayGainLimiter, ReplayGainMode,
+    DspSettings, EqPreset, FadeProcessor, ReplayGainLimiter, ReplayGainMode, SmoothEq,
     SpectrumAnalyzer32, SpectrumSnapshot, EQ_BAND_COUNT,
 };
 use crate::error::{AudioError, AudioResult};
@@ -492,7 +492,7 @@ fn run_audio_worker(
     let mut share_mode = OutputShareMode::Shared;
     let mut volume = 0.85f32;
     let mut selected_device_id: Option<String> = None;
-    let mut eq = ParametricEq5::new(48_000);
+    let mut eq = SmoothEq::new(48_000);
     let mut rg = ReplayGainLimiter::default();
     let mut fade = FadeProcessor::default();
     let mut spectrum = SpectrumAnalyzer32::new(48_000, spectrum_snap);
@@ -503,7 +503,7 @@ fn run_audio_worker(
                                   device_id: Option<&str>,
                                   src: &dyn PcmSource,
                                   mode: OutputShareMode,
-                                  eq: &mut ParametricEq5,
+                                  eq: &mut SmoothEq,
                                   spectrum: &mut SpectrumAnalyzer32,
                                   shared: &SharedAtomics|
      -> AudioResult<()> {

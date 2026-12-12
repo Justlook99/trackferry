@@ -122,6 +122,7 @@ func (s *Server) tvMetadata(refs []tv.Ref) []tvTrack {
 
 type tvCommandRequest struct {
 	tv.Command
+	Wait     bool    `json:"wait_for_confirmation"`
 	Source   string  `json:"source"`
 	SourceID string  `json:"source_id"`
 	Name     string  `json:"name"`
@@ -213,6 +214,10 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Log.Info("电视　接收操作", "指令", result.ID, "动作", c.Action, "曲目数", len(c.Items))
+	if req.Wait {
+		s.confirmTVHandoff(w, r, id, result.ID)
+		return
+	}
 	writeJSON(w, 202, result)
 }
 

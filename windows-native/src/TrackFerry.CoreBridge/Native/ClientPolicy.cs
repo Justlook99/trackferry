@@ -7,9 +7,24 @@ internal static class ClientPolicy
 {
     private static bool _available = TfCoreNative.IsAvailable;
 
-    public static bool CheckContract() => Query("""{"op":"contract"}""") is { } data && data.TryGetInt32(out var version) && version == 2;
+    public static bool CheckContract() => Query("""{"op":"contract"}""") is { } data && data.TryGetInt32(out var version) && version == 3;
+
+    internal static (int Changed, int Queued, string Error) WriteOutcome(JsonElement response, IReadOnlyList<string>? expected = null)
+    {
+        if (response.ValueKind != JsonValueKind.Object || !response.TryGetProperty("targets", out var targets)
+            || Call(new { op = "write_outcome", targets, expected }) is not { } result)
+            return (0, 0, "未收到完整写入结果");
+        return (result.GetProperty("changed").GetInt32(), result.GetProperty("queued").GetInt32(),
+            result.GetProperty("error").GetString() ?? "");
+    }
 
     private static JsonElement? Call(object request) => Query(JsonSerializer.Serialize(request));
+
+    internal static JsonElement? QueueInsert(bool tv, bool next, string id, string title, string artist) =>
+        Call(new { op = "queue_insert", tv, next, id, title, artist });
+
+    internal static JsonElement? PlaylistProgress(string id, TimeSpan position, long sessionMs, long sampledMs, bool finished) =>
+        Call(new { op = "playlist_progress", id, position_ms = (long)position.TotalMilliseconds, session_ms = sessionMs, sampled_ms = sampledMs, finished });
 
     internal static JsonElement? Query(string request)
     {
@@ -59,6 +74,9 @@ internal static class ClientPolicy
 
     internal static string SourceName(string source, string? origin, string? label) =>
         Call(new { op = "source", source, origin, label })?.GetString() ?? source;
+
+    internal static bool IsOrigin(string origin) =>
+        Call(new { op = "origin", origin })?.GetBoolean() == true;
 
     internal static int LibraryRetryDelay(int attempts) =>
         Call(new { op = "library_retry", failed_attempts = attempts })?.GetInt32()

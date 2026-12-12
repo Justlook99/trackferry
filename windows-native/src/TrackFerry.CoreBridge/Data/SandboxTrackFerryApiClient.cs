@@ -1,4 +1,5 @@
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.CoreBridge.State;
 
 namespace TrackFerry.CoreBridge.Data;
 
@@ -336,7 +337,7 @@ public sealed class SandboxTrackFerryApiClient : ITrackFerryApiClient
     public Task<(bool Ok, string Message, byte[]? AudioBytes, string? ContentType)> PreviewAiVoiceWithAudioAsync(AiModeConfig draft, string text, string deviceId, string? speechApiKey = null, CancellationToken ct = default)
         => Task.FromResult<(bool, string, byte[]?, string?)>((true, string.IsNullOrWhiteSpace(deviceId) ? "演示模式无 TTS 音频流，连接真实服务器后可在本机直接出声试听。" : "已送到音箱试听（演示模式）。", null, null));
 
-    public Task<RemotePlaybackSnapshotModel?> GetRemotePlaybackSnapshotAsync(OutputTargetKind targetKind, string targetId, CancellationToken ct = default)
+    public Task<RemotePlaybackSnapshotModel?> GetRemotePlaybackSnapshotAsync(OutputTargetKind targetKind, string targetId, int want = ListRules.Page, CancellationToken ct = default)
     {
         if (targetKind is OutputTargetKind.AndroidTv or OutputTargetKind.DlnaRenderer)
         {
@@ -469,6 +470,9 @@ public sealed class SandboxTrackFerryApiClient : ITrackFerryApiClient
             new ChartDetailInfo(platform, "hot", "热歌榜", null, 10, 6, 4, null),
             new ChartDetailInfo(platform, "new", "新歌榜", null, 10, 5, 5, null)
         });
+
+    public Task<IReadOnlyList<TrackItem>> GetFollowTracksAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<TrackItem>>(Array.Empty<TrackItem>());
 
     public Task<IReadOnlyList<TrackItem>> GetChartTracksAsync(string platform, string chartKey, CancellationToken ct = default)
         => Task.FromResult<IReadOnlyList<TrackItem>>(Array.Empty<TrackItem>());

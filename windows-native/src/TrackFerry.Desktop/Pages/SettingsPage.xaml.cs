@@ -192,75 +192,106 @@ public sealed partial class SettingsPage : Page
     {
         var palette = _services.ThemeManager.CurrentPalette;
         var user = _services.CurrentMe.User;
-        var canManageFamily = _services.CanSettings;
+        var canManageFamily = _services.CanSettings && user.IsAdmin && !_services.IsSandboxMode;
         var devicesTask = _services.ApiClient.GetMyDevicesAsync();
         var usersTask = canManageFamily ? _services.ApiClient.GetUsersAsync() : null;
         var devices = await devicesTask;
         var users = usersTask is null ? Array.Empty<UserAccountSummary>() : await usersTask;
 
-        var root = new StackPanel { Spacing = 12 };
-        var heading = new Grid { ColumnSpacing = 12 };
+        var root = new StackPanel();
+
+        // 头部：首字母头像 + 名字 + 身份
+        var role = user.IsAdmin ? "管理员" : user.Role == "member" ? "家庭成员" : "身份待确认";
+        var display = string.IsNullOrWhiteSpace(user.Name) || user.Name == role ? user.Username : user.Name;
+        if (string.IsNullOrWhiteSpace(display)) display = role;
+        var heading = new Grid { ColumnSpacing = 14, Padding = new Thickness(18, 16, 18, 14) };
+        heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var identity = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        heading.Children.Add(new Border
+        {
+            Width = 42,
+            Height = 42,
+            CornerRadius = new CornerRadius(21),
+            Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(palette.IsDark ? (byte)46 : (byte)30, palette.Stone.R, palette.Stone.G, palette.Stone.B)),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = display[..1].ToUpperInvariant(),
+                FontSize = 17,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(palette.StoneHi),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        });
+        var identity = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         identity.Children.Add(new TextBlock
         {
-            Text = "我的账号",
+            Text = display,
             FontSize = 15,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(palette.Ink)
+            Foreground = new SolidColorBrush(palette.Ink),
+            TextTrimming = TextTrimming.CharacterEllipsis
         });
-        var role = user.IsAdmin ? "管理员" : "家庭成员";
-        var identityText = user.Name == role ? $"{role} · {user.Username}" : $"{user.Name} · {role} · {user.Username}";
         identity.Children.Add(new TextBlock
         {
-            Text = identityText,
-            FontSize = 12,
-            Foreground = new SolidColorBrush(palette.Ink2),
-            TextWrapping = TextWrapping.Wrap
+            Text = display == user.Username || string.IsNullOrWhiteSpace(user.Username) ? "当前登录的账号" : $"账号 {user.Username}",
+            FontSize = 11.5,
+            Foreground = new SolidColorBrush(palette.Ink3),
+            TextTrimming = TextTrimming.CharacterEllipsis
         });
+        Grid.SetColumn(identity, 1);
         heading.Children.Add(identity);
-        var accountIcon = new FontIcon
+        var badge = new Border
         {
-            Glyph = "\uE77B",
-            FontSize = 18,
-            Foreground = new SolidColorBrush(palette.Stone)
+            Padding = new Thickness(9, 3, 9, 4),
+            CornerRadius = new CornerRadius(6),
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = Segmented.WellBrush(palette),
+            Child = new TextBlock
+            {
+                Text = role,
+                FontSize = 11.5,
+                Foreground = new SolidColorBrush(user.IsAdmin ? palette.StoneHi : palette.Ink2)
+            }
         };
-        Grid.SetColumn(accountIcon, 1);
-        heading.Children.Add(accountIcon);
+        Grid.SetColumn(badge, 2);
+        heading.Children.Add(badge);
         root.Children.Add(heading);
 
-        var manageDevices = AccountAction("管理登录设备", $"{devices.Count} 台", palette);
+        var rows = new StackPanel { Padding = new Thickness(6, 0, 6, 6) };
+        var manageDevices = AccountAction(Controls.IconKind.Monitor, "登录设备", "看看账号在哪些设备上登录，不用的可以移除", $"{devices.Count} 台", palette);
         manageDevices.Click += async (_, _) => await ShowAccountDevicesAsync();
-        root.Children.Add(AccountDivider(manageDevices, palette));
+        rows.Children.Add(AccountDivider(palette));
+        rows.Children.Add(manageDevices);
 
         if (canManageFamily)
         {
-            var manageFamily = AccountAction("家庭成员", $"{users.Count} 人", palette);
+            var manageFamily = AccountAction(Controls.IconKind.House, "家庭成员", "添加成员，分配能管的歌单和闹钟音箱", $"{users.Count} 人", palette);
             manageFamily.Click += async (_, _) => await ShowFamilyMembersAsync(
                 await _services.ApiClient.GetUsersAsync());
-            root.Children.Add(AccountDivider(manageFamily, palette));
+            rows.Children.Add(AccountDivider(palette));
+            rows.Children.Add(manageFamily);
         }
+        root.Children.Add(rows);
 
         if (_multiUserAccountCard is null)
         {
             _multiUserAccountCard = new Border
             {
-                Padding = new Thickness(18, 14, 18, 14),
                 CornerRadius = new CornerRadius(14),
-                Background = new SolidColorBrush(_services.ThemeManager.GetCardGlassColor()),
-                BorderBrush = new SolidColorBrush(palette.Line),
                 BorderThickness = new Thickness(1),
                 Child = root
             };
-            SecDevice.Children.Add(_multiUserAccountCard);
+            SecDevice.Children.Insert(Math.Min(1, SecDevice.Children.Count), _multiUserAccountCard);
         }
         else
         {
             _multiUserAccountCard.Child = root;
-            _multiUserAccountCard.Background = new SolidColorBrush(_services.ThemeManager.GetCardGlassColor());
-            _multiUserAccountCard.BorderBrush = new SolidColorBrush(palette.Line);
         }
+        _multiUserAccountCard.Background = new SolidColorBrush(palette.Elevated);
+        _multiUserAccountCard.BorderBrush = new SolidColorBrush(palette.Line);
     }
 
     private static Border AccountDivider(UIElement child, TrackFerryPalette palette) => new()
@@ -270,17 +301,18 @@ public sealed partial class SettingsPage : Page
         Child = child
     };
 
+    /// <summary>弹窗列表里的一行（成员、设备）：标题 + 右侧说明 + 箭头。</summary>
     private static Button AccountAction(string title, string count, TrackFerryPalette palette)
     {
         var content = new Grid { ColumnSpacing = 10 };
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
+        content.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
         var countText = new TextBlock { Text = count, FontSize = 12, Foreground = new SolidColorBrush(palette.Ink2), VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(countText, 1);
         content.Children.Add(countText);
-        var chevron = new FontIcon { Glyph = "\uE76C", FontSize = 10, Foreground = new SolidColorBrush(palette.Ink2) };
+        var chevron = new Controls.MorphIcon { Kind = Controls.IconKind.Right, Size = 10, Foreground = new SolidColorBrush(palette.Ink3), VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(chevron, 2);
         content.Children.Add(chevron);
         var button = new Button
@@ -291,8 +323,57 @@ public sealed partial class SettingsPage : Page
             Background = new SolidColorBrush(Colors.Transparent),
             Foreground = new SolidColorBrush(palette.Ink),
             BorderThickness = new Thickness(0),
-            Padding = new Thickness(4, 8, 4, 4),
-            CornerRadius = new CornerRadius(6)
+            Padding = new Thickness(4, 10, 4, 10),
+            CornerRadius = new CornerRadius(8)
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"{title}，{count}");
+        return button;
+    }
+
+    /// <summary>行间分隔线：从文字起点开始，和图标列错开。</summary>
+    private static Border AccountDivider(TrackFerryPalette palette) => new()
+    {
+        Height = 1,
+        Margin = new Thickness(50, 0, 12, 0),
+        Background = new SolidColorBrush(palette.Line)
+    };
+
+    private static Button AccountAction(Controls.IconKind icon, string title, string hint, string count, TrackFerryPalette palette)
+    {
+        var content = new Grid { ColumnSpacing = 14 };
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        content.Children.Add(new Controls.MorphIcon
+        {
+            Kind = icon,
+            Size = 15,
+            Foreground = new SolidColorBrush(palette.StoneHi),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        var text = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(palette.Ink) });
+        text.Children.Add(new TextBlock { Text = hint, FontSize = 11.5, Foreground = new SolidColorBrush(palette.Ink3), TextTrimming = TextTrimming.CharacterEllipsis });
+        Grid.SetColumn(text, 1);
+        content.Children.Add(text);
+        var countText = new TextBlock { Text = count, FontSize = 12.5, Foreground = new SolidColorBrush(palette.Ink2), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(countText, 2);
+        content.Children.Add(countText);
+        var chevron = new Controls.MorphIcon { Kind = Controls.IconKind.Right, Size = 10, Foreground = new SolidColorBrush(palette.Ink3), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(chevron, 3);
+        content.Children.Add(chevron);
+        var button = new Button
+        {
+            Content = content,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Background = new SolidColorBrush(Colors.Transparent),
+            Foreground = new SolidColorBrush(palette.Ink),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(6, 11, 12, 11),
+            CornerRadius = new CornerRadius(10)
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"{title}，{count}");
         return button;
@@ -370,34 +451,6 @@ public sealed partial class SettingsPage : Page
         Display(await _services.ApiClient.GetMyDevicesAsync());
         await dialog.ShowAsync();
         if (changed && IsLoaded) await RefreshMultiUserCardAsync();
-    }
-
-    private async Task ShowFamilyMembersAsync(IReadOnlyList<UserAccountSummary> users)
-    {
-        var palette = _services.ThemeManager.CurrentPalette;
-        var root = new StackPanel { Spacing = 8 };
-        root.Children.Add(new TextBlock
-        {
-            Text = "成员和权限可在网页端「设置 → 家庭成员」管理。",
-            Foreground = new SolidColorBrush(palette.Ink2),
-            TextWrapping = TextWrapping.Wrap
-        });
-        var rows = new StackPanel();
-        foreach (var user in users)
-        {
-            var role = user.Role == "admin" ? "管理员" : "成员";
-            var status = user.Disabled ? " · 已停用" : "";
-            var panel = new StackPanel { Padding = new Thickness(0, 8, 0, 8), Spacing = 3 };
-            panel.Children.Add(new TextBlock { Text = user.DisplayName, Foreground = new SolidColorBrush(palette.Ink) });
-            panel.Children.Add(new TextBlock
-            {
-                Text = $"{user.Username} · {role}{status} · {user.DeviceCount} 台设备 · {user.ListIds.Count} 张歌单 · {user.AlarmDevices.Count} 台音箱",
-                FontSize = 12, Foreground = new SolidColorBrush(palette.Ink2), TextWrapping = TextWrapping.Wrap
-            });
-            rows.Children.Add(AccountDivider(panel, palette));
-        }
-        root.Children.Add(new ScrollViewer { Content = rows, MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-        await AccountDialog("家庭成员", root, palette).ShowAsync();
     }
 
     private ContentDialog AccountDialog(string title, FrameworkElement content, TrackFerryPalette palette)
@@ -1452,7 +1505,9 @@ public sealed partial class SettingsPage : Page
             row.Children.Add(info);
 
             var moveBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-            var upBtn = new Button { Content = "↑", IsEnabled = idx > 0, Padding = new Thickness(8, 3, 8, 3), CornerRadius = new CornerRadius(8) };
+            var upBtn = new Button { Content = new Controls.MorphIcon { Kind = Controls.IconKind.MoveUp, Size = 14 }, IsEnabled = idx > 0, Padding = new Thickness(8, 3, 8, 3), CornerRadius = new CornerRadius(8) };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(upBtn, $"上移{src.Name}");
+            ToolTipService.SetToolTip(upBtn, "上移");
             upBtn.Click += async (_, _) =>
             {
                 (_orderedLibSources[idx - 1], _orderedLibSources[idx]) = (_orderedLibSources[idx], _orderedLibSources[idx - 1]);
@@ -1460,7 +1515,9 @@ public sealed partial class SettingsPage : Page
                 var res = await _services.ApiClient.SaveLibraryOrderAsync(_orderedLibSources.Select(s => s.Id).ToList());
                 NotifyFeedback(res.Message);
             };
-            var downBtn = new Button { Content = "↓", IsEnabled = idx < _orderedLibSources.Count - 1, Padding = new Thickness(8, 3, 8, 3), CornerRadius = new CornerRadius(8) };
+            var downBtn = new Button { Content = new Controls.MorphIcon { Kind = Controls.IconKind.MoveDown, Size = 14 }, IsEnabled = idx < _orderedLibSources.Count - 1, Padding = new Thickness(8, 3, 8, 3), CornerRadius = new CornerRadius(8) };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(downBtn, $"下移{src.Name}");
+            ToolTipService.SetToolTip(downBtn, "下移");
             downBtn.Click += async (_, _) =>
             {
                 (_orderedLibSources[idx + 1], _orderedLibSources[idx]) = (_orderedLibSources[idx], _orderedLibSources[idx + 1]);
@@ -2243,15 +2300,8 @@ public sealed partial class SettingsPage : Page
         };
         var lightPreset = GetSelectedTag(LightThemeCombo) == "paper" ? ThemePreset.Paper : ThemePreset.Mist;
         var darkPreset = GetSelectedTag(DarkThemeCombo) == "obsidian" ? ThemePreset.Obsidian : ThemePreset.Night;
-        // 合并为单次更新，避免连触 3~4 次闪屏重绘
-        if (tm.LightPreset != lightPreset) tm.PickPreset(lightPreset);
-        if (tm.DarkPreset != darkPreset) tm.PickPreset(darkPreset);
-        if (tm.Mode != mode) tm.SetMode(mode);
-        var resolved = tm.ResolvePreset();
-        if (tm.CurrentPreset != resolved)
-        {
-            _services.MainWindow?.ApplyThemePreset(resolved);
-        }
+        if (tm.LightPreset == lightPreset && tm.DarkPreset == darkPreset && tm.Mode == mode) return;
+        _services.MainWindow?.SetThemePreferences(mode, lightPreset, darkPreset);
         SyncThemeControlsFromManager();
     }
 

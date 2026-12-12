@@ -235,7 +235,7 @@ internal fun MoreHomeContent(
 ) {
     val palette = LocalPalette.current
     val fling = rememberIosFlingBehavior()
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp
+    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
     val titleStyle = TextStyle(
         fontSize = DesignTokens.TypeSize.displayLarge,
         lineHeight = 41.sp,

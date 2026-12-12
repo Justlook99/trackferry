@@ -32,15 +32,15 @@ interface TrackFerryRepository {
     fun toggleFavorite(trackId: String)
     /** 按界面上看到的状态收藏/取消：播放中的歌可能不在已加载的曲库里，不能靠曲库里的副本去猜下一步。 */
     fun setFavorite(track: Track, enabled: Boolean)
-    fun addTrackToPlaylist(playlistId: String, trackId: String)
-    fun removeTrackFromPlaylist(playlistId: String, trackId: String)
-    fun createPlaylist(name: String, description: String = ""): Playlist
-    fun renamePlaylist(playlistId: String, name: String)
-    fun deletePlaylist(playlistId: String)
-    fun followNeteasePlaylist(linkOrId: String? = null, liked: Boolean = false): Result<NeteasePlaylist>
-    fun syncNeteasePlaylist(id: String): Result<Unit>
-    fun unfollowNeteasePlaylist(id: String): Result<Unit>
-    fun saveChartAsPlaylist(platform: String, chartKey: String): Playlist?
+    suspend fun addTrackToPlaylist(playlistId: String, trackId: String)
+    suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String)
+    suspend fun createPlaylist(name: String, description: String = ""): Playlist
+    suspend fun renamePlaylist(playlistId: String, name: String)
+    suspend fun deletePlaylist(playlistId: String)
+    suspend fun followNeteasePlaylist(linkOrId: String? = null, liked: Boolean = false): Result<NeteasePlaylist>
+    suspend fun syncNeteasePlaylist(id: String): Result<Unit>
+    suspend fun unfollowNeteasePlaylist(id: String): Result<Unit>
+    suspend fun saveChartAsPlaylist(platform: String, chartKey: String): Playlist?
     fun recordPlayHistory(track: Track, outputName: String)
     fun toggleDownload(trackId: String)
     fun updateSimulation(transform: (SandboxSimulationState) -> SandboxSimulationState)

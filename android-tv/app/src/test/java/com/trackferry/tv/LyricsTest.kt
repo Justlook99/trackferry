@@ -5,6 +5,16 @@ import org.junit.Test
 
 class LyricsTest {
     @Test
+    fun commonTimeline() {
+        java.io.File(requireNotNull(System.getProperty("trackferry.lyrics.fixtures"))).readLines().forEach { line ->
+            val (source, at, text) = line.split('\t')
+            val first = parseLyrics(source.replace("\\n", "\n")).first()
+            assertEquals(line, at.toLong(), first.atMs)
+            assertEquals(line, text.replace("\\n", "\n"), first.text)
+        }
+    }
+
+    @Test
     fun `timestamps follow seeks in either direction and join translations`() {
         val lines = parseLyrics(
             """

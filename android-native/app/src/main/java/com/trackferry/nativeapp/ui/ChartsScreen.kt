@@ -233,7 +233,7 @@ fun ChartsScreen(
 
     val fling = rememberIosFlingBehavior()
     val actions = LocalTrackFerryActions.current
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + DesignTokens.Layout.gutterDp
+    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + DesignTokens.Layout.gutterDp + navBarBottom()
 
     val totalCount = activeBoard?.summary?.total ?: activeBoard?.items?.size ?: 0
     val libraryHitCount = remember(activeBoard, libraryTrackIds) {
@@ -543,12 +543,14 @@ fun ChartsScreen(
                                     }
                                 } else {
                                     val repo = app?.repository
-                                    if (repo != null) {
+                                    if (repo != null && app.switchingRepository.isSandboxMode()) {
                                         val plName = "${activeBoard.platform}·${activeBoard.boardName}"
-                                        val created = repo.createPlaylist(plName, "")
-                                        activeBoard.items.forEach { repo.addTrackToPlaylist(created.id, it.track.id) }
-                                        savedNotice = "存好了：歌单“${created.name}”，${activeBoard.items.size} 首"
-                                    }
+                                        scope.launch {
+                                            val created = repo.createPlaylist(plName, "")
+                                            activeBoard.items.forEach { repo.addTrackToPlaylist(created.id, it.track.id) }
+                                            savedNotice = "存好了：歌单“${created.name}”，${activeBoard.items.size} 首"
+                                        }
+                                    } else savedNotice = "未能连接榜单，无法保存"
                                 }
                             }
                             .padding(horizontal = DesignTokens.Layout.gutterDp),

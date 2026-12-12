@@ -29,7 +29,7 @@
                 <StackPanel Orientation="Horizontal" Spacing="10">
                     <Button Style="{StaticResource TfIconButtonStyle}" Click="OnBackClick" Padding="4,2">
                         <StackPanel Orientation="Horizontal" Spacing="5">
-                            <FontIcon Glyph="&#xE72B;" FontSize="11" Foreground="{ThemeResource TfInk3Brush}" />
+                            <controls:MorphIcon Kind="Back" Size="11" Foreground="{ThemeResource TfInk2Brush}" />
                             <TextBlock Text="返回" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
                         </StackPanel>
                     </Button>
@@ -52,13 +52,13 @@
                 <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,6,0,0">
                     <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="PlayAllBtn" Click="OnPlayAllClick" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <controls:PlayGlyph Size="9.8" />
+                            <controls:MorphIcon Kind="Play" Size="11" />
                             <TextBlock x:Name="PlayAllLabel" FontSize="13" FontWeight="SemiBold" />
                         </StackPanel>
                     </Button>
                     <Button Style="{StaticResource TfSecondaryButtonStyle}" x:Name="PushBtn" Click="OnPushClick" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE7F5;" FontSize="12" Foreground="{ThemeResource TfStoneBrush}" />
+                            <controls:MorphIcon Kind="Speaker" Size="12" Foreground="{ThemeResource TfStoneHiBrush}" />
                             <TextBlock Text="推到音箱" FontSize="12.5" Foreground="{ThemeResource TfInkBrush}" />
                         </StackPanel>
                     </Button>
@@ -82,8 +82,8 @@
                         <TextBlock x:Name="AlbumsCountText" FontSize="13" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Bottom" Margin="0,0,0,2" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <Button Style="{StaticResource TfIconButtonStyle}" Tag="-1" Click="OnAlbumsRailStep" Width="30" Height="30" Padding="0" ToolTipService.ToolTip="往前"><FontIcon Glyph="&#xE76B;" FontSize="12" /></Button>
-                        <Button Style="{StaticResource TfIconButtonStyle}" Tag="1" Click="OnAlbumsRailStep" Width="30" Height="30" Padding="0" ToolTipService.ToolTip="往后"><FontIcon Glyph="&#xE76C;" FontSize="12" /></Button>
+                        <Button Style="{StaticResource TfIconButtonStyle}" Tag="-1" Click="OnAlbumsRailStep" Width="30" Height="30" Padding="0" ToolTipService.ToolTip="往前"><controls:MorphIcon Kind="Left" Size="12" /></Button>
+                        <Button Style="{StaticResource TfIconButtonStyle}" Tag="1" Click="OnAlbumsRailStep" Width="30" Height="30" Padding="0" ToolTipService.ToolTip="往后"><controls:MorphIcon Kind="Right" Size="12" /></Button>
                     </StackPanel>
                 </Grid>
                 <ScrollViewer x:Name="AlbumsScroll" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">

@@ -156,11 +156,11 @@ data class TrackFerryActions(
     val openOutputSheet: () -> Unit,
     val openEqSheet: () -> Unit,
     val openQualitySheet: () -> Unit,
-    val renamePlaylist: (String, String) -> Unit = { _, _ -> },
-    val deletePlaylist: (String) -> Unit = {},
-    val followNeteasePlaylist: (String?, Boolean) -> Result<com.trackferry.nativeapp.model.NeteasePlaylist> = { _, _ -> Result.failure(UnsupportedOperationException()) },
-    val syncNeteasePlaylist: (String) -> Result<Unit> = { Result.success(Unit) },
-    val unfollowNeteasePlaylist: (String) -> Result<Unit> = { Result.success(Unit) },
+    val renamePlaylist: suspend (String, String) -> Unit = { _, _ -> },
+    val deletePlaylist: suspend (String) -> Unit = {},
+    val followNeteasePlaylist: suspend (String?, Boolean) -> Result<com.trackferry.nativeapp.model.NeteasePlaylist> = { _, _ -> Result.failure(UnsupportedOperationException()) },
+    val syncNeteasePlaylist: suspend (String) -> Result<Unit> = { Result.failure(UnsupportedOperationException()) },
+    val unfollowNeteasePlaylist: suspend (String) -> Result<Unit> = { Result.failure(UnsupportedOperationException()) },
 )
 
 val LocalTrackFerryActions = staticCompositionLocalOf<TrackFerryActions?> { null }
@@ -459,7 +459,7 @@ fun TrackFerryRoot(
                                         app.haptics.lightTick()
                                         currentTrack?.let {
                                             val next = !it.isFavorite
-                                            app.playbackStore.setFavorite(it.id, next)
+                                            if (serverConfig.isSandboxMode) app.playbackStore.setFavorite(it.id, next)
                                             app.repository.setFavorite(it, next)
                                         }
                                     },
@@ -853,7 +853,7 @@ fun TrackFerryRoot(
                                     },
                                     onRemoveItem = { idx ->
                                         app.haptics.lightTick()
-                                        app.playbackStore.removeFromQueue(idx)
+                                        app.playbackController.removeQueueItem(idx)
                                     },
                                     onKeepCurrentOnly = {
                                         app.haptics.lightTick()
@@ -863,7 +863,7 @@ fun TrackFerryRoot(
                                     },
                                     onStopPlayback = {
                                         app.haptics.mediumClick()
-                                        if (activeOutput.kind == com.trackferry.nativeapp.model.OutputKind.XiaoAi) {
+                                        if (activeOutput.kind != com.trackferry.nativeapp.model.OutputKind.Local) {
                                             app.playbackController.stopRemoteSpeaker()
                                         } else {
                                             if (playback.isPlaying) {
@@ -888,18 +888,11 @@ fun TrackFerryRoot(
                                     },
                                     onPlayNext = { track ->
                                         app.haptics.lightTick()
-                                        app.playbackStore.enqueueNext(track)
+                                        app.playbackController.enqueue(track, next = true)
                                     },
                                     onAddToTail = { track ->
                                         app.haptics.lightTick()
-                                        val q = playback.queue
-                                        if (q.none { it.id == track.id }) {
-                                            app.playbackStore.setQueue(
-                                                tracks = q + track,
-                                                startIndex = playback.currentIndex,
-                                                autoPlay = playback.isPlaying,
-                                            )
-                                        }
+                                        app.playbackController.enqueue(track, next = false)
                                     },
                                     onAddToPlaylist = { track ->
                                         app.haptics.lightTick()
@@ -907,7 +900,7 @@ fun TrackFerryRoot(
                                     },
                                     onToggleFavorite = { track ->
                                         app.haptics.lightTick()
-                                        app.repository.toggleFavorite(track.id)
+                                        app.repository.setFavorite(track, !track.isFavorite)
                                     },
                                     onOpenVersions = {
                                         app.haptics.lightTick()
@@ -919,7 +912,11 @@ fun TrackFerryRoot(
                                         ?.let { plId ->
                                         {
                                             app.haptics.lightTick()
-                                            app.repository.removeTrackFromPlaylist(plId, route.track.id)
+                                            scope.launch {
+                                                runCatching { app.repository.removeTrackFromPlaylist(plId, route.track.id) }
+                                                    .onFailure { app.playbackStore.setErrorMessage(it.message ?: "移除失败") }
+                                            }
+                                            Unit
                                         }
                                     },
                                     onSearchTrack = { t ->
@@ -927,13 +924,17 @@ fun TrackFerryRoot(
                                         activeTab = RootTab.Search
                                     },
                                     onViewAlbum = { t ->
-                                        val matched = library.albums.firstOrNull { it.id == t.albumId || it.title == t.album }
-                                        pendingLibraryRoute = if (matched != null) LibraryRoute.AlbumDetail(matched.id) else LibraryRoute.AlbumsCatalog
+                                        val matched = library.albums.firstOrNull { it.id == t.albumId }
+                                            ?: app.networkRepository.findAlbum(t.albumId)
+                                            ?: library.albums.firstOrNull { it.title == t.album && it.artist == t.artist }
+                                        pendingLibraryRoute = if (matched != null) LibraryRoute.AlbumDetail(matched.id, matched) else LibraryRoute.AlbumsCatalog
                                         activeTab = RootTab.Library
                                     },
                                     onViewArtist = { t ->
-                                        val matched = library.artists.firstOrNull { it.name.equals(t.artist, ignoreCase = true) || it.id == t.artistId }
-                                        pendingLibraryRoute = if (matched != null) LibraryRoute.ArtistDetail(matched.id) else LibraryRoute.ArtistsCatalog
+                                        val matched = library.artists.firstOrNull { it.name.equals(t.artist, ignoreCase = true) }
+                                            ?: app.networkRepository.findArtistByName(t.artist)
+                                            ?: app.networkRepository.findArtist(t.artistId)
+                                        pendingLibraryRoute = if (matched != null) LibraryRoute.ArtistDetail(matched.id, matched) else LibraryRoute.ArtistsCatalog
                                         activeTab = RootTab.Library
                                     },
                                 )
@@ -1134,8 +1135,11 @@ fun TrackFerryRoot(
                                     track = route.track,
                                     onPickPlaylist = { plId ->
                                         app.haptics.lightTick()
-                                        app.repository.addTrackToPlaylist(plId, route.track.id)
-                                        clearSheets()
+                                        scope.launch {
+                                            runCatching { app.repository.addTrackToPlaylist(plId, route.track.id) }
+                                                .onSuccess { clearSheets() }
+                                                .onFailure { app.playbackStore.setErrorMessage(it.message ?: "加入歌单失败") }
+                                        }
                                     },
                                     onOpenCreatePlaylist = {
                                         app.haptics.lightTick()
@@ -1156,11 +1160,17 @@ fun TrackFerryRoot(
                                     },
                                     onCreate = { name, desc ->
                                         app.haptics.lightTick()
-                                        val created = app.repository.createPlaylist(name, desc)
-                                        route.pendingTrack?.let { t ->
-                                            app.repository.addTrackToPlaylist(created.id, t.id)
+                                        scope.launch {
+                                            val created = runCatching { app.repository.createPlaylist(name, desc) }.getOrElse {
+                                                app.playbackStore.setErrorMessage(it.message ?: "创建歌单失败")
+                                                return@launch
+                                            }
+                                            clearSheets()
+                                            route.pendingTrack?.let { track ->
+                                                runCatching { app.repository.addTrackToPlaylist(created.id, track.id) }
+                                                    .onFailure { app.playbackStore.setErrorMessage("歌单已创建，加歌失败。${it.message.orEmpty()}") }
+                                            }
                                         }
-                                        clearSheets()
                                     },
                                 )
                             }

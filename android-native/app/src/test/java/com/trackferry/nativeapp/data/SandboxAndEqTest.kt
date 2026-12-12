@@ -63,7 +63,7 @@ class SandboxAndEqTest {
     }
 
     @Test
-    fun sandboxRepositorySupportsPlaylistCrudSaveChartAndPlayHistory() {
+    fun sandboxRepositorySupportsPlaylistCrudSaveChartAndPlayHistory() = kotlinx.coroutines.runBlocking {
         val repo = SandboxRepository()
         val initialPlaylistCount = repo.library.value.playlists.size
 

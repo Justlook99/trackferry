@@ -372,6 +372,9 @@ impl TrackFerryClient {
             req = req.set("Authorization", &format!("Bearer {}", tok));
         }
         let resp = map_ureq_result(req.send_json(body))?;
+        if resp.status() == 204 {
+            return Ok(serde_json::from_value(serde_json::Value::Null)?);
+        }
         resp.into_json()
             .map_err(|e| TfError::Network(format!("响应 JSON 解析失败: {}", e)))
     }
@@ -571,8 +574,9 @@ impl TrackFerryClient {
     pub fn set_favorite(&self, track_id: &str, on: bool) -> TfResult<bool> {
         #[derive(Deserialize)]
         struct FavResp {
-            #[serde(alias = "is_favorite", default)]
+            #[serde(alias = "is_favorite")]
             favorite: bool,
+            targets: Option<Vec<crate::client_policy::WriteTarget>>,
         }
         let body = if let Ok(num_id) = track_id.parse::<i64>() {
             serde_json::json!({ "track_id": num_id })
@@ -584,6 +588,12 @@ impl TrackFerryClient {
         } else {
             self.delete_json("/api/client/v1/favorites", &body, true)?
         };
+        if let Some(targets) = resp.targets {
+            let outcome = crate::client_policy::write_outcome(targets, None);
+            if let Some(message) = outcome["error"].as_str().filter(|text| !text.is_empty()) {
+                return Err(TfError::Network(message.into()));
+            }
+        }
         Ok(resp.favorite)
     }
 }
@@ -618,7 +628,7 @@ impl MusicRepository for TrackFerryClient {
         // 按 has_more + next_cursor 循环分页拉全，不截断前 200 首
         let mut all = Vec::new();
         let mut cursor: i64 = 0;
-        for _ in 0..100 {
+        loop {
             let path = if cursor > 0 {
                 format!(
                     "/api/client/v1/library/sync?since=0&cursor={}&limit=500",
@@ -629,8 +639,11 @@ impl MusicRepository for TrackFerryClient {
             };
             let page: LibrarySyncDelta = self.get_json(&path)?;
             all.extend(page.upsert_tracks);
-            if !page.has_more || page.next_cursor <= cursor {
+            if !page.has_more {
                 break;
+            }
+            if page.next_cursor <= cursor {
+                return Err(TfError::Network("曲库同步游标没有前进".into()));
             }
             cursor = page.next_cursor;
         }
@@ -661,38 +674,42 @@ impl MusicRepository for TrackFerryClient {
     }
 
     fn list_favorites(&self) -> TfResult<Vec<String>> {
-        let raw: serde_json::Value = self.get_json("/api/client/v1/favorites")?;
-        let items = if let Some(arr) = raw.as_array() {
-            arr.as_slice()
-        } else if let Some(arr) = raw.get("tracks").and_then(|v| v.as_array()) {
-            arr.as_slice()
-        } else if let Some(arr) = raw.get("ids").and_then(|v| v.as_array()) {
-            arr.as_slice()
-        } else {
-            &[]
-        };
-        let mut out = Vec::with_capacity(items.len());
-        for item in items {
-            if let Some(s) = item.as_str() {
-                out.push(s.to_string());
-            } else if let Some(n) = item.as_i64() {
-                out.push(n.to_string());
-            } else if let Some(id) = item.get("id") {
-                if let Some(s) = id.as_str() {
-                    out.push(s.to_string());
-                } else if let Some(n) = id.as_i64() {
-                    out.push(n.to_string());
+        let mut out = Vec::new();
+        let mut offset = 0u64;
+        loop {
+            let raw: serde_json::Value =
+                self.get_json(&format!("/api/client/v1/favorites?from={offset}&limit=200"))?;
+            let items = raw["entries"]
+                .as_array()
+                .or_else(|| raw["tracks"].as_array())
+                .or_else(|| raw["ids"].as_array())
+                .or_else(|| raw.as_array())
+                .ok_or_else(|| TfError::Network("服务器未返回收藏列表".into()))?;
+            for item in items {
+                let id = item
+                    .pointer("/track/id")
+                    .or_else(|| item.get("key"))
+                    .or_else(|| item.get("online"))
+                    .or_else(|| item.get("id"))
+                    .unwrap_or(item);
+                if let Some(text) = id.as_str().filter(|text| !text.is_empty()) {
+                    out.push(text.to_owned());
+                } else if let Some(number) = id.as_i64().filter(|number| *number > 0) {
+                    out.push(number.to_string());
                 }
             }
+            offset += items.len() as u64;
+            if offset >= raw["total"].as_u64().unwrap_or(offset) {
+                return Ok(out);
+            }
+            if items.is_empty() {
+                return Err(TfError::Network("收藏分页提前结束".into()));
+            }
         }
-        Ok(out)
     }
 
     fn toggle_favorite(&self, track_id: &str) -> TfResult<bool> {
-        let currently_fav = self
-            .list_favorites()
-            .map(|list| list.iter().any(|id| id == track_id))
-            .unwrap_or(false);
+        let currently_fav = self.list_favorites()?.iter().any(|id| id == track_id);
         self.set_favorite(track_id, !currently_fav)
     }
 
@@ -897,30 +914,19 @@ impl MusicRepository for TrackFerryClient {
     }
 
     fn save_playlist_progress(&self, progress: PlaylistProgress) -> TfResult<()> {
-        let mut payload = serde_json::Map::new();
-        if let Ok(num_id) = progress.track_id.parse::<i64>() {
-            payload.insert("track_id".to_string(), serde_json::json!(num_id));
-        } else {
-            payload.insert("online".to_string(), serde_json::json!(progress.track_id));
-        }
-        payload.insert(
-            "position_ms".to_string(),
-            serde_json::json!(progress.position_ms),
-        );
-        payload.insert(
-            "session_ms".to_string(),
-            serde_json::json!(progress.updated_at_ms),
-        );
-        payload.insert(
-            "sampled_ms".to_string(),
-            serde_json::json!(progress.updated_at_ms),
-        );
+        let payload = crate::client_policy::playlist_progress(
+            &progress.track_id,
+            progress.position_ms,
+            progress.session_ms.unwrap_or(progress.updated_at_ms),
+            progress.updated_at_ms,
+            progress.finished,
+        )?;
         let _: serde_json::Value = self.put_json(
             &format!(
                 "/api/client/v1/playlists/{}/progress",
                 url_encode(&progress.playlist_id)
             ),
-            &serde_json::Value::Object(payload),
+            &payload,
             true,
         )?;
         Ok(())
@@ -1122,7 +1128,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let handle = thread::spawn(move || {
-            for stream in listener.incoming().take(10) {
+            for stream in listener.incoming().take(11) {
                 let mut stream = stream.unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut req_line = String::new();
@@ -1160,8 +1166,10 @@ mod tests {
                     r#"{"version":5,"full_sync":true,"has_more":false,"next_cursor":0,"tracks":[{"id":102,"title":"琥珀色胶片","artist":"苏晚晴","album":"旧城慢递","duration":214000,"format":"FLAC"}],"deleted_track_ids":[],"albums":[],"artists":[],"playlists":[]}"#
                 } else if req_line.starts_with("GET /api/client/v1/playlists") {
                     r#"{"playlists":[{"guid":"pl-1","name":"深夜编码"}]}"#
-                } else if req_line.starts_with("GET /api/client/v1/favorites") {
-                    r#"{"tracks":[{"id":101}]}"#
+                } else if req_line.starts_with("GET /api/client/v1/favorites?from=0&") {
+                    r#"{"total":4,"tracks":[{"id":101}],"entries":[{"track":{"id":101}},{"key":"demo:3"},{"state":"missing"}]}"#
+                } else if req_line.starts_with("GET /api/client/v1/favorites?from=3&") {
+                    r#"{"total":4,"tracks":[{"id":102}]}"#
                 } else if req_line.starts_with("GET /api/client/v1/outputs") {
                     r#"{"speakers":[{"id":"sp-1","type":"speaker","kind":"L09A","name":"客厅音箱","online":true,"volume":45}],"tvs":[{"id":"tv-1","type":"tv","kind":"dlna","name":"客厅电视","online":true,"volume":60}]}"#
                 } else if req_line.starts_with("GET /api/client/v1/comments") {
@@ -1207,7 +1215,7 @@ mod tests {
         let playlists = client.list_playlists().unwrap();
         assert_eq!(playlists[0].id, "pl-1");
         let favs = client.list_favorites().unwrap();
-        assert_eq!(favs, vec!["101".to_string()]);
+        assert_eq!(favs, ["101", "demo:3", "102"]);
 
         let outputs = client.list_output_targets().unwrap();
         assert_eq!(outputs.len(), 2);

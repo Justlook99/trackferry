@@ -12,6 +12,8 @@ pub mod error;
 pub mod ffi;
 #[cfg(any(target_os = "android", feature = "jni-test"))]
 pub mod jni_bridge;
+#[cfg(any(target_os = "android", feature = "jni-test"))]
+mod jni_dsp;
 pub mod library;
 mod library_mirror;
 mod library_queue;

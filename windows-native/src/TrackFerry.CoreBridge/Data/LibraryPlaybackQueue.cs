@@ -47,6 +47,9 @@ internal sealed class LibraryPlaybackQueue(
 
     internal int Remove(int index) => Call(new { op = "remove", index }).GetInt32();
 
+    /// <summary>随机打开：index 这首排第一、其余真打乱（index 为 -1 时全部打乱）；关掉：回到打乱前的顺序。回 index 这首的新位置。</summary>
+    internal int Arrange(int index, bool shuffle) => Call(new { op = "arrange", index, shuffle }).GetInt32();
+
     internal void SaveOrder(string path) => Call(new { op = "save", path });
 
     public void Dispose() => handle.Dispose();

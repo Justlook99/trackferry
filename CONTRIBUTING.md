@@ -44,6 +44,21 @@ cd web && npm test && npm run build
 
 测试只用本地假服务，不得连真实的小米、飞牛、Navidrome、Jellyfin、Emby、Subsonic、在线平台或音箱。
 
+## 跨端契约检查
+
+修改原生端、服务端接口或播放规则前，先执行 `scripts/setup-hooks.sh`。本地完整检查用 `bash scripts/check-native.sh`，需要 Python 3.9 及以上、Go、Rust、Node.js 22.6 及以上、.NET 8 SDK、JDK 17 和 Android SDK 36。Windows 安装包由构建机再次用发布目录内的 DLL 执行 C# 契约测试。
+
+| 阶段 | 阻断条件 |
+| --- | --- |
+| 提交前 | 暂存区的 Rust 导出与 C 头文件、C#、Kotlin 声明不符，契约版本不同，新增策略缺少原生端调用，命令缺少成功用例 |
+| 推送前 | 对要推送的提交单独解包，在该版本上运行 Go、Rust、JNI、P/Invoke、网页和电视共享测试。桥接库缺失、报告缺失或指定测试跳过会失败 |
+| 持续集成 | `Shared client contract` 和 `Windows native contract` 分别检查共享契约与 Windows 发布构建。仓库管理员应将两个检查设为主分支合并的必要条件 |
+| 发版前 | 重跑跨端检查。安卓检查 APK 的两种 ABI、JNI 符号和本次原生库哈希，Windows 运行实际打包 DLL。沿用上次构建时还需校验四个安装包的摘要 |
+
+新增共享规则时，先在 `native-core/testdata/` 补正常和失败场景，再改 Rust、两端桥接和实际调用。`policy_cases.json` 覆盖策略，`queue.json` 和 `mirror.json` 是按顺序执行的状态变化。队列和策略精确对比，镜像只检查要求的对象字段，数组必须保持长度与顺序。公共时间轴见 `lyrics.tsv`，公共下一首行为见 `playback.tsv`。网页和电视各自使用平台实现，电视只参加歌词测试。变更跨语言调用约定或必需字段时，同步提升 `contract` 和两端启动检查版本。
+
+`python3 scripts/test-native-gate.py` 会在内存中模拟错误签名、调用缺失等变更。不要用空用例、跳过测试或本地备用实现绕过检查。实际音频设备、系统安装交互和服务端升级仍需要单独验收。
+
 ## 提交与推送规则
 
 克隆后执行一次，启用检查：
@@ -82,9 +97,9 @@ git commit -F 说明.txt
 
 | 时机 | 检查 |
 | --- | --- |
-| 提交前 `pre-commit` | 私有数据、疑似密钥、大文件、行尾空格、Go 格式、版本一致 |
+| 提交前 `pre-commit` | 私有数据、疑似密钥、大文件、行尾空格、Go 格式、版本一致、原生接口与共享用例覆盖 |
 | 写说明 `commit-msg` | 上表全部规则 |
-| 推送前 `pre-push` | 每条待推送的说明、Go 与管理页测试；`main` 不能强推或删除；版本标签须与 `VERSION` 一致，不能移动或删除 |
+| 推送前 `pre-push` | 每条待推送的说明、Go 与管理页测试、跨端契约验证。`main` 不能强推或删除。版本标签须与 `VERSION` 一致，不能移动或删除 |
 
 Pull Request 的标题和说明遵循同样的语言、换行与署名规则。
 

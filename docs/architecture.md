@@ -41,6 +41,7 @@ Go 单进程：对话轮询、路由、接管、音频服务和管理接口都�
 | `internal/hooks` | 事件推送、消息模板、通用 Webhook 和群机器人 |
 | `internal/cast` | 投放到局域网的 DLNA 和 Chromecast 设备，按电视的方式由服务端驱动 |
 | `internal/tv` | 电视端的配对凭据、服务身份与遥控状态 |
+| `internal/listrules` | 播放列表各端共用的规则（页数、单曲跟多少首、「接下来」怎么排），由 `design/list-rules.json` 生成，不手改 |
 | `internal/aimode` | AI 问答（实验性）：进入口令后把问题交给用户自己的大模型，回答播报到音箱 |
 | `internal/home` | 给 Home Assistant 的音箱状态：只推送有意义的变化；没有连接时不查询 |
 | `internal/live` | 把正在发生的事实时告诉管理页，只报告不决定 |

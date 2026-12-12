@@ -20,10 +20,9 @@ internal static class QueueRules
             0 when count <= 0 => -1,
             0 when current < 0 => 0,
             0 when mode == PlaybackMode.RepeatOne && flags == 0 => current,
-            0 when mode == PlaybackMode.Shuffle && count == 1 => 0,
-            0 when mode == PlaybackMode.Shuffle => (current + 1 + Random.Shared.Next(count - 1)) % count,
             0 when current + 1 < count => current + 1,
-            0 when mode is PlaybackMode.RepeatAll or PlaybackMode.RepeatOne => 0,
+            // 随机的列表已经真打乱过，往下按列表放，和列表循环一样
+            0 when mode is PlaybackMode.RepeatAll or PlaybackMode.RepeatOne or PlaybackMode.Shuffle => 0,
             0 => -1,
             1 => count <= 0 ? -1 : current > 0 ? current - 1 : count - 1,
             2 => Math.Clamp(current + 1, 0, count),

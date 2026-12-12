@@ -29,6 +29,9 @@ public sealed partial class NowPlayingImmersivePage : Page
 
     private readonly AppServices _services = AppServices.Instance;
     private readonly DispatcherTimer _syncTimer;
+    private readonly global::Windows.UI.ViewManagement.UISettings _ui = new();
+    private bool _hostPaused;
+    private bool _animate;
     private readonly List<TrackComment> _comments = new();
     private readonly List<FloatingBubble> _activeBubbles = new();
     private static readonly double[] BubbleSpots = { 0.04, 0.36, 0.14, 0.44, 0.08, 0.28 };
@@ -68,7 +71,7 @@ public sealed partial class NowPlayingImmersivePage : Page
 
         var artShadow = new ThemeShadow();
         AlbumArtBorder.Shadow = artShadow;
-        AlbumArtBorder.Translation = new System.Numerics.Vector3(0, 0, 32);
+        AlbumArtBorder.Translation = new System.Numerics.Vector3(0, 0, 12);
 
         StageProgressBar.ScrubStarted += (_, sec) => _services.PlaybackStore.BeginScrub(sec);
         StageProgressBar.ScrubChanged += (_, sec) => _services.PlaybackStore.UpdateScrub(sec);
@@ -79,6 +82,7 @@ public sealed partial class NowPlayingImmersivePage : Page
         _syncTimer.Tick += (_, _) =>
         {
             SyncTrackAndProgress(force: false);
+            if (!_animate) return;
             TickSpectra();
             TickFloatingBubbles(0.016);
         };
@@ -87,22 +91,36 @@ public sealed partial class NowPlayingImmersivePage : Page
 
         Loaded += (_, _) =>
         {
+            _ui.AnimationsEnabledChanged += OnMotionPreferenceChanged;
+            _services.WaterStageEnabledChanged += OnWaterStageChanged;
             _services.ThemeManager.BackdropChanged += OnBackdropChanged;
             StageWaterCanvas.Backdrop = _services.ThemeManager.Backdrop;
             ApplyScrimForBackdrop();
-            StageWaterCanvas.SetHostPaused(!_services.WaterStageEnabled);
-            _syncTimer.Start();
+            SetRenderPaused(_hostPaused);
             SyncTrackAndProgress(force: true);
             SelectViewMode(_viewMode);
         };
         Unloaded += (_, _) =>
         {
+            _ui.AnimationsEnabledChanged -= OnMotionPreferenceChanged;
+            _services.WaterStageEnabledChanged -= OnWaterStageChanged;
             _services.ThemeManager.BackdropChanged -= OnBackdropChanged;
             _syncTimer.Stop();
             StageWaterCanvas.SetHostPaused(true);
             ClearAllBubbles();
         };
     }
+
+    private void OnMotionPreferenceChanged(global::Windows.UI.ViewManagement.UISettings sender, object args)
+        => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsLoaded) return;
+            SetRenderPaused(_hostPaused);
+            UpdateModeTabsVisual();
+        });
+
+    private void OnWaterStageChanged(object? sender, bool enabled)
+        => StageWaterCanvas.SetHostPaused(_hostPaused || !_animate || !enabled);
 
     private void OnBackdropChanged(object? sender, WindowBackdropPreference backdrop)
     {
@@ -134,7 +152,7 @@ public sealed partial class NowPlayingImmersivePage : Page
         StageWaterCanvas.ThemePreset = preset;
         StageWaterCanvas.Backdrop = _services.ThemeManager.Backdrop;
         StageProgressBar.ThemePreset = preset;
-        var pal = DesignTokens.ForPreset(preset);
+        var pal = _services.ThemeManager.CurrentPalette;
         StageWave.Palette = pal;
         CoverBackView.Palette = pal;
         CoverFrontView.Palette = pal;
@@ -145,7 +163,22 @@ public sealed partial class NowPlayingImmersivePage : Page
 
     public void SetRenderPaused(bool paused)
     {
-        StageWaterCanvas.SetHostPaused(paused || !_services.WaterStageEnabled);
+        _hostPaused = paused;
+        _animate = _ui.AnimationsEnabled;
+        StageWaterCanvas.SetHostPaused(paused || !_animate || !_services.WaterStageEnabled);
+        if (paused || !IsLoaded)
+        {
+            _syncTimer.Stop();
+            return;
+        }
+        _syncTimer.Interval = TimeSpan.FromMilliseconds(_animate ? 16 : 100);
+        if (!_animate)
+        {
+            ClearAllBubbles();
+            AlbumArtBorder.Rotation = 0;
+            AlbumArtBorder.Scale = System.Numerics.Vector3.One;
+        }
+        _syncTimer.Start();
     }
 
     public void SelectViewMode(string mode)
@@ -176,13 +209,17 @@ public sealed partial class NowPlayingImmersivePage : Page
     private void UpdateModeTabsVisual()
     {
         var p = _services.ThemeManager.CurrentPalette;
-        ModeSplitBtn.Background = _viewMode == "split" ? new SolidColorBrush(p.Stone) : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        ModeSplitBtn.Foreground = _viewMode == "split" ? new SolidColorBrush(p.Bg) : new SolidColorBrush(p.Ink2);
-        ModePureLyricsBtn.Background = _viewMode == "pure" ? new SolidColorBrush(p.Stone) : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        ModePureLyricsBtn.Foreground = _viewMode == "pure" ? new SolidColorBrush(p.Bg) : new SolidColorBrush(p.Ink2);
+        ModeTabWell.Background = Segmented.WellBrush(p);
+        Segmented.StyleSegment(ModeSplitBtn, _viewMode == "split", p, 13);
+        Segmented.StyleSegment(ModePureLyricsBtn, _viewMode == "pure", p, 13);
 
-        BubbleToggleIcon.Foreground = new SolidColorBrush(_bubblesEnabled ? p.Stone : p.Ink3);
-        ToolTipService.SetToolTip(BubbleToggleBtn, _bubblesEnabled ? "水面热评气泡：开（点击关闭）" : "水面热评气泡：关（点击开启）");
+        var enabled = _ui.AnimationsEnabled;
+        BubbleToggleIcon.SetActive(enabled && _bubblesEnabled);
+        BubbleToggleIcon.Foreground = new SolidColorBrush(enabled && _bubblesEnabled ? p.Stone : p.Ink3);
+        var bubbleAction = !enabled ? "系统动画已关闭，点击查看热评" :
+            _bubblesEnabled ? "关闭热评气泡" : "开启热评气泡";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(BubbleToggleBtn, bubbleAction);
+        ToolTipService.SetToolTip(BubbleToggleBtn, bubbleAction);
     }
 
     private void SyncTrackAndProgress(bool force)
@@ -206,12 +243,10 @@ public sealed partial class NowPlayingImmersivePage : Page
             _lastLyricIdx = -1;
         }
 
-        if (track is not null)
-        {
-            FavIcon.Glyph = track.IsFavorite ? "\uEB52" : "\uEB51";
-        }
-
-        PlayPauseIcon.IsPlaying = store.IsPlaying;
+        FavIcon.SetActive(track?.IsFavorite == true);
+        PlayPauseIcon.SetActive(store.IsPlaying);
+        ModeIcon.SetPlaybackMode(store.PlaybackMode);
+        StageOutputIcon.Kind = MorphIcon.Output(store.ActiveOutputTarget.Kind);
 
         var elapsed = store.IsSwitchingTrack ? "换歌中" : TrackItem.FormatTime(TimeSpan.FromSeconds(store.DisplayedPositionSeconds));
         var duration = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DurationSeconds));
@@ -224,7 +259,9 @@ public sealed partial class NowPlayingImmersivePage : Page
 
         var desktopLyricsOn = _services.DesktopLyricsWindow?.IsVisible == true;
         var p = _services.ThemeManager.CurrentPalette;
-        DesktopLyricsToggleText.Foreground = new SolidColorBrush(desktopLyricsOn ? p.Stone : p.Ink2);
+        var lyricColor = desktopLyricsOn ? p.Stone : p.Ink2;
+        if (DesktopLyricsToggleText.Foreground is not SolidColorBrush current || current.Color != lyricColor)
+            DesktopLyricsToggleText.Foreground = new SolidColorBrush(lyricColor);
 
         StageProgressBar.IsWaiting = store.IsSwitchingTrack;
         StageProgressBar.UpdateProgress(
@@ -233,7 +270,7 @@ public sealed partial class NowPlayingImmersivePage : Page
             store.DurationSeconds,
             store.IsPlaying);
 
-        if (!_isSyncingVolume && Math.Abs(StageVolumeSlider.Value - store.Volume * 100.0) > 1.0)
+        if (!_isSyncingVolume && Math.Abs(StageVolumeSlider.Value - store.Volume * 100.0) > 0.5)
         {
             _isSyncingVolume = true;
             StageVolumeSlider.Value = store.Volume * 100.0;
@@ -253,7 +290,7 @@ public sealed partial class NowPlayingImmersivePage : Page
             if (targetIdx != _lastLyricIdx)
             {
                 _lastLyricIdx = targetIdx;
-                Controls.LyricScroll.Center(LyricsList, _lastLyricIdx, animate: true);
+                Controls.LyricScroll.Center(LyricsList, _lastLyricIdx, animate: _animate);
                 ApplyLyricRowsStyle(_lastLyricIdx, doc.Lines.Count);
             }
         }
@@ -285,7 +322,7 @@ public sealed partial class NowPlayingImmersivePage : Page
             if (LyricsList.ContainerFromIndex(i) is not ListViewItem container) continue;
             if (container.ContentTemplateRoot is not StackPanel sp) continue;
             var dist = Math.Abs(i - activeIndex);
-            sp.Opacity = dist == 0 ? 1.0 : dist == 1 ? 0.54 : 0.26;
+            sp.Opacity = dist == 0 ? 1.0 : dist == 1 ? 0.79 : 0.66;
             sp.HorizontalAlignment = isPure ? HorizontalAlignment.Center : HorizontalAlignment.Left;
 
             if (sp.Children.Count > 0 && sp.Children[0] is TextBlock mainTb)
@@ -566,6 +603,11 @@ public sealed partial class NowPlayingImmersivePage : Page
 
     private void OnToggleBubblesClick(object sender, RoutedEventArgs e)
     {
+        if (!_ui.AnimationsEnabled)
+        {
+            OpenCommentsDrawer();
+            return;
+        }
         _bubblesEnabled = !_bubblesEnabled;
         if (!_bubblesEnabled) ClearAllBubbles();
         UpdateModeTabsVisual();
@@ -644,6 +686,7 @@ public sealed partial class NowPlayingImmersivePage : Page
         var size = cover switch { "vinyl" => 200.0, "cover" => 308.0, _ => 252.0 };
         AlbumArtBorder.Width = size;
         AlbumArtBorder.Height = size;
+        AlbumArtBorder.Scale = System.Numerics.Vector3.One;
         AlbumArtBorder.CornerRadius = new CornerRadius(cover == "cover" ? 22 : size / 2);
         AlbumArtBorder.BorderThickness = new Thickness(cover == "vinyl" ? 0 : 1);
         AlbumArtBorder.CenterPoint = new System.Numerics.Vector3((float)size / 2, (float)size / 2, 0);
@@ -759,13 +802,7 @@ public sealed partial class NowPlayingImmersivePage : Page
     private void OnCycleModeClick(object sender, RoutedEventArgs e)
     {
         _services.PlaybackStore.CyclePlaybackMode();
-        ModeIcon.Glyph = _services.PlaybackStore.PlaybackMode switch
-        {
-            PlaybackMode.Sequential => "\uE8AB",
-            PlaybackMode.RepeatOne => "\uE8ED",
-            PlaybackMode.Shuffle => "\uE8B1",
-            _ => "\uE8EE"
-        };
+        ModeIcon.SetPlaybackMode(_services.PlaybackStore.PlaybackMode);
         var modeTip = _services.PlaybackStore.PlaybackMode switch
         {
             PlaybackMode.Sequential => "顺序播放（播完停止）",

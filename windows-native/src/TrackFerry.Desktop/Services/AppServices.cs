@@ -86,7 +86,7 @@ public sealed class AppServices : IDisposable
     public DesktopLyricsWindow? DesktopLyricsWindow { get; private set; }
 
     public bool IsSandboxMode => ReferenceEquals(ActiveRepository, SandboxRepository) || ActiveRepository.IsSandboxMode;
-    public ClientMeInfo CurrentMe { get; private set; } = ClientMeInfo.DefaultAdmin;
+    public ClientMeInfo CurrentMe { get; private set; } = ClientMeInfo.Unconfirmed;
     public bool CanSettings => IsSandboxMode || CurrentMe.Can.Settings;
     public bool CanManageAnyAlarm => IsSandboxMode || CurrentMe.Can.CanManageAnyAlarm;
     public bool CanManageSpeakerAlarm(string deviceId) => IsSandboxMode || CurrentMe.Can.CanManageSpeakerAlarm(deviceId);
@@ -293,6 +293,7 @@ public sealed class AppServices : IDisposable
         CoreRepository.AttachApiClient(null);
         ApiClient = SandboxApiClient;
         ActiveRepository = SandboxRepository;
+        CurrentMe = ClientMeInfo.DefaultAdmin;
         RouteManager.EnterSandboxOfflineMode();
         PlaybackStore.SwitchRepository(ActiveRepository, RouteManager, ApiClient);
 
@@ -359,7 +360,12 @@ public sealed class AppServices : IDisposable
 
         ActiveRepository = CoreRepository;
         ApiClient = LiveApiClient;
-        CurrentMe = await LiveApiClient.GetClientMeAsync();
+        CurrentMe = ClientMeInfo.Unconfirmed;
+        var connectedClient = LiveApiClient;
+        var permissions = await connectedClient.GetClientMeAsync();
+        if (!ReferenceEquals(connectedClient, ApiClient) || Volatile.Read(ref _handlingTokenRevoked) != 0)
+            return (NetworkRouteKind.Disconnected, "账号已变化，请重新连接", false);
+        CurrentMe = permissions;
         NativeUpdates.Attach(LiveApiClient);
         PlaybackStore.SwitchRepository(ActiveRepository, RouteManager, ApiClient);
         _ = LiveApiClient.StartLiveStreamAsync();
@@ -558,6 +564,7 @@ public sealed class AppServices : IDisposable
     internal void HandleTokenRevoked(string reason)
     {
         if (Interlocked.Exchange(ref _handlingTokenRevoked, 1) != 0) return;
+        CurrentMe = ClientMeInfo.Unconfirmed;
 
         StopReconnectLoop();
         LiveApiClient?.StopLiveStream();

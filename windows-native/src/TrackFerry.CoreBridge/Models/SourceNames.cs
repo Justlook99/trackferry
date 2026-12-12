@@ -1,21 +1,15 @@
+using TrackFerry.CoreBridge.Native;
+
 namespace TrackFerry.CoreBridge.Models;
 
 /// <summary>找歌去向和每一层结果的中文名，和网页 route.ts 一致。</summary>
 public static class SourceNames
 {
-    public static string Of(string? source) => source switch
+    public static string Of(string? source)
     {
-        null or "" => "—",
-        "library" => "曲库",
-        "kuwo" => "酷我",
-        "kugou" => "酷狗",
-        "migu" => "咪咕",
-        "netease" => "网易云",
-        "xiaomi" => "小爱",
-        "qq" => "QQ 音乐",
-        _ when source.StartsWith("subsonic-", StringComparison.Ordinal) => "我的服务器",
-        _ => source,
-    };
+        if (string.IsNullOrWhiteSpace(source)) return "—";
+        return ClientPolicy.SourceName(source, ClientPolicy.IsOrigin(source) ? source : null, null);
+    }
 
     public static string State(string? state) => state switch
     {

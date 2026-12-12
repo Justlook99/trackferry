@@ -35,7 +35,7 @@ public sealed partial class CommentsDrawerControl : UserControl
         InitializeComponent();
         var shadow = new ThemeShadow();
         DrawerCard.Shadow = shadow;
-        DrawerCard.Translation = new Vector3(0, 0, 48);
+        DrawerCard.Translation = new Vector3(0, 0, 16);
     }
 
     public async Task OpenForTrackAsync(TrackItem track, string? highlightCommentId = null)

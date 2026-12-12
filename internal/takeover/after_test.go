@@ -1,6 +1,7 @@
 package takeover
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -23,5 +24,21 @@ func TestRandomSongsAlwaysFollowASingleOne(t *testing.T) {
 	}
 	if d.queues["d1"].until.IsZero() {
 		t.Fatal("no end")
+	}
+}
+
+// With nothing following a single song on its own, "next" still brings another one, not the same
+// song again.
+func TestNextAfterALoneSongDrawsAnother(t *testing.T) {
+	d, sp, _, asked := queueSetup(t)
+	d.Random = func(int) []int64 { return nil } // 单曲播完：停止
+	d.Draw = func(int) []int64 { return []int64{7, 9} }
+	d.After("d1", "LX06", 7, nil, true)
+	*asked = nil
+	if err := d.Skip(context.Background(), "d1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if len(sp.started) != 1 || len(*asked) == 0 || (*asked)[len(*asked)-1] != 9 {
+		t.Fatal(*asked)
 	}
 }

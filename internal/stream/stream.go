@@ -55,6 +55,7 @@ type Handle struct {
 
 	fetched   chan struct{}
 	restarted chan struct{}
+	hold      chan struct{} // non-nil: a replay from the start waits until it is closed
 
 	mu              sync.Mutex
 	first           Fetch
@@ -142,6 +143,35 @@ func (h *Handle) Fetched() <-chan struct{} { return h.fetched }
 // its first request: it finished the track and is playing it again (a one-item playlist
 // on repeat), which is how speakers loop a pushed URL.
 func (h *Handle) Restarted() <-chan struct{} { return h.restarted }
+
+// replayHold is the longest a replay is kept waiting: by then the next song has long been put on,
+// or nothing follows and the speaker may loop as it would have.
+var replayHold = 15 * time.Second
+
+// HoldReplays keeps a speaker that finished the song and asks for it from the start again waiting,
+// without a byte, until Release or until it gives up on the request: the next song is put on in the
+// meantime, so the beginning of the one that ended is not heard first.
+func (h *Handle) HoldReplays() {
+	h.mu.Lock()
+	if h.hold == nil {
+		h.hold = make(chan struct{})
+	}
+	h.mu.Unlock()
+}
+
+// Release lets a held replay through: the song really is to start over.
+func (h *Handle) Release() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.hold == nil {
+		return
+	}
+	select {
+	case <-h.hold:
+	default:
+		close(h.hold)
+	}
+}
 
 // restartGap is how long after the first fetch a request from byte 0 counts as a replay
 // rather than the player probing or reconnecting while it starts.
@@ -540,6 +570,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 	h := it.h
 	rng := r.Header.Get("Range")
 	now := time.Now()
+	var replay chan struct{}
 	h.mu.Lock()
 	if h.count == 0 {
 		h.first = Fetch{At: now, Remote: remoteIP(r), Range: rng}
@@ -550,12 +581,29 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 		default:
 			close(h.restarted)
 		}
+		if !it.speech {
+			replay = h.hold
+		}
 	}
 	h.count++
 	n, since := h.count, now.Sub(h.first.At)
 	h.mu.Unlock()
 	if s.Log != nil && !it.here {
 		s.Log.Info("音频　音箱来取", "音频", h.Label, "第几次", n, "投放后ms", since.Milliseconds(), "方式", r.Method, "范围", rng, "来自", remoteIP(r))
+	}
+	if replay != nil {
+		wait := time.NewTimer(replayHold)
+		select {
+		case <-replay:
+			wait.Stop()
+		case <-r.Context().Done():
+			wait.Stop()
+			return
+		case <-wait.C:
+			if s.Log != nil {
+				s.Log.Info("音频　放完后又来取，没等到下一首，照常给", "音频", h.Label)
+			}
+		}
 	}
 
 	// Audio outlives the server's general write timeout.

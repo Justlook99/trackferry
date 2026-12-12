@@ -51,15 +51,83 @@ public static class EqPresets
     public static float ClampGain(float db) => float.IsFinite(db) ? Math.Clamp(db, MinGainDb, MaxGainDb) : 0f;
 
     /// <summary>
-    /// 自动防削波的前级衰减（dB，&lt;= 0），与安卓 autoPreampDb、原生引擎 auto_preamp_db 一致。
+    /// 自动防削波的前级衰减（dB，&lt;= 0），和原生引擎 tf_dsp::auto_preamp_db、安卓 autoPreampDb 同一算法：
+    /// 相邻频段、两端架式滤波器和低音增强会叠加，所以按整条滤波器链在 20 Hz–20 kHz 的合成响应取最高点，
+    /// 再加声场展宽的侧声道提升。
     /// </summary>
     public static float AutoPreampDb(IReadOnlyList<float> gainsDb, float stereoWidth, float bassBoost)
     {
-        var maxBoost = 0f;
-        foreach (var g in gainsDb) maxBoost = Math.Max(maxBoost, g);
-        var extraStereo = stereoWidth > 0.05f ? 1.5f * stereoWidth : 0f;
-        var extraBass = bassBoost > 0.05f ? 2.0f * bassBoost : 0f;
-        return -Math.Clamp(maxBoost + extraStereo + extraBass, 0f, 12f);
+        var extraStereo = 20.0 * Math.Log10(1.0 + Math.Clamp(stereoWidth, 0f, 1f));
+        return (float)-Math.Clamp(ResponsePeakDb(gainsDb, bassBoost) + extraStereo, 0.0, AutoPreampMaxDb);
+    }
+
+    public const double AutoPreampMaxDb = 24.0;
+
+    /// <summary>手动 -12 加自动最多 -24。</summary>
+    public const float MinEffectivePreampDb = -36f;
+
+    private const double ResponseRate = 48_000.0;
+
+    /// <summary>10 段加低音增强在 20 Hz–20 kHz 内合成响应的最高点（dB，&gt;= 0）。</summary>
+    public static double ResponsePeakDb(IReadOnlyList<float> gainsDb, float bassBoost)
+    {
+        var chain = new List<double[]?>();
+        for (var i = 0; i < BandCount; i++)
+        {
+            var gain = Math.Clamp(i < gainsDb.Count && float.IsFinite(gainsDb[i]) ? gainsDb[i] : 0f, -12f, 12f);
+            double freq = FrequenciesHz[i];
+            chain.Add(i == 0 ? Shelf(freq, gain, true) : i == BandCount - 1 ? Shelf(freq, gain, false) : Peaking(freq, gain));
+        }
+        chain.Add(Shelf(100.0, 9.0 * Math.Clamp(bassBoost, 0f, 1f), true));
+        var peak = 0.0;
+        for (var k = 0; k < 240; k++)
+        {
+            var w = 2 * Math.PI * 20.0 * Math.Pow(1000.0, k / 239.0) / ResponseRate;
+            var db = 0.0;
+            foreach (var f in chain) if (f is not null) db += MagnitudeDb(f, w);
+            peak = Math.Max(peak, db);
+        }
+        return peak;
+    }
+
+    // 系数顺序 b0 b1 b2 a1 a2（已除 a0），RBJ Audio EQ Cookbook。
+    private static double MagnitudeDb(double[] f, double w)
+    {
+        double c1 = Math.Cos(w), s1 = Math.Sin(w), c2 = Math.Cos(2 * w), s2 = Math.Sin(2 * w);
+        var num = Hypot(f[0] + f[1] * c1 + f[2] * c2, f[1] * s1 + f[2] * s2);
+        var den = Hypot(1 + f[3] * c1 + f[4] * c2, f[3] * s1 + f[4] * s2);
+        return 20 * Math.Log10(Math.Max(num / Math.Max(den, 1e-12), 1e-12));
+    }
+
+    private static double Hypot(double x, double y) => Math.Sqrt(x * x + y * y);
+
+    private static double[]? Peaking(double freq, double gainDb, double q = 1.41)
+    {
+        if (Math.Abs(gainDb) < 0.01 || freq >= ResponseRate * 0.49) return null;
+        var a = Math.Pow(10, gainDb / 40);
+        var w0 = 2 * Math.PI * freq / ResponseRate;
+        var alpha = Math.Sin(w0) / (2 * q);
+        var a0 = 1 + alpha / a;
+        return [(1 + alpha * a) / a0, -2 * Math.Cos(w0) / a0, (1 - alpha * a) / a0, -2 * Math.Cos(w0) / a0, (1 - alpha / a) / a0];
+    }
+
+    private static double[]? Shelf(double freq, double gainDb, bool low)
+    {
+        if (Math.Abs(gainDb) < 0.01 || freq >= ResponseRate * 0.49) return null;
+        var a = Math.Pow(10, gainDb / 40);
+        var w0 = 2 * Math.PI * freq / ResponseRate;
+        var c = Math.Cos(w0);
+        var alpha = Math.Sin(w0) / 2 * Math.Sqrt(Math.Max((a + 1 / a) * (1 / 0.9 - 1) + 2, 0.01));
+        var k = 2 * Math.Sqrt(a) * alpha;
+        if (low)
+        {
+            var a0 = (a + 1) + (a - 1) * c + k;
+            return [a * ((a + 1) - (a - 1) * c + k) / a0, 2 * a * ((a - 1) - (a + 1) * c) / a0,
+                a * ((a + 1) - (a - 1) * c - k) / a0, -2 * ((a - 1) + (a + 1) * c) / a0, ((a + 1) + (a - 1) * c - k) / a0];
+        }
+        var h0 = (a + 1) - (a - 1) * c + k;
+        return [a * ((a + 1) + (a - 1) * c + k) / h0, -2 * a * ((a - 1) + (a + 1) * c) / h0,
+            a * ((a + 1) + (a - 1) * c - k) / h0, 2 * ((a - 1) - (a + 1) * c) / h0, ((a + 1) - (a - 1) * c - k) / h0];
     }
 }
 
@@ -95,16 +163,16 @@ public sealed record EqSettings
     [JsonIgnore]
     public bool IsActive => Enabled && !Bypassed;
 
-    /// <summary>实际生效的总前级（手动 + 自动防削波），-15..+6 dB。</summary>
+    /// <summary>实际生效的总前级（手动 + 自动防削波），-36..+6 dB。</summary>
     [JsonIgnore]
     public float EffectivePreampDb =>
-        Math.Clamp(PreampDb + (AutoPreamp ? EqPresets.AutoPreampDb(GainsDb, StereoWidth, BassBoost) : 0f), -15f, 6f);
+        Math.Clamp(PreampDb + (AutoPreamp ? EqPresets.AutoPreampDb(GainsDb, StereoWidth, BassBoost) : 0f), EqPresets.MinEffectivePreampDb, 6f);
 
     [JsonIgnore]
     public static EqSettings Flat { get; } = new();
 
     /// <summary>套用预设：换频段、声场、低音，前级、平衡和开关保持。</summary>
-    public EqSettings WithPreset(EqPreset preset) => this with
+    public EqSettings WithPreset(EqPreset preset) => preset.Id == "flat" ? Flat with { Enabled = Enabled } : this with
     {
         PresetId = preset.Id,
         GainsDb = (float[])preset.GainsDb.Clone(),

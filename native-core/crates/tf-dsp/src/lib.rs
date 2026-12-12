@@ -19,7 +19,6 @@ pub const EQ_BAND_FREQS: [f32; EQ_BAND_COUNT] = [
     31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
 ];
 
-/// 8 套与 Web `web/src/eq.ts` 完全一致的 EQ 预设。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EqPreset {
@@ -105,21 +104,55 @@ impl EqPreset {
     }
 }
 
-/// 自动防削波的前级衰减量（dB，<= 0），与安卓 `EqPresets.autoPreampDb` 一致：
-/// 最大的频段提升、声场展宽和低音增强都会让峰值变高，按它们的和压低前级。
+/// 自动防削波的前级衰减量（dB，<= 0），与安卓 `EqPresets.autoPreampDb` 一致。
+///
+/// 相邻倍频程的峰值滤波器、两端的架式滤波器和低音增强会互相叠加，只看「最大的一段」会算少：
+/// 低音预设 31/62/125 Hz 加低音增强，40 Hz 附近实际要高出十几 dB。这里和 Equalizer APO、
+/// JamesDSP 一样，把整条滤波器链在 20 Hz–20 kHz 的对数频点上逐点算出合成响应，取最高处，
+/// 再加上声场展宽带来的侧声道提升。
 pub fn auto_preamp_db(gains_db: &[f32], stereo_width: f32, bass_boost: f32) -> f32 {
-    let max_boost = gains_db.iter().copied().fold(0.0f32, f32::max);
-    let extra_stereo = if stereo_width > 0.05 {
-        1.5 * stereo_width
+    let extra_stereo = 20.0 * (1.0 + stereo_width.clamp(0.0, 1.0)).log10();
+    -(response_peak_db(gains_db, bass_boost) + extra_stereo).clamp(0.0, AUTO_PREAMP_MAX_DB)
+}
+
+/// 自动衰减的上限：再多就说明设置本身离谱了，剩下的交给限幅器。
+const AUTO_PREAMP_MAX_DB: f32 = 24.0;
+
+/// 计算合成响应用的参考采样率与频点数（44.1/48 kHz 下 20 kHz 以内的形状几乎一样）。
+const RESPONSE_RATE: f32 = 48_000.0;
+const RESPONSE_POINTS: usize = 240;
+
+/// 10 段加低音增强在 20 Hz–20 kHz 内合成响应的最高点（dB，>= 0）。
+pub fn response_peak_db(gains_db: &[f32], bass_boost: f32) -> f32 {
+    let mut chain: Vec<BiquadFilter> = Vec::with_capacity(EQ_BAND_COUNT + 1);
+    for (i, &freq) in EQ_BAND_FREQS.iter().enumerate() {
+        let gain = gains_db.get(i).copied().unwrap_or(0.0).clamp(-12.0, 12.0);
+        chain.push(band_filter(RESPONSE_RATE, i, freq, gain));
+    }
+    chain.push(BiquadFilter::low_shelf(
+        RESPONSE_RATE,
+        BASS_BOOST_FREQ_HZ,
+        bass_boost.clamp(0.0, 1.0) * BASS_BOOST_MAX_DB,
+    ));
+    let mut peak = 0.0f64;
+    for k in 0..RESPONSE_POINTS {
+        let freq = 20.0 * 1000.0f64.powf(k as f64 / (RESPONSE_POINTS - 1) as f64);
+        let w = 2.0 * std::f64::consts::PI * freq / RESPONSE_RATE as f64;
+        let db: f64 = chain.iter().map(|f| f.magnitude_db(w)).sum();
+        peak = peak.max(db);
+    }
+    peak as f32
+}
+
+/// 第 i 段用的滤波器：首段低架、末段高架，其余峰值（倍频程间隔对应 Q ≈ 1.41）。
+fn band_filter(rate: f32, i: usize, freq: f32, gain: f32) -> BiquadFilter {
+    if i == 0 {
+        BiquadFilter::low_shelf(rate, freq, gain)
+    } else if i == EQ_BAND_COUNT - 1 {
+        BiquadFilter::high_shelf(rate, freq, gain)
     } else {
-        0.0
-    };
-    let extra_bass = if bass_boost > 0.05 {
-        2.0 * bass_boost
-    } else {
-        0.0
-    };
-    -(max_boost + extra_stereo + extra_bass).clamp(0.0, 12.0)
+        BiquadFilter::peaking(rate, freq, 1.41, gain)
+    }
 }
 
 /// 低音增强用的低架频率与满档增益。
@@ -159,6 +192,15 @@ impl Default for DspSettings {
 }
 
 impl DspSettings {
+    pub fn is_active(&self) -> bool {
+        self.enabled
+            && (self.gains_db.iter().any(|gain| gain.abs() >= 0.01)
+                || self.preamp_db.abs() >= 0.01
+                || self.stereo_width > 0.005
+                || self.bass_boost > 0.005
+                || self.balance.abs() > 0.005)
+    }
+
     fn sanitized(mut self) -> Self {
         let fin = |v: f32, d: f32| if v.is_finite() { v } else { d };
         for g in &mut self.gains_db {
@@ -171,27 +213,30 @@ impl DspSettings {
         self
     }
 
-    /// 实际生效的总前级（手动 + 自动防削波），-15..+6 dB。
+    /// 实际生效的总前级（手动 + 自动防削波），-36..+6 dB。
     pub fn effective_preamp_db(&self) -> f32 {
         let auto = if self.auto_preamp {
             auto_preamp_db(&self.gains_db, self.stereo_width, self.bass_boost)
         } else {
             0.0
         };
-        (self.preamp_db + auto).clamp(-15.0, 6.0)
+        (self.preamp_db + auto).clamp(-(12.0 + AUTO_PREAMP_MAX_DB), 6.0)
     }
 }
 
-/// 单声道双二阶滤波器（Direct Form II Transposed）。
+/// 双声道双二阶滤波器（Direct Form II Transposed）。
+///
+/// 系数和状态都用 f64：31/62 Hz 这类低频段在 f32 下极点贴近单位圆，量化噪声和极限环会变成
+/// 听得见的杂音，Equalizer APO、JamesDSP 也都用双精度跑滤波器。
 #[derive(Debug, Clone, Copy)]
 struct BiquadFilter {
-    b0: f32,
-    b1: f32,
-    b2: f32,
-    a1: f32,
-    a2: f32,
-    z1: [f32; 2],
-    z2: [f32; 2],
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    z1: [f64; 2],
+    z2: [f64; 2],
 }
 
 impl BiquadFilter {
@@ -212,10 +257,11 @@ impl BiquadFilter {
         if gain_db.abs() < 0.01 || freq_hz >= sample_rate * 0.49 {
             return Self::bypass();
         }
-        let a = 10.0f32.powf(gain_db / 40.0);
-        let w0 = 2.0 * PI * freq_hz / sample_rate;
+        let (sample_rate, freq_hz, gain_db) = (sample_rate as f64, freq_hz as f64, gain_db as f64);
+        let a = 10.0f64.powf(gain_db / 40.0);
+        let w0 = 2.0 * std::f64::consts::PI * freq_hz / sample_rate;
         let cos_w0 = w0.cos();
-        let alpha = w0.sin() / (2.0 * q);
+        let alpha = w0.sin() / (2.0 * q as f64);
 
         let b0 = 1.0 + alpha * a;
         let b1 = -2.0 * cos_w0;
@@ -240,8 +286,9 @@ impl BiquadFilter {
         if gain_db.abs() < 0.01 {
             return Self::bypass();
         }
-        let a = 10.0f32.powf(gain_db / 40.0);
-        let w0 = 2.0 * PI * freq_hz / sample_rate;
+        let (sample_rate, freq_hz, gain_db) = (sample_rate as f64, freq_hz as f64, gain_db as f64);
+        let a = 10.0f64.powf(gain_db / 40.0);
+        let w0 = 2.0 * std::f64::consts::PI * freq_hz / sample_rate;
         let cos_w0 = w0.cos();
         let sin_w0 = w0.sin();
         let alpha = sin_w0 / 2.0 * ((a + 1.0 / a) * (1.0 / 0.9 - 1.0) + 2.0).max(0.01).sqrt();
@@ -270,8 +317,9 @@ impl BiquadFilter {
         if gain_db.abs() < 0.01 || freq_hz >= sample_rate * 0.49 {
             return Self::bypass();
         }
-        let a = 10.0f32.powf(gain_db / 40.0);
-        let w0 = 2.0 * PI * freq_hz / sample_rate;
+        let (sample_rate, freq_hz, gain_db) = (sample_rate as f64, freq_hz as f64, gain_db as f64);
+        let a = 10.0f64.powf(gain_db / 40.0);
+        let w0 = 2.0 * std::f64::consts::PI * freq_hz / sample_rate;
         let cos_w0 = w0.cos();
         let sin_w0 = w0.sin();
         let alpha = sin_w0 / 2.0 * ((a + 1.0 / a) * (1.0 / 0.9 - 1.0) + 2.0).max(0.01).sqrt();
@@ -295,8 +343,17 @@ impl BiquadFilter {
         }
     }
 
+    /// 在角频率 w（弧度/采样）处的增益（dB）。
+    fn magnitude_db(&self, w: f64) -> f64 {
+        let (c1, s1, c2, s2) = (w.cos(), w.sin(), (2.0 * w).cos(), (2.0 * w).sin());
+        let (b0, b1, b2, a1, a2) = (self.b0, self.b1, self.b2, self.a1, self.a2);
+        let num = (b0 + b1 * c1 + b2 * c2).hypot(b1 * s1 + b2 * s2);
+        let den = (1.0 + a1 * c1 + a2 * c2).hypot(a1 * s1 + a2 * s2);
+        20.0 * (num / den.max(1e-12)).max(1e-12).log10()
+    }
+
     #[inline]
-    fn process_sample(&mut self, channel: usize, x: f32) -> f32 {
+    fn process_sample(&mut self, channel: usize, x: f64) -> f64 {
         let y = self.b0 * x + self.z1[channel];
         self.z1[channel] = self.b1 * x - self.a1 * y + self.z2[channel];
         self.z2[channel] = self.b2 * x - self.a2 * y;
@@ -388,15 +445,7 @@ impl ParametricEq {
         };
         self.preamp_linear = 10.0f32.powf(self.settings.effective_preamp_db() / 20.0);
         for (i, &freq) in EQ_BAND_FREQS.iter().enumerate() {
-            let gain = self.settings.gains_db[i];
-            let next = if i == 0 {
-                BiquadFilter::low_shelf(self.sample_rate, freq, gain)
-            } else if i == EQ_BAND_COUNT - 1 {
-                BiquadFilter::high_shelf(self.sample_rate, freq, gain)
-            } else {
-                // 倍频程间隔对应 Q ≈ 1.41，相邻频段衔接平滑
-                BiquadFilter::peaking(self.sample_rate, freq, 1.41, gain)
-            };
+            let next = band_filter(self.sample_rate, i, freq, self.settings.gains_db[i]);
             self.bands[i] = keep(&self.bands[i], next);
         }
         let bass = BiquadFilter::low_shelf(
@@ -413,15 +462,15 @@ impl ParametricEq {
         if !s.enabled {
             return;
         }
-        let preamp = self.preamp_linear;
-        let width = 1.0 + s.stereo_width;
+        let preamp = self.preamp_linear as f64;
+        let width = 1.0 + s.stereo_width as f64;
         let apply_width = s.stereo_width > 0.005;
         let apply_bass = s.bass_boost > 0.005;
-        let left_gain = (1.0 - s.balance).min(1.0);
-        let right_gain = (1.0 + s.balance).min(1.0);
+        let left_gain = (1.0 - s.balance as f64).min(1.0);
+        let right_gain = (1.0 + s.balance as f64).min(1.0);
         for frame in samples.chunks_exact_mut(2) {
-            let mut l = frame[0] * preamp;
-            let mut r = frame[1] * preamp;
+            let mut l = frame[0] as f64 * preamp;
+            let mut r = frame[1] as f64 * preamp;
             for band in &mut self.bands {
                 l = band.process_sample(0, l);
                 r = band.process_sample(1, r);
@@ -436,8 +485,234 @@ impl ParametricEq {
                 l = mid + side;
                 r = mid - side;
             }
-            frame[0] = l * left_gain;
-            frame[1] = r * right_gain;
+            frame[0] = (l * left_gain) as f32;
+            frame[1] = (r * right_gain) as f32;
+        }
+    }
+}
+
+pub fn soft_limit(value: f32) -> f32 {
+    if value.abs() <= 0.92 {
+        value
+    } else {
+        value.signum() * (0.92 + 0.08 * ((value.abs() - 0.92) / 0.08).tanh())
+    }
+}
+
+/// 前视峰值限幅器（立体声联动）。
+///
+/// 不削波形，而是提前 2 ms 看到要过线的峰值，把整体增益平滑地压下去，过后 80 ms 慢慢放回：
+/// 压缩期间只是音量短暂变小，没有 tanh 削顶那种谐波失真。做法是常见的「窗口最小值 + 同长
+/// 滑动平均」：输出第 k 个采样时，平均窗口里每个增益都不超过它自己需要的增益，所以一定不过线。
+///
+/// 不调音时（`engage == false`）增益恒为 1，只多 2 ms 延迟，输出和输入逐位相同。
+#[derive(Debug, Clone)]
+pub struct PeakLimiter {
+    look: usize,
+    release: f64,
+    ceiling: f32,
+    delay: VecDeque<[f32; 2]>,
+    mins: VecDeque<(u64, f32)>,
+    box_: VecDeque<f32>,
+    sum: f64,
+    held: f64,
+    n: u64,
+    gain: f32,
+}
+
+impl PeakLimiter {
+    /// 限幅线：-0.2 dBFS，给 16 位取整留一点余量。
+    pub const CEILING: f32 = 0.977;
+
+    pub fn new(rate: u32) -> Self {
+        // 前视 2 ms（整数换算，安卓、Windows 测试按同一公式算延迟）
+        let look = (rate.max(8000) as usize * 2 / 1000).max(2);
+        let rate = rate.max(8000) as f32;
+        Self {
+            look,
+            release: (-1.0 / (0.08 * rate as f64)).exp(),
+            ceiling: Self::CEILING,
+            delay: VecDeque::with_capacity(look + 1),
+            mins: VecDeque::with_capacity(look + 1),
+            box_: VecDeque::with_capacity(look + 1),
+            sum: 0.0,
+            held: 1.0,
+            n: 0,
+            gain: 1.0,
+        }
+    }
+
+    /// 延迟的帧数：`采样率 * 2 / 1000 - 1`，48 kHz 下 95 帧。
+    pub fn latency(&self) -> usize {
+        self.look - 1
+    }
+
+    /// 当前作用在输出上的增益（1 = 没有压）。
+    pub fn gain(&self) -> f32 {
+        self.gain
+    }
+
+    pub fn process(&mut self, frame: [f32; 2], engage: bool) -> [f32; 2] {
+        let peak = frame[0].abs().max(frame[1].abs());
+        let need = if engage && peak > self.ceiling {
+            self.ceiling / peak
+        } else {
+            1.0
+        };
+        // 最近 look 个采样里最小的需要增益
+        while matches!(self.mins.back(), Some(&(_, g)) if g >= need) {
+            self.mins.pop_back();
+        }
+        self.mins.push_back((self.n, need));
+        while matches!(self.mins.front(), Some(&(i, _)) if i + (self.look as u64) <= self.n) {
+            self.mins.pop_front();
+        }
+        self.n += 1;
+        let min = self.mins.front().map_or(1.0, |&(_, g)| g as f64);
+        // 往下立刻跟，往上按释放时间慢慢回
+        self.held = if min < self.held {
+            min
+        } else {
+            min + self.release * (self.held - min)
+        };
+        self.box_.push_back(self.held as f32);
+        self.sum += self.held as f32 as f64;
+        if self.box_.len() > self.look {
+            self.sum -= self.box_.pop_front().unwrap_or(1.0) as f64;
+        }
+        let gain = if self.box_.len() == self.look {
+            (self.sum / self.look as f64) as f32
+        } else {
+            self.box_.iter().copied().fold(1.0f32, f32::min)
+        };
+        self.delay.push_back(frame);
+        if self.delay.len() < self.look {
+            return [0.0; 2];
+        }
+        let out = self.delay.pop_front().unwrap_or([0.0; 2]);
+        // 离 1 只差 0.001 dB 时直接归位，回到逐位直通
+        self.gain = if gain >= 0.9999 { 1.0 } else { gain };
+        if self.gain == 1.0 {
+            out
+        } else {
+            out.map(|v| (v * self.gain).clamp(-self.ceiling, self.ceiling))
+        }
+    }
+}
+
+pub struct SmoothEq {
+    rate: u32,
+    current: ParametricEq,
+    next: Option<ParametricEq>,
+    target: DspSettings,
+    position: u32,
+    started: bool,
+    limiter: PeakLimiter,
+}
+
+impl SmoothEq {
+    pub fn new(rate: u32) -> Self {
+        let mut current = ParametricEq::new(rate);
+        current.set_enabled(false);
+        Self {
+            rate,
+            target: current.settings(),
+            current,
+            next: None,
+            position: 0,
+            started: false,
+            limiter: PeakLimiter::new(rate),
+        }
+    }
+
+    /// 限幅器正在压低音量。
+    pub fn limiting(&self) -> bool {
+        self.limiter.gain() < 1.0
+    }
+
+    /// 限幅路径（`process_pair(.., true)`）的延迟采样数。
+    pub fn latency(&self) -> usize {
+        self.limiter.latency()
+    }
+
+    pub fn set_sample_rate(&mut self, rate: u32) {
+        let target = self.target;
+        *self = Self::new(rate);
+        self.set_settings(target);
+    }
+
+    pub fn set_settings(&mut self, settings: DspSettings) {
+        self.target = settings.sanitized();
+    }
+
+    pub fn set_preset(&mut self, preset: EqPreset) {
+        self.target.enabled = true;
+        self.target.gains_db = preset.gains_db();
+        self.target.bass_boost = preset.bass_boost();
+        self.target.stereo_width = preset.stereo_width();
+    }
+
+    pub fn set_gains_db(&mut self, gains_db: [f32; EQ_BAND_COUNT]) {
+        self.set_settings(DspSettings {
+            enabled: true,
+            gains_db,
+            ..self.target
+        });
+    }
+
+    pub fn gains_db(&self) -> [f32; EQ_BAND_COUNT] {
+        self.target.gains_db
+    }
+
+    pub fn stereo_width(&self) -> f32 {
+        self.target.stereo_width
+    }
+
+    /// 处理一帧，返回限幅前的值。`limit` 为真时经过前视限幅器（输出延迟 `latency()` 帧，
+    /// 不调音时逐位直通）；为假时不限幅也不延迟，交给调用方自己处理。
+    pub fn process_pair(&mut self, samples: &mut [f32; 2], limit: bool) -> [f32; 2] {
+        if self.next.is_none() && self.current.settings != self.target {
+            let mut next = ParametricEq::new(self.rate);
+            next.set_settings(self.target);
+            if self.started {
+                self.next = Some(next);
+                self.position = 0;
+            } else {
+                self.current = next;
+            }
+        }
+        self.started = true;
+        let mut other = *samples;
+        let mut engaged = self.current.settings.is_active();
+        if engaged {
+            self.current.process_stereo_interleaved(samples);
+        }
+        if let Some(next) = &mut self.next {
+            let active = next.settings.is_active();
+            engaged |= active;
+            if active {
+                next.process_stereo_interleaved(&mut other);
+            }
+            let duration = (self.rate / 50).max(1);
+            self.position += 1;
+            let fraction = self.position as f32 / duration as f32;
+            for (sample, target) in samples.iter_mut().zip(other) {
+                *sample += fraction * (target - *sample);
+            }
+            if self.position >= duration {
+                self.current = self.next.take().unwrap();
+            }
+        }
+        let raw = *samples;
+        if limit {
+            *samples = self.limiter.process(raw, engaged);
+        }
+        raw
+    }
+
+    pub fn process_stereo_interleaved(&mut self, samples: &mut [f32]) {
+        for frame in samples.chunks_exact_mut(2) {
+            self.process_pair(frame.try_into().unwrap(), false);
         }
     }
 }
@@ -500,13 +775,7 @@ impl ReplayGainLimiter {
     pub fn process_with_volume(&self, samples: &mut [f32], volume: f32) {
         let scale = self.linear_gain * volume.clamp(0.0, 1.5);
         for s in samples.iter_mut() {
-            let v = *s * scale;
-            // 低于 0.92 保持纯线性位透明，高于 0.92 平滑软限幅
-            *s = if v.abs() <= 0.92 {
-                v
-            } else {
-                v.signum() * (0.92 + 0.08 * ((v.abs() - 0.92) / 0.08).tanh())
-            };
+            *s = soft_limit(*s * scale);
         }
     }
 }
@@ -863,18 +1132,114 @@ mod tests {
     }
 
     #[test]
-    fn auto_preamp_matches_android_formula() {
-        let mut gains = [0.0f32; EQ_BAND_COUNT];
-        gains[3] = 4.0;
-        assert!((auto_preamp_db(&gains, 0.5, 0.5) + 5.75).abs() < 1e-4);
+    fn auto_preamp_covers_summed_band_response() {
         assert_eq!(auto_preamp_db(&[0.0; EQ_BAND_COUNT], 0.0, 0.0), 0.0);
+        // 单独一段：合成响应就是这一段本身
+        let mut one = [0.0f32; EQ_BAND_COUNT];
+        one[5] = 6.0;
+        assert!((response_peak_db(&one, 0.0) - 6.0).abs() < 0.1);
+        // 低音预设 + 低音增强：相邻频段叠加后远高于最大单段 6.5 dB
+        let bass = EqPreset::Bass;
+        let peak = response_peak_db(&bass.gains_db(), bass.bass_boost());
+        assert!(peak > 6.5 + 3.0, "合成峰值 {peak}");
+        // 把前级压下去之后，真正过一遍滤波器，低频正弦不会超过满幅
+        let settings = DspSettings {
+            gains_db: bass.gains_db(),
+            bass_boost: bass.bass_boost(),
+            ..DspSettings::default()
+        };
+        let mut eq = ParametricEq::new(48_000);
+        eq.set_settings(settings);
+        for freq in [30.0f32, 45.0, 60.0, 90.0] {
+            let mut peak_out = 0.0f32;
+            for n in 0..48_000 {
+                let v = (2.0 * PI * freq * n as f32 / 48_000.0).sin();
+                let mut frame = [v, v];
+                eq.process_stereo_interleaved(&mut frame);
+                if n > 24_000 {
+                    peak_out = peak_out.max(frame[0].abs());
+                }
+            }
+            assert!(peak_out <= 1.01, "{freq} Hz 输出峰值 {peak_out}");
+        }
         let settings = DspSettings {
             gains_db: [12.0; EQ_BAND_COUNT],
             preamp_db: -12.0,
             bass_boost: 1.0,
             ..DspSettings::default()
         };
-        assert_eq!(settings.effective_preamp_db(), -15.0, "总前级下限 -15 dB");
+        let total = settings.effective_preamp_db();
+        assert!((-36.0..=-30.0).contains(&total), "总前级 {total}");
+    }
+
+    #[test]
+    fn transition_stays_under_ceiling_and_returns_to_bit_exact_bypass() {
+        let mut filter = SmoothEq::new(48000);
+        let delay = filter.latency();
+        let input = |n: usize| {
+            let v = 0.99 * (2.0 * PI * 997.0 * n as f32 / 48_000.0).sin();
+            [v, -v]
+        };
+        // 不调音：延迟 latency 帧后逐位相同
+        for n in 0..500 {
+            let mut frame = input(n);
+            filter.process_pair(&mut frame, true);
+            if n >= delay {
+                assert_eq!(frame, input(n - delay));
+            }
+        }
+        filter.set_settings(DspSettings {
+            preamp_db: 6.0,
+            ..DspSettings::default()
+        });
+        let mut exceeded = false;
+        let mut limited = false;
+        for n in 500..12_000 {
+            if n == 3000 {
+                filter.set_settings(DspSettings::default());
+            }
+            let mut frame = input(n);
+            let raw = filter.process_pair(&mut frame, true);
+            exceeded |= raw[0].abs() > 1.0;
+            limited |= filter.limiting();
+            assert!(frame.iter().all(|v| v.abs() <= PeakLimiter::CEILING));
+        }
+        assert!(exceeded && limited);
+        // 放开之后回到逐位直通
+        for _ in 0..40_000 {
+            let mut frame = [0.0; 2];
+            filter.process_pair(&mut frame, true);
+        }
+        for n in 0..500 {
+            let mut frame = input(n);
+            filter.process_pair(&mut frame, true);
+            if n >= delay {
+                assert_eq!(frame, input(n - delay));
+            }
+        }
+    }
+
+    #[test]
+    fn limiter_reduces_gain_instead_of_clipping_waveform() {
+        let mut limiter = PeakLimiter::new(48_000);
+        let delay = limiter.latency();
+        let input: Vec<f32> = (0..20_000)
+            .map(|n| 1.6 * (2.0 * PI * 220.0 * n as f32 / 48_000.0).sin())
+            .collect();
+        let out: Vec<f32> = input
+            .iter()
+            .map(|&v| limiter.process([v, v], true)[0])
+            .collect();
+        assert!(out.iter().all(|v| v.abs() <= PeakLimiter::CEILING));
+        // 稳态下输出是输入乘一个常数，波形形状不变（没有削顶）
+        let ratio: Vec<f32> = (15_000..20_000)
+            .filter(|&n| input[n - delay].abs() > 0.3)
+            .map(|n| out[n] / input[n - delay])
+            .collect();
+        let (lo, hi) = ratio
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(a, b), &r| (a.min(r), b.max(r)));
+        assert!(hi - lo < 0.01, "增益应基本恒定：{lo}..{hi}");
     }
 
     #[test]

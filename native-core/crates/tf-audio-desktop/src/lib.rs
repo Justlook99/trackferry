@@ -5,7 +5,7 @@
 //! Windows WASAPI 共享/独占输出、macOS CoreAudio 与无声卡测试后端、异步控制面及 C-ABI 导出层。
 
 pub mod decoder;
-pub mod dsp;
+pub use tf_dsp as dsp;
 pub mod engine;
 pub mod error;
 pub mod ffi;

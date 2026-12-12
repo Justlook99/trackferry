@@ -69,12 +69,36 @@ class PlaybackStoreTest {
     }
 
     @Test
+    fun unknownDurationKeepsPositionUntilThePlayerReportsDuration() {
+        val store = PlaybackStore(initialQueue = listOf(sampleTracks().first().copy(durationMs = 0L)), clockMs = { 500L })
+        store.reconcileClock(25000L, isPlaying = true)
+        assertEquals(25000L, store.currentPositionMs())
+        assertEquals(0L, store.state.value.durationMs)
+        store.advanceClock(26000L, 54000L)
+        assertEquals(54000L, store.state.value.durationMs)
+        assertEquals(26000L, store.state.value.displayPositionMs)
+    }
+
+    @Test
+    fun appendDoesNotResetPlaybackClockOrSelection() {
+        val tracks = sampleTracks()
+        val store = PlaybackStore(initialQueue = tracks.take(2), clockMs = { 1000L })
+        store.selectTrackAt(1)
+        store.reconcileClock(24000L, isPlaying = true)
+        store.enqueue(tracks.last(), next = false)
+        assertEquals(tracks, store.state.value.queue)
+        assertEquals(1, store.state.value.currentIndex)
+        assertEquals(24000L, store.currentPositionMs())
+        assertTrue(store.state.value.isPlaying)
+    }
+
+    @Test
     fun cyclePlayModeTransitionsCorrectly() {
         val store = PlaybackStore(initialQueue = sampleTracks())
         assertEquals(PlayMode.Sequential, store.state.value.playMode)
         assertEquals(PlayMode.Loop, store.cyclePlayMode())
-        assertEquals(PlayMode.RepeatOne, store.cyclePlayMode())
         assertEquals(PlayMode.Shuffle, store.cyclePlayMode())
+        assertEquals(PlayMode.RepeatOne, store.cyclePlayMode())
         assertEquals(PlayMode.Sequential, store.cyclePlayMode())
     }
 
@@ -90,4 +114,5 @@ class PlaybackStoreTest {
         assertEquals("t2", store.state.value.currentTrack?.id)
         assertEquals(0L, store.currentPositionMs())
     }
+
 }

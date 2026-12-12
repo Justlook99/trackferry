@@ -34,7 +34,7 @@ public sealed partial class EqualizerPanelControl : UserControl
     {
         InitializeComponent();
         PanelCard.Shadow = new ThemeShadow();
-        PanelCard.Translation = new Vector3(0, 0, 48);
+        PanelCard.Translation = new Vector3(0, 0, 16);
 
         BuildPresetButtons();
         BuildFaders();

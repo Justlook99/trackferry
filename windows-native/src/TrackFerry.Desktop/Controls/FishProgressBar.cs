@@ -19,6 +19,7 @@ namespace TrackFerry.Desktop.Controls;
 /// </summary>
 public sealed class FishProgressBar : UserControl
 {
+    private readonly global::Windows.UI.ViewManagement.UISettings _ui = new();
     private readonly Grid _root;
     private readonly Canvas _trackCanvas;
     private readonly Rectangle _bgTrack;
@@ -140,7 +141,6 @@ public sealed class FishProgressBar : UserControl
         {
             if (_isWaiting == value) return;
             _isWaiting = value;
-            _shimmer.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
             if (value) _shimmerPhase = 0;
         }
     }
@@ -154,14 +154,16 @@ public sealed class FishProgressBar : UserControl
             _positionSeconds = Math.Clamp(positionSeconds, 0, _durationSeconds);
         }
 
-        if (_isWaiting)
+        var animate = _ui.AnimationsEnabled;
+        _shimmer.Visibility = _isWaiting && animate ? Visibility.Visible : Visibility.Collapsed;
+        if (_isWaiting && animate)
         {
             _shimmerPhase = (_shimmerPhase + 0.025) % 1.4;
             _swimPhase += 0.3;
             _fishTransform.Rotation = Math.Sin(_swimPhase) * 7;
             _fishTransform.TranslateY = Math.Sin(_swimPhase * 1.4) * 2;
         }
-        else if (isPlaying)
+        else if (isPlaying && animate)
         {
             _swimPhase += 0.14;
             _fishTransform.Rotation = Math.Sin(_swimPhase) * 4.2;
@@ -173,7 +175,7 @@ public sealed class FishProgressBar : UserControl
             _fishTransform.TranslateY = 0;
         }
 
-        var targetScale = _isDragging ? 1.24 : (_isHovered ? 1.08 : 1.0);
+        var targetScale = !animate ? 1 : _isDragging ? 1.12 : _isHovered ? 1.04 : 1;
         _fishTransform.ScaleX = targetScale;
         _fishTransform.ScaleY = targetScale;
 

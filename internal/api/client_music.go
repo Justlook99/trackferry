@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"trackferry/internal/lists"
-	"trackferry/internal/store"
 	"trackferry/internal/takeover"
 	"trackferry/internal/tv"
 )
@@ -177,16 +176,15 @@ func (s *Server) clientFavoriteToggle(w http.ResponseWriter, r *http.Request, on
 		writeError(w, http.StatusBadRequest, "bad_request", "请提供 track_id 或 online")
 		return
 	}
+	if len(req.Targets) > 5 {
+		writeError(w, http.StatusBadRequest, "bad_targets", "收藏位置过多")
+		return
+	}
 	if req.Online != "" {
 		if !s.hasLists(w) {
 			return
 		}
-		changed, err := s.Lists.SetFavorite(r.Context(), lists.Song{Key: req.Online, Title: req.Title, Artist: req.Artist}, on)
-		if err != nil {
-			listError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"online": req.Online, "favorite": on, "changed": changed})
+		s.writeFavorites(w, r, lists.Song{Key: req.Online, Title: req.Title, Artist: req.Artist}, on, req.Targets)
 		return
 	}
 	t, ok := s.Library.Track(req.TrackID)
@@ -195,13 +193,7 @@ func (s *Server) clientFavoriteToggle(w http.ResponseWriter, r *http.Request, on
 		return
 	}
 	if s.Lists != nil {
-		targets, err := s.Lists.WriteFavorites(r.Context(), lists.Song{Track: t.ID}, on, req.Targets)
-		if err != nil {
-			listError(w, err)
-			return
-		}
-		_, _ = s.Store.RecordLibraryChange(r.Context(), store.EntityTrack, strconv.FormatInt(t.ID, 10), store.ChangeUpsert)
-		writeJSON(w, http.StatusOK, map[string]any{"track_id": t.ID, "favorite": on, "targets": targets})
+		s.writeFavorites(w, r, lists.Song{Track: t.ID}, on, req.Targets)
 		return
 	}
 	if _, err := s.Library.SetFavorite(r.Context(), t.ID, on); err != nil {
@@ -223,7 +215,7 @@ func (s *Server) clientPlaylistDetail(w http.ResponseWriter, r *http.Request) {
 	if !s.hasLists(w) {
 		return
 	}
-	s.listDetail(w, r)
+	s.writeListDetail(w, r, true)
 }
 
 func (s *Server) clientPlaylistProgress(w http.ResponseWriter, r *http.Request) {
@@ -349,11 +341,28 @@ func (s *Server) clientOutputs(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) clientTVSnapshot(w http.ResponseWriter, r *http.Request) {
+	if s.Remote == nil {
+		writeError(w, http.StatusServiceUnavailable, "no_tv", "电视遥控服务未启用")
+		return
+	}
+	s.tvSnapshot(w, r)
+}
+
+func (s *Server) clientTVCommand(w http.ResponseWriter, r *http.Request) {
+	if s.Remote == nil {
+		writeError(w, http.StatusServiceUnavailable, "no_tv", "电视遥控服务未启用")
+		return
+	}
+	s.tvCommand(w, r)
+}
+
 // clientHandoff 统一的播放接力入口，将当前客户端队列与进度接力到小爱音箱或电视。
 func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		TargetType string   `json:"target_type"` // speaker | tv
 		TargetID   string   `json:"target_id"`
+		Wait       bool     `json:"wait_for_confirmation"`
 		TrackIDs   []int64  `json:"track_ids"`
 		Items      []tv.Ref `json:"items"`
 		Index      int      `json:"index"`
@@ -381,9 +390,17 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 			refs = append(refs, tv.Ref{ID: id})
 		}
 	}
-	if len(refs) == 0 || req.Index < 0 || req.Index >= len(refs) || len(refs) > tv.MaxQueue || req.PositionMS < 0 {
+	if len(refs) == 0 || req.Index < 0 || req.Index >= len(refs) || len(refs) > tv.MaxQueue || req.PositionMS < 0 ||
+		req.PositionMS > (7*24*time.Hour).Milliseconds() || len(req.List) > 300 || len(req.PlaylistID) > 512 ||
+		req.Mode != "" && req.Mode != takeover.ModeLoop && req.Mode != takeover.ModeShuffle && req.Mode != takeover.ModeOne && req.Mode != takeover.ModeOrder {
 		writeError(w, http.StatusBadRequest, "bad_queue", "接力队列或进度无效")
 		return
+	}
+	for _, ref := range refs {
+		if ref.ID < 0 || (ref.ID > 0) == (ref.Online != "") || len(ref.Online) > 512 || len(ref.Title) > 300 || len(ref.Artist) > 300 {
+			writeError(w, http.StatusBadRequest, "bad_queue", "接力曲目无效")
+			return
+		}
 	}
 
 	if targetType == "tv" {
@@ -411,12 +428,16 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "tv_offline", err.Error())
 			return
 		}
+		if req.Wait {
+			s.confirmTVHandoff(w, r, targetID, st.ID)
+			return
+		}
 		writeJSON(w, http.StatusAccepted, map[string]any{"target_type": "tv", "target_id": targetID, "command": st})
 		return
 	}
 
 	// speaker 接力
-	if s.Dispatcher == nil || s.Engine == nil {
+	if s.Dispatcher == nil || s.Engine == nil || req.Wait && s.Live == nil {
 		writeError(w, http.StatusServiceUnavailable, "no_speaker", "音箱接力服务未启用")
 		return
 	}
@@ -439,14 +460,48 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 	if req.Drift != nil {
 		drift = *req.Drift
 	}
+	had := s.Dispatcher.By(d.DeviceID)
 	run, err := s.Dispatcher.ReceiveContinuation(r.Context(), d, items, req.Index, time.Duration(req.PositionMS)*time.Millisecond,
 		takeover.Continuation{Drift: drift, Mode: req.Mode, List: req.List, PlaylistID: req.PlaylistID, SessionMS: req.SessionMS})
 	if err != nil {
 		writeError(w, http.StatusConflict, "cannot_handoff", err.Error())
 		return
 	}
+	if req.Wait {
+		s.confirmSpeakerHandoff(w, r, d, run, s.who(r), had)
+		return
+	}
 	if dev, ok := clientDeviceFromContext(r.Context()); ok && dev.Name != "" {
 		s.Dispatcher.Tag(d.DeviceID, dev.Name)
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"target_type": "speaker", "target_id": d.DeviceID, "run_id": run.ID})
+}
+
+func (s *Server) confirmTVHandoff(w http.ResponseWriter, r *http.Request, target, command string) {
+	defer s.Remote.Cancel(target, command)
+	ctx, cancel := context.WithTimeout(r.Context(), tv.CommandFor)
+	defer cancel()
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		status := s.Remote.Status(target, command)
+		if status.State == "done" {
+			writeJSON(w, http.StatusOK, map[string]any{"confirmed": true, "target_id": target, "command": status})
+			return
+		}
+		if status.State != "pending" {
+			message := status.Message
+			if message == "" {
+				message = "电视未确认接力，原设备继续播放"
+			}
+			writeError(w, http.StatusConflict, "unconfirmed", message)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			writeError(w, http.StatusGatewayTimeout, "unconfirmed", "电视未及时确认接力，原设备继续播放")
+			return
+		case <-tick.C:
+		}
+	}
 }

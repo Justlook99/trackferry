@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"trackferry/internal/library"
+	"trackferry/internal/listrules"
 	"trackferry/internal/lists"
 	"trackferry/internal/live"
 	"trackferry/internal/online"
@@ -148,7 +149,7 @@ func (d *Dispatcher) choose(ctx context.Context, q *queue, by int) (rt *routing.
 		rt, ok = d.song(q, id)
 	}
 	if !ok {
-		rt, ok = d.step(q, by)
+		rt, ok = d.step(q, by, true)
 	}
 	if ok {
 		d.mu.Lock()
@@ -306,7 +307,7 @@ type Listing struct {
 
 // Listing tells what comes; false when no song of ours is on.
 func (d *Dispatcher) Listing(ctx context.Context, dev string) (Listing, bool) {
-	loops := d.PlayMode(ctx, dev) == ModeLoop
+	mode := d.PlayMode(ctx, dev)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	q := d.queues[dev]
@@ -322,13 +323,8 @@ func (d *Dispatcher) Listing(ctx context.Context, dev string) (Listing, bool) {
 		id := q.ids[at]
 		out.Songs = append(out.Songs, ListedSlot{Slot: Slot{At: at, ID: id}, Online: q.outside[id]})
 	}
-	for i := q.pos + 1; i < len(q.ids); i++ {
+	for _, i := range listrules.Upcoming(len(q.ids), q.pos, mode) {
 		appendSlot(i)
-	}
-	if loops { // shuffled lists start over in another order
-		for i := range q.pos {
-			appendSlot(i)
-		}
 	}
 	return out, true
 }
@@ -497,14 +493,24 @@ func (d *Dispatcher) song(q *queue, id int64) (*routing.Route, bool) {
 }
 
 // more draws songs to come after a single one that was skipped.
-func (d *Dispatcher) more(q *queue) {
+func (d *Dispatcher) more(q *queue, asked bool) {
 	d.mu.Lock()
-	dry := !q.web && q.solo && q.pos == len(q.ids)-1
+	dry := (asked || !q.web) && q.solo && q.pos == len(q.ids)-1
 	d.mu.Unlock()
-	if !dry || d.Random == nil {
+	if !dry {
 		return
 	}
-	ids := d.Random(afterwards)
+	var ids []int64
+	if d.Random != nil {
+		ids = d.Random(listrules.Follow)
+	}
+	if len(ids) == 0 && asked && d.Draw != nil {
+		// Nothing follows a single song on its own, but "next" was asked for: not the same one again.
+		ids = d.Draw(listrules.Follow)
+	}
+	if len(ids) == 0 {
+		return
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	cur := q.ids[q.pos]
@@ -633,11 +639,16 @@ func SavePrefs(ctx context.Context, st *store.Store, p Prefs) error {
 // Following draws what follows a song that was not picked as a whole, as the settings say: nothing
 // when that is off. Every output asks this, so they all go on alike.
 func Following(ctx context.Context, st *store.Store, lib *library.Library, n int) []int64 {
-	p := LoadPrefs(ctx, st)
-	switch {
-	case !p.Single:
+	if !LoadPrefs(ctx, st).Single {
 		return nil
-	case p.Pool == "favorites":
+	}
+	return Draw(ctx, st, lib, n)
+}
+
+// Draw draws random songs from where the settings say, whether or not they follow on their own:
+// what "next" brings after a song that was put on alone.
+func Draw(ctx context.Context, st *store.Store, lib *library.Library, n int) []int64 {
+	if LoadPrefs(ctx, st).Pool == "favorites" {
 		return lib.RandomFavoriteIDs(n)
 	}
 	return lib.RandomIDs(n)
@@ -654,9 +665,6 @@ func (d *Dispatcher) follow(q *queue) func(End) {
 	return d.turn(q)
 }
 
-// afterwards is how many random songs are drawn to follow a single one.
-const afterwards = 500
-
 // After looks after a single song: random songs follow it as the settings say, it repeats if the
 // speaker is set to that, and it can be skipped. rt is for a song that is not in the library;
 // its track is 0.
@@ -666,7 +674,7 @@ func (d *Dispatcher) After(dev, hardware string, track int64, rt *routing.Route,
 	}
 	q := &queue{dev: dev, hardware: hardware, ids: []int64{track}, web: web, solo: true, drift: true, first: rt}
 	if d.Random != nil {
-		for _, id := range d.Random(afterwards) {
+		for _, id := range d.Random(listrules.Follow) {
 			if id != track {
 				q.ids = append(q.ids, id)
 			}
@@ -814,10 +822,10 @@ func (d *Dispatcher) turn(q *queue) func(End) {
 
 // step moves the queue and returns a song that can be read now. The list starts over, in a
 // new order, when it is through.
-func (d *Dispatcher) step(q *queue, by int) (*routing.Route, bool) {
+func (d *Dispatcher) step(q *queue, by int, asked bool) (*routing.Route, bool) {
 	back := by < 0
 	if !back {
-		d.more(q)
+		d.more(q, asked)
 	}
 	mode := d.PlayMode(context.Background(), q.dev)
 	shuffled := mode == ModeShuffle
@@ -837,11 +845,18 @@ func (d *Dispatcher) step(q *queue, by int) (*routing.Route, bool) {
 				d.mu.Unlock()
 				return nil, false
 			}
-			if shuffled && !q.keepOrder {
+			q.pos = 0
+			if shuffled && !q.keepOrder && len(q.ids) > 2 {
+				// as on every output: shuffle again with the song just played first, go on to the second
+				last := len(q.ids) - 1
+				rest := q.ids[:last]
+				rand.Shuffle(len(rest), func(i, j int) { rest[i], rest[j] = rest[j], rest[i] })
+				q.ids = append([]int64{q.ids[last]}, rest...)
+				q.pos = 1
+			} else if shuffled && !q.keepOrder {
 				rand.Shuffle(len(q.ids), func(i, j int) { q.ids[i], q.ids[j] = q.ids[j], q.ids[i] })
 			}
 			q.keepOrder = false
-			q.pos = 0
 		}
 		id := q.ids[q.pos]
 		d.mu.Unlock()
@@ -904,7 +919,7 @@ func (d *Dispatcher) advance(q *queue, n int) {
 		return
 	}
 	if !ok {
-		rt, ok = d.step(q, 1)
+		rt, ok = d.step(q, 1, false)
 	}
 	if !ok {
 		if mode == ModeOrder {
@@ -1340,7 +1355,7 @@ func (d *Dispatcher) ReceiveContinuation(ctx context.Context, dev store.Device, 
 		q.outside[q.ids[i]] = it
 	}
 	if next.Drift && len(items) == 1 && d.Random != nil {
-		for _, id := range d.Random(afterwards) {
+		for _, id := range d.Random(listrules.Follow) {
 			if id != q.ids[0] {
 				q.ids = append(q.ids, id)
 			}

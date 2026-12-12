@@ -105,6 +105,7 @@ public sealed partial class TrackTableView : UserControl
     private void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         if (args.InRecycleQueue || args.Item is not TrackItem track) return;
+        args.ItemContainer.IsEnabled = !track.IsMissing;
         if (_nextPage is not null && args.ItemIndex >= ViewModel.DisplayedTracks.Count - 16)
             _ = LoadPageAsync(_pageGeneration);
         if (args.ItemContainer?.ContentTemplateRoot is DependencyObject root)
@@ -255,13 +256,35 @@ public sealed partial class TrackTableView : UserControl
         flyout.Items.Add(playNow);
 
         var playNext = new MenuFlyoutItem { Text = "下一首播放" };
-        playNext.Click += (_, _) =>
+        playNext.Click += async (_, _) =>
         {
             for (var i = selected.Count - 1; i >= 0; i--)
-                _services.PlaybackStore.EnqueueNext(selected[i]);
+            {
+                var result = await _services.PlaybackStore.InsertAsync(selected[i], true);
+                if (!result.Ok || selected.Count == 1)
+                {
+                    _services.MainWindow?.ShowToast(result.Message);
+                    return;
+                }
+            }
             _services.MainWindow?.ShowToast($"已将 {selected.Count} 首加入下一首播放");
         };
         flyout.Items.Add(playNext);
+        var playLast = new MenuFlyoutItem { Text = "放到队尾" };
+        playLast.Click += async (_, _) =>
+        {
+            foreach (var track in selected)
+            {
+                var result = await _services.PlaybackStore.InsertAsync(track, false);
+                if (!result.Ok || selected.Count == 1)
+                {
+                    _services.MainWindow?.ShowToast(result.Message);
+                    return;
+                }
+            }
+            _services.MainWindow?.ShowToast($"已将 {selected.Count} 首放到队尾");
+        };
+        flyout.Items.Add(playLast);
 
         var playlists = await _services.ActiveRepository.GetPlaylistsAsync();
         if (playlists.Count > 0 && _services.MainWindow is not null)
@@ -302,8 +325,8 @@ public sealed partial class TrackTableView : UserControl
         var downloadItem = new MenuFlyoutItem { Text = "离线缓存无损音频" };
         downloadItem.Click += async (_, _) =>
         {
-            foreach (var t in selected) await _services.ActiveRepository.EnqueueDownloadAsync(t, AudioQuality.Original);
-            _services.MainWindow?.ShowToast($"已将 {selected.Count} 首加入离线下载队列");
+            var result = await _services.ActiveRepository.DownloadSelectionAsync(selected);
+            _services.MainWindow?.ShowToast(result);
         };
         flyout.Items.Add(downloadItem);
 

@@ -16,17 +16,11 @@ public static class TfCoreNative
 
     private static bool ProbeLibrary()
     {
-        if (!OperatingSystem.IsWindows())
+        try { return tf_queue_rule(6, 1, 0, 0, 0, 0, 0) == 0; }
+        catch (Exception error) when (error is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
         {
             return false;
         }
-
-        if (NativeLibrary.TryLoad(LibraryName, typeof(TfCoreNative).Assembly, null, out var handle))
-        {
-            NativeLibrary.Free(handle);
-            return true;
-        }
-        return false;
     }
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -119,6 +113,17 @@ public static class TfCoreNative
         SafeTfCoreHandle coreHandle,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string queryUtf8,
         uint limit);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    public static extern IntPtr tf_core_sync_library_all(SafeTfCoreHandle handle);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    public static extern IntPtr tf_core_tracks_by_album(SafeTfCoreHandle handle,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string albumId);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    public static extern IntPtr tf_core_tracks_by_artist(SafeTfCoreHandle handle,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string artistName);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern IntPtr tf_core_queue_command(

@@ -50,9 +50,9 @@ class SwitchingRepositoryTest {
             assertEquals(0, switching.playHistory.value.size)
             assertEquals(1, switching.outputTargets.value.size)
 
-            // 在真实模式下创建歌单并写入镜像文件
-            val netPlaylist = switching.createPlaylist("NAS 私人歌单", "远端镜像测试")
-            assertEquals(1, switching.library.value.playlists.size)
+            val creation = kotlinx.coroutines.runBlocking { runCatching { switching.createPlaylist("离线未保存", "") } }
+            assertTrue(creation.isFailure)
+            assertEquals(0, switching.library.value.playlists.size)
             kotlinx.coroutines.runBlocking { network.awaitMirror() }
             network.saveMirrorToDisk()
             assertTrue(File(tempDir, "library_mirror.json").exists())
@@ -65,8 +65,7 @@ class SwitchingRepositoryTest {
                 serverConfigProvider = { serverConfig.value },
             )
             kotlinx.coroutines.runBlocking { restoredNetwork.awaitMirror() }
-            assertEquals(1, restoredNetwork.library.value.playlists.size)
-            assertEquals(netPlaylist.name, restoredNetwork.library.value.playlists.first().name)
+            assertEquals(0, restoredNetwork.library.value.playlists.size)
 
             // 热切回演示模式：演示模式歌单不受真实模式污染
             serverConfig.value = serverConfig.value.copy(isSandboxMode = true)

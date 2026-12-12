@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Shapes;
 using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.CoreBridge.State;
+using TrackFerry.Desktop.Controls;
 using TrackFerry.Desktop.Design;
 using TrackFerry.Desktop.Services;
 using global::Windows.UI;
@@ -18,6 +19,9 @@ public sealed partial class DiscoverHomePage : Page
     private readonly AppServices _services = AppServices.Instance;
     private IReadOnlyList<TrackItem> _allTracks = Array.Empty<TrackItem>();
     private List<TrackItem> _quickPicks = new();
+    private readonly Dictionary<string, Action<bool>> _pickHearts = new();
+    private readonly HashSet<string> _pendingFavorites = new();
+    private string? _highlightedTrackId;
     private const int PicksShown = 6;
     private const int PicksQueueSize = 12;
     private IReadOnlyList<AlbumItem> _albums = Array.Empty<AlbumItem>();
@@ -25,23 +29,25 @@ public sealed partial class DiscoverHomePage : Page
     private int _trackCount;
     private int _albumCount;
 
-    // 主按钮自己的悬停色：页面级的悬停底色是半透明墨色，盖在实心按钮上会把它「洗白」
-    private readonly SolidColorBrush _playHover = new();
-    private readonly SolidColorBrush _playPress = new();
-    private readonly SolidColorBrush _playInk = new();
+    private readonly global::Windows.UI.ViewManagement.UISettings _ui = new();
+    private (string Id, string? Uri)? _heroArt;
     private Storyboard? _heroBars;
 
     public DiscoverHomePage()
     {
         InitializeComponent();
-        HeroPlayButton.Resources["ButtonBackgroundPointerOver"] = _playHover;
-        HeroPlayButton.Resources["ButtonBackgroundPressed"] = _playPress;
-        HeroPlayButton.Resources["ButtonForegroundPointerOver"] = _playInk;
-        HeroPlayButton.Resources["ButtonForegroundPressed"] = _playInk;
         ApplyPaletteBrushes();
-        Loaded += async (_, _) => await LoadAsync();
+        Loaded += async (_, _) =>
+        {
+            _ui.AnimationsEnabledChanged += OnMotionPreferenceChanged;
+            await LoadAsync();
+        };
         Unloaded += (_, _) =>
         {
+            _picksRequest++;
+            _picksPending = false;
+            _pickHearts.Clear();
+            _ui.AnimationsEnabledChanged -= OnMotionPreferenceChanged;
             _heroBars?.Stop();
             _services.PlaybackStore.PropertyChanged -= OnPlaybackChanged;
             _services.ThemeManager.ThemeChanged -= OnThemeChanged;
@@ -49,51 +55,28 @@ public sealed partial class DiscoverHomePage : Page
         };
     }
 
+    private void OnMotionPreferenceChanged(global::Windows.UI.ViewManagement.UISettings sender, object args)
+        => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) SyncHeroCard(); });
+
+    private void OnViewportChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (sender is not ScrollViewer viewport) return;
+        var height = Math.Max(0, args.NewSize.Height - (_services.MainWindow?.PlayerBarInset ?? 0));
+        viewport.Clip = new RectangleGeometry
+        {
+            Rect = new global::Windows.Foundation.Rect(0, 0, args.NewSize.Width, height)
+        };
+    }
+
     private static Color A(Color c, byte alpha) => Color.FromArgb(alpha, c.R, c.G, c.B);
     private static SolidColorBrush B(Color c) => new(c);
 
-    /// <summary>页面里所有「从色板派生」的颜色：悬停底色、主卡磨砂、各种小底色。换主题时重跑一遍。</summary>
     private void ApplyPaletteBrushes()
     {
         var p = _services.ThemeManager.CurrentPalette;
-        void Set(string key, Color c)
-        {
-            if (Resources.TryGetValue(key, out var v) && v is SolidColorBrush b) b.Color = c;
-        }
-        Set("ButtonBackgroundPointerOver", A(p.Ink, 0x14));
-        Set("ButtonBackgroundPressed", A(p.Ink, 0x22));
-        Set("ButtonForegroundPointerOver", p.Ink);
-        Set("ButtonForegroundPressed", p.Ink2);
-        _playHover.Color = p.StoneHi;
-        _playPress.Color = p.Stone;
-        _playInk.Color = p.Bg;
-
-        // 封面放大垫底 + 很薄的亚克力：只模糊、几乎不加灰，让封面自己的颜色铺满整张卡；
-        // 再从左往右压一层底色渐变，封面那侧保持鲜艳，文字那侧够清楚
-        HeroFrost.Background = new AcrylicBrush
-        {
-            TintColor = p.Bg,
-            TintOpacity = p.IsDark ? 0.18 : 0.12,
-            TintLuminosityOpacity = p.IsDark ? 0.32 : 0.38,
-            FallbackColor = p.Elevated,
-        };
-        HeroScrim.Background = new LinearGradientBrush
-        {
-            StartPoint = new global::Windows.Foundation.Point(0, 0.5),
-            EndPoint = new global::Windows.Foundation.Point(1, 0.5),
-            GradientStops =
-            {
-                new GradientStop { Color = A(p.Bg, p.IsDark ? (byte)0x10 : (byte)0x08), Offset = 0 },
-                new GradientStop { Color = A(p.Bg, p.IsDark ? (byte)0x70 : (byte)0x8C), Offset = 0.5 },
-                new GradientStop { Color = A(p.Bg, p.IsDark ? (byte)0xA6 : (byte)0xBF), Offset = 1 },
-            },
-        };
-        HeroRim.BorderBrush = B(A(p.Ink, p.IsDark ? (byte)0x1A : (byte)0x14));
-        var glass = B(A(p.Ink, p.IsDark ? (byte)0x1E : (byte)0x12));
-        HeroStageButton.Background = glass;
-        HeroCommentsButton.Background = glass;
+        HeroStageButton.Background = HeroCommentsButton.Background = B(A(p.Ink, p.IsDark ? (byte)24 : (byte)14));
         HeroSpecChip.Background = B(A(p.Ink, 0x12));
-        PlayPicksButton.Background = B(A(p.Stone, 0x1C));
+        PlayPicksButton.Background = B(A(p.Stone, 0x12));
         DevicesSummaryChip.Background = B(A(p.Ok, 0x22));
     }
 
@@ -106,6 +89,14 @@ public sealed partial class DiscoverHomePage : Page
             {
                 await LoadLibraryTilesAsync();
                 _playlists = await _services.ActiveRepository.GetPlaylistsAsync();
+                if (!IsLoaded) return;
+                var latest = _allTracks.ToDictionary(track => track.Id);
+                for (var index = 0; index < _quickPicks.Count; index++)
+                {
+                    var id = _quickPicks[index].Id;
+                    if (!_pendingFavorites.Contains(id) && latest.TryGetValue(id, out var track))
+                        _quickPicks[index] = track;
+                }
                 UpdateLibraryPulse();
                 SyncHeroCard();
                 RenderQuickPicks(reshuffle: false);
@@ -141,6 +132,7 @@ public sealed partial class DiscoverHomePage : Page
             await LoadLibraryTilesAsync();
         }
 
+        if (!IsLoaded) return;
         UpdateLibraryPulse();
 
         _services.PlaybackStore.PropertyChanged -= OnPlaybackChanged;
@@ -192,11 +184,11 @@ public sealed partial class DiscoverHomePage : Page
             {
                 Text = stats[i].n.ToString("N0"),
                 FontSize = 22,
-                FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 CharacterSpacing = -10,
                 Foreground = B(p.Ink),
             });
-            col.Children.Add(new TextBlock { Text = stats[i].label, FontSize = 11.5, Foreground = B(p.Ink3) });
+            col.Children.Add(new TextBlock { Text = stats[i].label, FontSize = 12, Foreground = B(p.Ink3) });
             LibraryPulsePanel.Children.Add(col);
         }
         QuickPickNote.Text = _trackCount > 0 ? $"从 {_trackCount:N0} 首里随手抽的" : "";
@@ -208,8 +200,12 @@ public sealed partial class DiscoverHomePage : Page
         {
             DispatcherQueue.TryEnqueue(() =>
             {
+                if (!IsLoaded) return;
                 SyncHeroCard();
-                if (e.PropertyName == nameof(PlaybackStore.CurrentTrack)) RenderQuickPicks(reshuffle: false);
+                if (e.PropertyName != nameof(PlaybackStore.CurrentTrack)) return;
+                var current = _services.PlaybackStore.CurrentTrack;
+                if (_highlightedTrackId != current?.Id) RenderQuickPicks(reshuffle: false);
+                else if (current != null) UpdatePickFavorite(current.Id, current.IsFavorite);
             });
         }
     }
@@ -224,14 +220,13 @@ public sealed partial class DiscoverHomePage : Page
         var track = store.CurrentTrack ?? _allTracks.FirstOrDefault();
         if (track is null) return;
 
-        var cover = BrandAssets.CoverFor(track.CoverUri, track.AlbumTitle ?? track.Title);
-        HeroCoverImage.Source = cover;
-        HeroBackdrop.Background = new ImageBrush
+        if (_heroArt != (track.Id, track.CoverUri))
         {
-            ImageSource = cover,
-            Stretch = Stretch.UniformToFill,
-            RelativeTransform = new ScaleTransform { CenterX = 0.5, CenterY = 0.5, ScaleX = 1.5, ScaleY = 1.5 },
-        };
+            _heroArt = (track.Id, track.CoverUri);
+            HeroCoverImage.Source = BrandAssets.CoverFor(track.CoverUri, track.AlbumTitle ?? track.Title);
+            var rgb = track.PrimaryColorRgb;
+            HeroBackdrop.Background = rgb == 0 ? null : B(Color.FromArgb(15, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
+        }
         HeroTrackTitle.Text = track.Title;
         var byline = Byline(track.ArtistName, track.AlbumTitle);
         HeroTrackMeta.Text = byline;
@@ -239,15 +234,15 @@ public sealed partial class DiscoverHomePage : Page
         var spec = track.AudioSpecLabel;
         HeroSpecText.Text = spec;
         HeroSpecChip.Visibility = string.IsNullOrWhiteSpace(spec) ? Visibility.Collapsed : Visibility.Visible;
-        HeroStateLabel.Text = store.IsPlaying
-            ? $"正在播放 · {store.ActiveOutputTarget.Name}"
-            : $"准备就绪 · {store.ActiveOutputTarget.Name}";
-        HeroPlayIcon.Glyph = store.IsPlaying ? "" : "";
-        HeroPlayText.Text = store.IsPlaying ? "暂停" : "继续播放";
+        var output = store.ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop ? "本机" : store.ActiveOutputTarget.Name;
+        var state = store.IsPlaying ? "正在播放" : store.DisplayedPositionSeconds > 0 ? "已暂停" : "待播放";
+        HeroStateLabel.Text = $"{state} · {output}";
+        HeroPlayIcon.SetActive(store.IsPlaying);
+        HeroPlayText.Text = store.IsPlaying ? "暂停" : store.DisplayedPositionSeconds > 0 ? "继续播放" : "播放";
 
         var p = _services.ThemeManager.CurrentPalette;
         _heroBars?.Stop();
-        _heroBars = LiveBars(HeroLiveBars, p.Stone, store.IsPlaying);
+        _heroBars = LiveBars(HeroLiveBars, p.Stone, store.IsPlaying && _ui.AnimationsEnabled);
     }
 
     /// <summary>三根会跳的小音柱：在放时跟着节奏起伏，停下来就矮矮地趴着。</summary>
@@ -446,6 +441,44 @@ public sealed partial class DiscoverHomePage : Page
     private bool _picksPending;
     private bool _picksDrawn;
 
+    private void UpdatePickFavorite(string trackId, bool favorite)
+    {
+        var index = _quickPicks.FindIndex(track => track.Id == trackId);
+        if (index < 0) return;
+        _quickPicks[index] = _quickPicks[index] with { IsFavorite = favorite };
+        if (_pickHearts.TryGetValue(trackId, out var update)) update(favorite);
+    }
+
+    private async Task SetPickFavoriteAsync(TrackItem track, bool favorite)
+    {
+        if (!_pendingFavorites.Add(track.Id)) return;
+        var batch = _quickPicks;
+        var repository = _services.ActiveRepository;
+        try
+        {
+            var store = _services.PlaybackStore;
+            var current = store.CurrentTrack;
+            if (current?.Id == track.Id && current.IsFavorite == favorite)
+            {
+                UpdatePickFavorite(track.Id, favorite);
+                return;
+            }
+            var error = current?.Id == track.Id ? await store.ToggleCurrentFavoriteAsync()
+                : await repository.SetFavoriteAsync(track, favorite);
+            if (!IsLoaded || !ReferenceEquals(repository, _services.ActiveRepository)) return;
+            if (error != null) _services.MainWindow?.ShowToast(error, MainWindow.ToastKind.Error);
+            else if (ReferenceEquals(batch, _quickPicks)) UpdatePickFavorite(track.Id, favorite);
+        }
+        catch (Exception)
+        {
+            if (IsLoaded) _services.MainWindow?.ShowToast("收藏没改成，再试一次", MainWindow.ToastKind.Error);
+        }
+        finally
+        {
+            _pendingFavorites.Remove(track.Id);
+        }
+    }
+
     /// <summary>
     /// 从整个曲库抽 6 首：先问服务端（和网页、安卓同一套抽法），连不上才从本机已同步的歌里抽。
     /// 本机预览只有最新收录的几十首，只在离线时兜底。新的一批到之前旧的一批留着，不闪空。
@@ -456,7 +489,13 @@ public sealed partial class DiscoverHomePage : Page
         IReadOnlyList<TrackItem>? drawn = null;
         if (_services.ActiveRepository is CoreMusicRepository core)
         {
-            try { var shelf = await core.GetLibraryShelfAsync(); drawn = shelf?.Picks; OnShelfDrawn(shelf); }
+            try
+            {
+                var shelf = await core.GetLibraryShelfAsync();
+                if (request != _picksRequest) return;
+                drawn = shelf?.Picks;
+                OnShelfDrawn(shelf);
+            }
             catch (Exception ex) when (ex is not OperationCanceledException) { TrackFerry.CoreBridge.Diagnostics.DiagLog.W("首页", $"随手翻到的取不到：{ex.Message}"); }
         }
         if (request != _picksRequest) return;
@@ -479,28 +518,19 @@ public sealed partial class DiscoverHomePage : Page
                 _picksPending = true;
                 _ = DrawQuickPicksAsync();
             }
-            if (_quickPicks.Count == 0) return;
+            return;
         }
         QuickPickLeftCol.Children.Clear();
         QuickPickRightCol.Children.Clear();
-
-        if (reshuffle)
-        {
-            // 新的一批还在路上：先照旧显示这一批
-        }
-        else
-        {
-            // 仅刷新收藏状态，不打乱当前这批
-            var map = _allTracks.ToDictionary(x => x.Id);
-            _quickPicks = _quickPicks.Select(x => map.TryGetValue(x.Id, out var latest) ? latest : x).ToList();
-        }
-
-        var current = _services.PlaybackStore.CurrentTrack?.Id;
+        _pickHearts.Clear();
+        var current = _services.PlaybackStore.CurrentTrack;
+        _highlightedTrackId = current?.Id;
+        if (current != null) UpdatePickFavorite(current.Id, current.IsFavorite);
         for (var i = 0; i < Math.Min(PicksShown, _quickPicks.Count); i++)
         {
             var t = _quickPicks[i];
             var idx = i;
-            var isCurrent = t.Id == current;
+            var isCurrent = t.Id == _highlightedTrackId;
 
             var grid = new Grid { ColumnSpacing = 14, Padding = new Thickness(10, 8, 8, 8) };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
@@ -515,14 +545,14 @@ public sealed partial class DiscoverHomePage : Page
                 Text = (i + 1).ToString(),
                 FontSize = 13,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = B(isCurrent ? p.Stone : p.Ink3),
+                Foreground = B(isCurrent ? p.StoneHi : p.Ink3),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            var playGlyph = new FontIcon
+            var playGlyph = new MorphIcon
             {
-                Glyph = "",
-                FontSize = 12,
+                Kind = IconKind.Play,
+                Size = 12,
                 Foreground = B(p.Stone),
                 Opacity = 0,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -549,7 +579,7 @@ public sealed partial class DiscoverHomePage : Page
                 Text = t.Title,
                 FontSize = 14,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = B(isCurrent ? p.Stone : p.Ink),
+                Foreground = B(isCurrent ? p.StoneHi : p.Ink),
                 TextTrimming = TextTrimming.CharacterEllipsis,
             });
             var byline = Byline(t.ArtistName, t.AlbumTitle);
@@ -571,6 +601,8 @@ public sealed partial class DiscoverHomePage : Page
             Grid.SetColumn(dur, 3);
             grid.Children.Add(dur);
 
+            var favoriteIcon = new MorphIcon { Kind = IconKind.Favorite, Active = t.IsFavorite, ActionSubject = $"《{t.Title}》", Size = 13 };
+            var hovered = false;
             var favBtn = new Button
             {
                 Background = B(Microsoft.UI.Colors.Transparent),
@@ -578,28 +610,27 @@ public sealed partial class DiscoverHomePage : Page
                 Padding = new Thickness(8, 6, 8, 6),
                 CornerRadius = new CornerRadius(9),
                 VerticalAlignment = VerticalAlignment.Center,
-                Opacity = t.IsFavorite ? 1 : 0, // 没收藏的心只在悬停时出现，平时不添噪点
-                Content = new FontIcon
-                {
-                    Glyph = t.IsFavorite ? "" : "",
-                    FontSize = 13,
-                    Foreground = B(t.IsFavorite ? p.Heart : p.Ink2),
-                },
+                Content = favoriteIcon
             };
-            ToolTipService.SetToolTip(favBtn, t.IsFavorite ? "取消收藏" : "收藏");
-            favBtn.Click += async (_, _) =>
+            void ShowHeart() => favBtn.Opacity = favoriteIcon.Active || hovered || favBtn.FocusState == FocusState.Keyboard ? 1 : 0;
+            void UpdateHeart(bool active)
             {
-                await _services.ActiveRepository.ToggleFavoriteAsync(t.Id);
-                await LoadLibraryTilesAsync();
-                RenderQuickPicks(reshuffle: false);
-            };
+                favoriteIcon.SetActive(active);
+                favoriteIcon.Foreground = B(active ? p.Heart : p.Ink2);
+                ShowHeart();
+            }
+            _pickHearts[t.Id] = UpdateHeart;
+            UpdateHeart(t.IsFavorite);
+            favBtn.GotFocus += (_, _) => ShowHeart();
+            favBtn.LostFocus += (_, _) => ShowHeart();
+            favBtn.Click += async (_, _) => await SetPickFavoriteAsync(t, !favoriteIcon.Active);
             Grid.SetColumn(favBtn, 4);
             grid.Children.Add(favBtn);
 
             var row = new Border
             {
                 CornerRadius = new CornerRadius(14),
-                Background = B(isCurrent ? A(p.Stone, 0x14) : Microsoft.UI.Colors.Transparent),
+                Background = B(isCurrent ? A(p.Stone, 0x10) : Microsoft.UI.Colors.Transparent),
                 Child = grid,
             };
             var rest = row.Background;
@@ -607,15 +638,19 @@ public sealed partial class DiscoverHomePage : Page
             {
                 row.Background = B(A(p.Ink, 0x10));
                 number.Opacity = 0;
+                playGlyph.SetActive(true);
                 playGlyph.Opacity = 1;
-                favBtn.Opacity = 1;
+                hovered = true;
+                ShowHeart();
             };
             row.PointerExited += (_, _) =>
             {
                 row.Background = rest;
                 number.Opacity = 1;
+                playGlyph.SetActive(false);
                 playGlyph.Opacity = 0;
-                favBtn.Opacity = t.IsFavorite ? 1 : 0;
+                hovered = false;
+                ShowHeart();
             };
             row.Tapped += async (_, args) =>
             {
@@ -634,24 +669,11 @@ public sealed partial class DiscoverHomePage : Page
 
     private void OnShuffleQuickPicksClick(object sender, RoutedEventArgs e)
     {
-        var spin = new DoubleAnimation
-        {
-            From = 0,
-            To = 360,
-            Duration = TimeSpan.FromMilliseconds(520),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-        };
-        Storyboard.SetTarget(spin, ShuffleSpin);
-        Storyboard.SetTargetProperty(spin, "Angle");
-        var board = new Storyboard();
-        board.Children.Add(spin);
-        board.Begin();
         RenderQuickPicks(reshuffle: true);
     }
 
     private void OnOpenStageTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e) => _services.MainWindow?.OpenImmersiveOverlay("split");
 
-    /// <summary>唱片和歌单共用的封面卡：无框、带投影，悬停时整张浮起。</summary>
     private FrameworkElement CoverTile(ImageSource? source, string title, string subtitle, Action open)
     {
         var p = _services.ThemeManager.CurrentPalette;
@@ -659,9 +681,8 @@ public sealed partial class DiscoverHomePage : Page
         {
             Width = 176,
             Height = 176,
-            CornerRadius = new CornerRadius(16),
+            CornerRadius = new CornerRadius(10),
             Background = B(A(p.Ink, 0x0C)),
-            Shadow = (ThemeShadow)Resources["SharedShadow"],
             Child = new Image { Source = source, Stretch = Stretch.UniformToFill },
         };
         var stack = new StackPanel { Width = 176, Spacing = 4 };
@@ -686,11 +707,13 @@ public sealed partial class DiscoverHomePage : Page
                 TextTrimming = TextTrimming.CharacterEllipsis,
             });
         }
-        art.TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(240) };
-        art.Translation = new Vector3(0, 0, 10);
         var hit = new Grid { Background = B(Microsoft.UI.Colors.Transparent), Children = { stack } };
-        hit.PointerEntered += (_, _) => art.Translation = new Vector3(0, -6, 30);
-        hit.PointerExited += (_, _) => art.Translation = new Vector3(0, 0, 10);
+        if (_ui.AnimationsEnabled)
+        {
+            art.TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(150) };
+            hit.PointerEntered += (_, _) => { if (_ui.AnimationsEnabled) art.Translation = new Vector3(0, -2, 0); };
+            hit.PointerExited += (_, _) => art.Translation = Vector3.Zero;
+        }
         hit.Tapped += (_, _) => open();
         return hit;
     }

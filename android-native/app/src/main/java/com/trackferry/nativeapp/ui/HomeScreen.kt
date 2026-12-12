@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -320,6 +321,7 @@ fun HomeScreen(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding()
+            .navigationBarsPadding() // 三键导航时标签栏被抬高，控制区跟着让出来
             .padding(bottom = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.dockBottomMarginDp + DesignTokens.Layout.gutterDp + DesignTokens.Layout.dockCapsulePaddingDp / 2),
     ) {
         // 1. 顶栏 .topbar（严格对齐 spec.json：topbar.fish x=16 y=8 40×40，topbar.wordmark x=62 y=14.5 100×27）

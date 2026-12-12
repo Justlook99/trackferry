@@ -5,11 +5,11 @@ import androidx.compose.ui.graphics.Color
 import com.trackferry.nativeapp.core.TfCoreBridge
 import org.json.JSONArray
 
-enum class PlayMode(val label: String) {
-    Sequential("顺序播放"),
-    Loop("列表循环"),
-    Shuffle("随机播放"),
-    RepeatOne("单曲循环"),
+enum class PlayMode(val label: String, val wire: String) {
+    Sequential("顺序播放", "order"),
+    Loop("列表循环", "loop"),
+    Shuffle("随机播放", "shuffle"),
+    RepeatOne("单曲循环", "one"),
 }
 
 enum class QualityTier(val key: String, val label: String, val shortLabel: String, val bitrateKbps: Int) {
@@ -191,6 +191,9 @@ data class ClientMeInfo(
     val manageLists: String = "all",
 ) {
     val isAdmin: Boolean get() = role.equals("admin", ignoreCase = true)
+    companion object {
+        val Unconfirmed = ClientMeInfo(0L, "", "身份待确认", "unknown", false, false, emptySet(), "none")
+    }
     val canManageAnyAlarm: Boolean get() = alarmAccess(null)
     fun canManageSpeakerAlarm(deviceId: String): Boolean = alarmAccess(deviceId)
 
@@ -399,7 +402,7 @@ data class PlaybackSnapshot(
             isScrubbing -> scrubPreviewMs
             pendingSeekTargetMs != null -> pendingSeekTargetMs
             else -> positionMs
-        }.coerceIn(0L, durationMs.coerceAtLeast(1L))
+        }.coerceIn(0L, durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
 }
 
 @Immutable

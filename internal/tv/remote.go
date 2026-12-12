@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"trackferry/internal/listrules"
 )
 
 // A reference contains a catalog ID or a provider key. It never carries an audio URL.
@@ -81,7 +83,7 @@ var (
 
 const OnlineFor = 8 * time.Second
 const CommandFor = 24 * time.Second
-const MaxQueue = 20000
+const MaxQueue = listrules.MaxQueue
 
 type remoteDevice struct {
 	epoch      string

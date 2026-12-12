@@ -12,7 +12,10 @@
             </ResourceDictionary.MergedDictionaries>
 
             <!-- 通用字体、圆角与扩展语义画刷（启动时由 ThemeManager 按 DesignTokens 动态刷新） -->
-            <FontFamily x:Key="TfSansFont">MiSans VF, Microsoft YaHei UI, Segoe UI Variable</FontFamily>
+            <FontFamily x:Key="TfSansFont">Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI</FontFamily>
+            <Style TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource TfSansFont}" />
+            </Style>
             <FontFamily x:Key="TfMonoFont">Cascadia Mono, Consolas</FontFamily>
             <CornerRadius x:Key="TfCardRadius">12</CornerRadius>
             <CornerRadius x:Key="TfPillRadius">18</CornerRadius>
@@ -32,9 +35,7 @@
             <SolidColorBrush x:Key="TfOnStoneBrush" Color="#FF0D1417" />
             <SolidColorBrush x:Key="TfSliderTrackBrush" Color="#1FF6F3EC" />
             <SolidColorBrush x:Key="TfSliderValueBrush" Color="#FFF4C95D" />
-            <SolidColorBrush x:Key="TfSliderThumbBrush" Color="#FFF6F3EC" />
-            <SolidColorBrush x:Key="TfSliderThumbStrokeBrush" Color="#2E000000" />
-            <SolidColorBrush x:Key="TfSliderShadowBrush" Color="#22000000" />
+            <SolidColorBrush x:Key="TfSliderThumbBrush" Color="#FFF4C95D" />
 
             <!-- 覆盖系统控件的强调色、滑块、开关，全部换成自己的墨色与石黄（ThemeManager 按配色刷新） -->
             <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FFF4C95D" />

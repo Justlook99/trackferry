@@ -2,6 +2,7 @@
     x:Class="TrackFerry.Desktop.Pages.PartnersPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TrackFerry.Desktop.Controls"
     Background="Transparent">
 
     <Grid>
@@ -11,14 +12,14 @@
                 <Grid>
                     <Button Style="{StaticResource TfIconButtonStyle}" Click="OnBackClick" Padding="8,5" HorizontalAlignment="Left">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE72B;" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
+                            <controls:MorphIcon Kind="Back" Size="12" />
                             <TextBlock Text="更多 / 同路人" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" />
                         </StackPanel>
                     </Button>
 
                     <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnOpenClaimClick" HorizontalAlignment="Right">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE70F;" FontSize="12" Foreground="{ThemeResource TfStoneBrush}" />
+                            <controls:MorphIcon Kind="Edit" Size="12" Foreground="{ThemeResource TfStoneHiBrush}" />
                             <TextBlock Text="凭单号修改我的名片" FontSize="12" Foreground="{ThemeResource TfInkBrush}" />
                         </StackPanel>
                     </Button>
@@ -134,7 +135,7 @@
                             </StackPanel>
                             <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="JoinToggleBtn" Click="OnToggleJoinClick" HorizontalAlignment="Right" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xEB52;" FontSize="13" />
+                                    <controls:MorphIcon x:Name="JoinIcon" Kind="Favorite" Size="13" Active="False" />
                                     <TextBlock x:Name="JoinToggleText" Text="上船" FontSize="13" FontWeight="SemiBold" />
                                 </StackPanel>
                             </Button>
@@ -190,8 +191,8 @@
                         <TextBlock Text="TRACKFERRY · 登船证" FontSize="11.5" FontWeight="Bold" CharacterSpacing="100" Foreground="{ThemeResource TfStoneBrush}" VerticalAlignment="Center" />
                         <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <TextBlock x:Name="PassNoText" Text="No.001" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
-                            <Button Click="OnClosePassClick" Width="30" Height="30" Padding="0" CornerRadius="15" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
-                                <FontIcon Glyph="&#xE711;" FontSize="11" Foreground="{ThemeResource TfInkBrush}" />
+                            <Button Click="OnClosePassClick" ToolTipService.ToolTip="关闭登船证" Width="30" Height="30" Padding="0" CornerRadius="15" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
+                                <controls:MorphIcon Kind="Close" Size="11" Foreground="{ThemeResource TfInkBrush}" />
                             </Button>
                         </StackPanel>
                     </Grid>

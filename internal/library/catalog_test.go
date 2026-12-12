@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"trackferry/internal/listrules"
 	"trackferry/internal/store"
 )
 
@@ -58,7 +59,7 @@ func TestCatalogPagesHaveStableOrder(t *testing.T) {
 }
 
 func TestCatalogTracksPagesAndSorts(t *testing.T) {
-	const total = trackPageSize*2 + 7
+	const total = listrules.LibraryPage*2 + 7
 	var rows []store.TrackRow
 	for number := 1; number <= total; number++ {
 		id := fmt.Sprint(number)
@@ -67,7 +68,7 @@ func TestCatalogTracksPagesAndSorts(t *testing.T) {
 	lib := &Library{idx: newIndex(rows)}
 	first := lib.CatalogTracks(1, 0, "added")
 	last := lib.CatalogTracks(999, 0, "")
-	if first.Total != total || first.Pages != 3 || len(first.Items) != trackPageSize || first.Items[0].ID != total {
+	if first.Total != total || first.Pages != 3 || len(first.Items) != listrules.LibraryPage || first.Items[0].ID != total {
 		t.Fatalf("first = %d items, total %d, pages %d, top %d", len(first.Items), first.Total, first.Pages, first.Items[0].ID)
 	}
 	if last.Page != 3 || len(last.Items) != 7 || last.Items[6].ID != 1 {
@@ -83,14 +84,13 @@ func TestCatalogTracksPagesAndSorts(t *testing.T) {
 	if got := lib.CatalogTracks(1, 0, "name").Items[0]; !got.Favorite {
 		t.Fatalf("favorite not seen: %+v", got)
 	}
-	if small := lib.CatalogTracks(1, 20, "added"); len(small.Items) > 20 || small.Pages < first.Pages {
-		t.Fatalf("size 20 gave %d items over %d pages", len(small.Items), small.Pages)
+	if small := lib.CatalogTracks(1, 20, "added"); small.Pages != first.Pages || len(small.Items) != len(first.Items) {
+		t.Fatalf("a page is the same on every screen: size 20 gave %d items over %d pages", len(small.Items), small.Pages)
 	}
-	if got := TrackPageSize(3); got != 10 {
-		t.Fatalf("size 3 clamps to %d, want 10", got)
-	}
-	if got := TrackPageSize(0); got != 50 {
-		t.Fatalf("default size %d", got)
+	for _, asked := range []int{0, 3, 20, 500} {
+		if got := TrackPageSize(asked); got != listrules.LibraryPage {
+			t.Fatalf("size %d gave %d, want %d", asked, got, listrules.LibraryPage)
+		}
 	}
 	empty := (&Library{idx: newIndex(nil)}).CatalogTracks(5, 0, "name")
 	if empty.Total != 0 || empty.Pages != 1 || empty.Items == nil {

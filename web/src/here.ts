@@ -7,6 +7,7 @@ import { serverNow, type Sounding } from './live';
 import { arrange, putNext, step, takeOff, type Slot } from './playlist';
 import { mediaRanges, sameRanges, seekPoint, type MediaRange } from './media-clock';
 import { EQ_BANDS, eqPreamp, eqPreset, eqWidth, type EQName } from './eq';
+import { QUEUE_MAX_QUEUE } from './listRules';
 
 // Songs played by the browser itself, on the phone or computer that shows this page.
 
@@ -375,20 +376,20 @@ function sing(a: HTMLAudioElement) {
 }
 
 let filling: object | null = null;
-/** Songs of the library come after one that was put on alone, and after those. */
+/** Songs of the library come after one that was put on alone: QUEUE_FOLLOW of them at once, as on
+ *  every output (design/list-rules.json); then the list goes on as the mode says. */
 async function drift() {
   const x = hereSong(s);
-  if (!s.drift || !x || s.songs.length - s.i > 4 || filling) return;
+  if (!s.drift || !x || s.songs.length !== 1 || filling) return;
   const f = filling = {};
   const action = intent;
   try {
     const r = await api.hereList({ source: 'random' });
-    if (!s.drift || !hereSong(s) || action !== intent || f !== filling) return;
+    if (!s.drift || !hereSong(s) || s.songs.length !== 1 || action !== intent || f !== filling) return;
     const had = new Set(s.songs.map((y) => y.key));
     let n = Math.max(0, ...s.songs.map((y) => y.n));
     const more = r.songs.map(ofListed).filter((y) => !had.has(y.key) && had.add(y.key)).map((y) => ({ ...y, n: ++n, automatic: true }));
-    const songs = [...s.songs, ...more], cut = Math.max(0, s.i - 100); // what was heard long ago may go
-    set({ songs: songs.slice(cut), i: s.i - cut, list: r.list });
+    set({ songs: [...s.songs, ...more].slice(0, QUEUE_MAX_QUEUE), drift: false, list: r.list });
     keep();
   } catch { /* tried again with the next song */ } finally { if (filling === f) filling = null; }
 }

@@ -72,9 +72,8 @@ public sealed partial class AlbumDetailPage : Page
 
     private async void OnDownloadAlbumClick(object sender, RoutedEventArgs e)
     {
-        foreach (var t in _tracks)
-            await _services.ActiveRepository.EnqueueDownloadAsync(t, AudioQuality.Original);
-        _services.MainWindow?.ShowToast($"已将专辑《{_album?.Title}》全部 {_tracks.Count} 首加入离线缓存");
+        var result = await _services.ActiveRepository.DownloadSelectionAsync(_tracks);
+        _services.MainWindow?.ShowToast(result);
     }
 
     private void OnBackClick(object sender, RoutedEventArgs e)

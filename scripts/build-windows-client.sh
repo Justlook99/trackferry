@@ -18,7 +18,7 @@ remote_stage="$root/$(basename "$local_stage")"
 asset="trackferry-windows-$version-x64-setup.exe"
 
 git ls-files -z --cached --others --exclude-standard -- VERSION internal/names/t2s.txt internal/update/release-public-key.txt \
-  native-core/Cargo.lock native-core/Cargo.toml native-core/crates native-core/include native-core/testdata/policy_cases.json windows-native/src windows-native/installer |
+  native-core/Cargo.lock native-core/Cargo.toml native-core/crates native-core/include native-core/testdata windows-native/src windows-native/installer windows-native/contract |
   perl -0ne 'chomp; print "$_\0" if -e' |  # 工作区里删了还没提交的文件不打包
   COPYFILE_DISABLE=1 tar --no-xattrs --null -czf "$local_stage/source.tar.gz" -T -
 ssh -o BatchMode=yes "$host" "powershell -NoProfile -Command \"New-Item -ItemType Directory -Path '$remote_stage' | Out-Null\""

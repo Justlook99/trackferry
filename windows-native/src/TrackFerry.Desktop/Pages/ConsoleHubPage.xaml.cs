@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
+using TrackFerry.CoreBridge.Models;
 using TrackFerry.Desktop.Services;
 
 namespace TrackFerry.Desktop.Pages;
@@ -13,7 +14,6 @@ public sealed partial class ConsoleHubPage : Page
     {
         InitializeComponent();
         XiaomiIconImg.Source = BrandAssets.SourceIcon("xiaomi");
-        Loaded += async (_, _) => await RefreshSummariesAsync();
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -41,7 +41,8 @@ public sealed partial class ConsoleHubPage : Page
         if (flows.Count > 0)
         {
             var latest = flows[0];
-            FlowSummaryText.Text = $"最近：“{latest.SpokenText}” → {latest.MatchedSource} ({latest.TotalMs} ms)";
+            var source = latest.MatchedSource == "library" ? "曲库" : SourceNames.Of(latest.MatchedSource);
+            FlowSummaryText.Text = $"上次点歌「{latest.SpokenText}」 · {source} · {latest.TotalMs} ms";
         }
 
         ConnectionSummaryText.Text = _services.ApiClient.IsSandbox

@@ -82,6 +82,10 @@ pub(crate) enum ClientQueueCommand {
         mode: i32,
         flags: i32,
     },
+    /// 随机就是把列表真打乱：打开时当前这首排第一、其余随机；关掉时回到打乱前的顺序。
+    Arrange {
+        shuffle: bool,
+    },
 }
 
 #[derive(Serialize)]
@@ -90,10 +94,16 @@ pub(crate) struct ClientQueueChange {
     position: i32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     appended: Vec<usize>,
+    /// 列表被重排时给出：新的第 k 首是原来的第 order[k] 首。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    order: Vec<usize>,
 }
 
 pub(crate) struct ClientQueue {
     ids: Vec<String>,
+    /// 每首歌在打乱前的先后，关掉随机时按它排回去。
+    ranks: Vec<f64>,
+    shuffled: bool,
     current: i32,
     seed: u64,
 }
@@ -102,9 +112,66 @@ impl Default for ClientQueue {
     fn default() -> Self {
         Self {
             ids: Vec::new(),
+            ranks: Vec::new(),
+            shuffled: false,
             current: -1,
             seed: 0,
         }
+    }
+}
+
+impl ClientQueue {
+    fn next_rank(&self) -> f64 {
+        self.ranks.iter().copied().fold(-1.0, f64::max) + 1.0
+    }
+
+    /// 紧跟在第 at 首之后的先后：在它和打乱前的下一首之间。
+    fn rank_after(&self, at: usize) -> f64 {
+        let on = self.ranks[at];
+        let after = self
+            .ranks
+            .iter()
+            .copied()
+            .filter(|rank| *rank > on)
+            .fold(on + 1.0, f64::min);
+        (on + after) / 2.0
+    }
+
+    fn random(&mut self) -> u64 {
+        self.seed = self.seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut x = self.seed;
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^ (x >> 31)
+    }
+
+    /// 按 order 重排，返回 order 方便调用方照着排自己的列表。
+    fn arrange(&mut self, shuffle: bool) -> Vec<usize> {
+        let count = self.ids.len();
+        if count == 0 {
+            self.shuffled = shuffle;
+            return Vec::new();
+        }
+        let on = usize::try_from(self.current).ok().filter(|at| *at < count);
+        let order: Vec<usize> = if shuffle {
+            let mut rest: Vec<usize> = (0..count).filter(|at| Some(*at) != on).collect();
+            for k in (1..rest.len()).rev() {
+                let j = (self.random() % (k as u64 + 1)) as usize;
+                rest.swap(k, j);
+            }
+            on.into_iter().chain(rest).collect()
+        } else {
+            let mut order: Vec<usize> = (0..count).collect();
+            order.sort_by(|a, b| self.ranks[*a].total_cmp(&self.ranks[*b]));
+            order
+        };
+        self.ids = order.iter().map(|at| self.ids[*at].clone()).collect();
+        self.ranks = order.iter().map(|at| self.ranks[*at]).collect();
+        if let Some(on) = on {
+            self.current = order.iter().position(|at| *at == on).unwrap_or(0) as i32;
+        }
+        self.shuffled = shuffle;
+        order
     }
 }
 
@@ -115,8 +182,11 @@ impl ClientQueue {
         let valid = |index| (0..count).contains(&index);
         let mut position = -1;
         let mut appended = Vec::new();
+        let mut order = Vec::new();
         match command {
             Reset { ids, index, seed } => {
+                self.ranks = (0..ids.len()).map(|rank| rank as f64).collect();
+                self.shuffled = false;
                 self.ids = ids;
                 self.seed = seed as u64;
                 self.current = if index < 0 || self.ids.is_empty() {
@@ -136,7 +206,17 @@ impl ClientQueue {
                 } else {
                     count
                 };
+                let rank = if count == 0 {
+                    0.0
+                } else if position == 0 {
+                    self.ranks.iter().copied().fold(f64::MAX, f64::min) - 1.0
+                } else if position == count {
+                    self.next_rank()
+                } else {
+                    self.rank_after(position as usize - 1)
+                };
                 self.ids.insert(position as usize, id);
+                self.ranks.insert(position as usize, rank);
                 if unique && count == 0 {
                     self.current = 0;
                 }
@@ -144,11 +224,18 @@ impl ClientQueue {
             Move { from, to } if valid(from) && valid(to) && from != to => {
                 let id = self.ids.remove(from as usize);
                 self.ids.insert(to as usize, id);
+                let rank = self.ranks.remove(from as usize);
+                self.ranks.insert(to as usize, rank);
+                if !self.shuffled {
+                    // 按顺序时拖动就是改顺序；随机时只改这一轮，关掉随机仍回原顺序
+                    self.ranks = (0..self.ids.len()).map(|rank| rank as f64).collect();
+                }
                 self.current = moved_index(self.current, from, to);
                 position = to;
             }
             Remove { index, keep_one } if valid(index) && (!keep_one || count > 1) => {
                 self.ids.remove(index as usize);
+                self.ranks.remove(index as usize);
                 self.current = removed_index(self.current, index, count);
                 position = index;
             }
@@ -159,6 +246,7 @@ impl ClientQueue {
                     .position(|queued| queued == &id)
                     .map_or(count, |index| index as i32);
                 if position == count {
+                    self.ranks.push(self.next_rank());
                     self.ids.push(id);
                 }
                 self.current = position;
@@ -175,8 +263,33 @@ impl ClientQueue {
                         .enumerate()
                         .filter_map(|(index, id)| seen.insert(id).then_some(index)),
                 );
+                let first = self.next_rank();
+                self.ranks
+                    .extend((0..appended.len()).map(|k| first + k as f64));
                 self.ids
                     .extend(appended.iter().map(|index| additions[*index].clone()));
+            }
+            Navigate {
+                previous: false,
+                mode: 1,
+                ..
+            } if count > 0 => {
+                // 随机：列表已经打乱，往下按列表放；放到底再打乱一遍，当前这首排第一，接着放第二首
+                let at = self.current.clamp(0, count - 1);
+                position = if self.current < 0 {
+                    0
+                } else if at + 1 < count {
+                    at + 1
+                } else if count > 2 {
+                    order = self.arrange(true);
+                    1
+                } else {
+                    0
+                };
+            }
+            Arrange { shuffle } => {
+                order = self.arrange(shuffle);
+                position = self.current;
             }
             Navigate {
                 previous,
@@ -199,6 +312,7 @@ impl ClientQueue {
             current: self.current,
             position,
             appended,
+            order,
         }
     }
 }
@@ -221,13 +335,59 @@ fn client_queue_preserves_the_selected_occurrence_when_duplicates_move() {
     let apply = |command| call_client_queue(&queue, command).unwrap();
     apply(r#"{"op":"reset","ids":["same","other","same"],"index":2,"seed":-1}"#);
     assert_eq!(apply(r#"{"op":"move","from":2,"to":0}"#).current, 0);
-    assert_eq!(apply(r#"{"op":"remove","index":1,"keep_one":false}"#).current, 0);
-    assert_eq!(apply(r#"{"op":"append_unique","additions":["same","new","new"]}"#).appended, [1]);
-    assert_eq!(apply(r#"{"op":"navigate","previous":true,"mode":0,"flags":0}"#).position, 2);
+    assert_eq!(
+        apply(r#"{"op":"remove","index":1,"keep_one":false}"#).current,
+        0
+    );
+    assert_eq!(
+        apply(r#"{"op":"append_unique","additions":["same","new","new"]}"#).appended,
+        [1]
+    );
+    assert_eq!(
+        apply(r#"{"op":"navigate","previous":true,"mode":0,"flags":0}"#).position,
+        2
+    );
     assert_eq!(apply(r#"{"op":"play_or_append","id":"same"}"#).current, 0);
 }
 
-fn next_index(count: i32, current: i32, mode: i32, flags: i32, seed: u64) -> i32 {
+#[cfg(test)]
+#[test]
+fn client_queue_shuffles_for_real_and_restores_the_order() {
+    let queue = Mutex::new(ClientQueue::default());
+    let apply = |command: &str| call_client_queue(&queue, command).unwrap();
+    let ids = |queue: &Mutex<ClientQueue>| queue.lock().unwrap().ids.clone();
+    let list: Vec<String> = (0..20).map(|n| format!("t{n:02}")).collect();
+    apply(&serde_json::json!({"op":"reset","ids":list,"index":5,"seed":7}).to_string());
+    let shuffled = apply(r#"{"op":"arrange","shuffle":true}"#);
+    assert_eq!(shuffled.current, 0);
+    assert_eq!(shuffled.order[0], 5);
+    assert_eq!(ids(&queue)[0], "t05");
+    assert_ne!(ids(&queue), list);
+    let mut sorted = ids(&queue);
+    sorted.sort();
+    assert_eq!(sorted, list);
+    // 随机时插一首「下一首播放」，关掉随机后它排在当前这首之后
+    apply(r#"{"op":"insert","id":"new","next":true,"unique":false}"#);
+    assert_eq!(
+        apply(r#"{"op":"navigate","previous":false,"mode":1,"flags":0}"#).position,
+        1
+    );
+    let restored = apply(r#"{"op":"arrange","shuffle":false}"#);
+    assert_eq!(restored.current, 5);
+    let mut want = list.clone();
+    want.insert(6, "new".to_owned());
+    assert_eq!(ids(&queue), want);
+    // 随机放到最后一首，再往下会重新打乱，当前这首排第一，接着放第二首
+    apply(r#"{"op":"arrange","shuffle":true}"#);
+    apply(r#"{"op":"select","index":20}"#);
+    let last = ids(&queue)[20].clone();
+    let round = apply(r#"{"op":"navigate","previous":false,"mode":1,"flags":0}"#);
+    assert_eq!(round.position, 1);
+    assert_eq!(round.order.len(), 21);
+    assert_eq!(ids(&queue)[0], last);
+}
+
+fn next_index(count: i32, current: i32, mode: i32, flags: i32, _seed: u64) -> i32 {
     if count <= 0 {
         return -1;
     }
@@ -239,52 +399,14 @@ fn next_index(count: i32, current: i32, mode: i32, flags: i32, seed: u64) -> i32
     if mode == 2 && (!manual || flags & 4 != 0) {
         return index;
     }
-    if mode == 1 {
-        return shuffle_next(count, index, seed);
-    }
     if index + 1 < count {
         return index + 1;
     }
-    if mode == 3 || (manual && (mode == 2 || flags & 2 != 0)) {
+    // 随机（1）的列表已经真打乱过，往下按列表放，和列表循环一样；到底由队列重新打乱
+    if mode == 3 || mode == 1 || (manual && (mode == 2 || flags & 2 != 0)) {
         return 0;
     }
     -1
-}
-
-fn shuffle_next(count: i32, current: i32, seed: u64) -> i32 {
-    if count == 1 {
-        return 0;
-    }
-    let slots = count as u64;
-    let bits = (slots - 1).next_power_of_two().trailing_zeros() + 1;
-    let half = bits.div_ceil(2);
-    let mask = (1u64 << half) - 1;
-    let permute = |value: u64, inverse: bool| {
-        let (mut left, mut right) = (value >> half, value & mask);
-        for index in 0..4 {
-            let round = if inverse { 3 - index } else { index };
-            let input = if inverse { left } else { right };
-            let mixed = (input ^ seed.rotate_left(round * 13))
-                .wrapping_add(u64::from(round + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-            let mixed = (mixed ^ (mixed >> 29)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            let value = (mixed ^ (mixed >> 32)) & mask;
-            (left, right) = if inverse {
-                (right ^ value, left)
-            } else {
-                (right, left ^ value)
-            };
-        }
-        (left << half) | right
-    };
-    let mut ordinal = permute(current as u64, true);
-    while ordinal >= slots {
-        ordinal = permute(ordinal, true);
-    }
-    let mut next = permute((ordinal + 1) % slots, false);
-    while next >= slots {
-        next = permute(next, false);
-    }
-    next as i32
 }
 
 pub(crate) fn moved_index(current: i32, from: i32, to: i32) -> i32 {
@@ -318,6 +440,7 @@ pub struct PlayQueue {
     repeat: RepeatMode,
     played_history: Vec<String>,
     active_playlist_id: Option<String>,
+    playlist_session_ms: Option<u64>,
     playlist_progress: HashMap<String, PlaylistProgress>,
     rng_state: u64,
 }
@@ -338,6 +461,7 @@ impl PlayQueue {
             repeat: RepeatMode::Off,
             played_history: Vec::new(),
             active_playlist_id: None,
+            playlist_session_ms: None,
             playlist_progress: HashMap::new(),
             rng_state: 0x9E37_79B9_7F4A_7C15,
         }
@@ -359,6 +483,7 @@ impl PlayQueue {
         self.items = track_ids;
         self.played_history.clear();
         self.active_playlist_id = playlist_id;
+        self.playlist_session_ms = None;
         self.current_index = if self.items.is_empty() {
             None
         } else {
@@ -539,6 +664,8 @@ impl PlayQueue {
             playlist_id: playlist_id.clone(),
             track_id,
             position_ms,
+            session_ms: Some(*self.playlist_session_ms.get_or_insert(now_ms)),
+            finished: false,
             updated_at_ms: now_ms,
         };
         self.playlist_progress.insert(playlist_id, progress.clone());

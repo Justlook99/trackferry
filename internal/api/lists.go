@@ -337,8 +337,22 @@ func (s *Server) writeFavorites(w http.ResponseWriter, r *http.Request, song lis
 		listError(w, err)
 		return
 	}
-	now, _ := s.Lists.IsFavorite(ctx, song)
-	writeJSON(w, http.StatusOK, map[string]any{"favorite": now, "targets": results})
+	now, err := s.Lists.IsFavorite(ctx, song)
+	if err != nil {
+		listError(w, err)
+		return
+	}
+	_, changed, _ := lists.WriteCounts(results)
+	reply := map[string]any{"favorite": now, "targets": results, "changed": changed > 0}
+	if song.Track > 0 {
+		reply["track_id"] = song.Track
+		if changed > 0 && s.Store != nil {
+			_, _ = s.Store.RecordLibraryChange(r.Context(), store.EntityTrack, strconv.FormatInt(song.Track, 10), store.ChangeUpsert)
+		}
+	} else {
+		reply["online"] = song.Key
+	}
+	writeJSON(w, http.StatusOK, reply)
 }
 
 // listsView is where the lists are kept and what there is.

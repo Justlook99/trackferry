@@ -9,6 +9,8 @@ use crate::error::{TfError, TfResult};
 pub(crate) struct LibraryQueue {
     conn: Connection,
     count: i32,
+    /// 随机时整张队列真打乱过；rank 记着打乱前的先后，关掉随机按它排回去。
+    shuffled: bool,
 }
 
 #[derive(Serialize)]
@@ -52,6 +54,11 @@ enum Command {
     Save {
         path: String,
     },
+    /// 随机打开：index 这首排第一，其余随机；关掉：回到打乱前的顺序。回 index 这首的新位置。
+    Arrange {
+        index: i32,
+        shuffle: bool,
+    },
 }
 
 impl LibraryQueue {
@@ -63,7 +70,8 @@ impl LibraryQueue {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.execute_batch(
             "PRAGMA temp_store=FILE;
-             CREATE TEMP TABLE queue(position INTEGER PRIMARY KEY, track_id TEXT, extra TEXT);",
+             CREATE TEMP TABLE queue(position INTEGER PRIMARY KEY, track_id TEXT, extra TEXT, rank REAL);
+             CREATE TEMP TABLE arrange(old INTEGER PRIMARY KEY, new INTEGER);",
         )?;
         if let Some(order) = order {
             if !order.is_file() {
@@ -76,17 +84,23 @@ impl LibraryQueue {
             conn.execute_batch(
                 "INSERT INTO temp.queue(position, track_id, extra)
                  SELECT position, track_id, extra FROM saved.queue ORDER BY position;
-                 DETACH DATABASE saved;",
+                 DETACH DATABASE saved;
+                 UPDATE queue SET rank = position;",
             )?;
         } else {
             conn.execute_batch(
-                "INSERT INTO queue(position, track_id)
-                 SELECT row_number() OVER (ORDER BY added_ms DESC, id DESC) - 1, id
+                "INSERT INTO queue(position, track_id, rank)
+                 SELECT row_number() OVER (ORDER BY added_ms DESC, id DESC) - 1, id,
+                        row_number() OVER (ORDER BY added_ms DESC, id DESC) - 1
                  FROM tracks ORDER BY added_ms DESC, id DESC;",
             )?;
         }
         let count = conn.query_row("SELECT count(*) FROM queue", [], |row| row.get(0))?;
-        Ok(Self { conn, count })
+        Ok(Self {
+            conn,
+            count,
+            shuffled: false,
+        })
     }
 
     pub(crate) fn call(&mut self, raw: &str) -> TfResult<Box<RawValue>> {
@@ -96,6 +110,9 @@ impl LibraryQueue {
                 Ok(to_raw_value(&self.count)?)
             }
             Command::Page { offset, limit } => Ok(to_raw_value(&self.page(offset, limit)?)?),
+            Command::Arrange { index, shuffle } => {
+                Ok(to_raw_value(&self.arrange(index, shuffle)?)?)
+            }
             Command::Select {
                 index,
                 page_size,
@@ -113,10 +130,18 @@ impl LibraryQueue {
                     return Err(out_of_bounds());
                 }
                 let tx = self.conn.transaction()?;
+                // 打乱前的先后：紧跟在前一首之后
+                let rank: f64 = tx.query_row(
+                    "SELECT CASE WHEN ?1 = 0 THEN COALESCE(min(rank), 1) - 1
+                            ELSE (SELECT (p.rank + COALESCE((SELECT min(rank) FROM queue WHERE rank > p.rank), p.rank + 1)) / 2
+                                  FROM queue p WHERE p.position = ?1 - 1) END FROM queue",
+                    [index],
+                    |row| row.get(0),
+                )?;
                 shift(&tx, index, self.count - 1, 1)?;
                 tx.execute(
-                    "INSERT INTO queue(position, extra) VALUES (?1, ?2)",
-                    params![index, track.to_string()],
+                    "INSERT INTO queue(position, extra, rank) VALUES (?1, ?2, ?3)",
+                    params![index, track.to_string(), rank],
                 )?;
                 tx.commit()?;
                 self.count += 1;
@@ -140,6 +165,10 @@ impl LibraryQueue {
                         "UPDATE queue SET position = ?1 WHERE position = ?2",
                         params![to, self.count],
                     )?;
+                    if !self.shuffled {
+                        // 按顺序时拖动就是改顺序；随机时只改这一轮，关掉随机仍回原顺序
+                        tx.execute("UPDATE queue SET rank = position", [])?;
+                    }
                     tx.commit()?;
                 }
                 Ok(to_raw_value(&self.count)?)
@@ -180,6 +209,34 @@ impl LibraryQueue {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    fn arrange(&mut self, index: i32, shuffle: bool) -> TfResult<i32> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM arrange", [])?;
+        tx.execute(
+            if shuffle {
+                "INSERT INTO arrange(old, new)
+                 SELECT position, row_number() OVER (ORDER BY position <> ?1, random()) - 1 FROM queue"
+            } else {
+                "INSERT INTO arrange(old, new)
+                 SELECT position, row_number() OVER (ORDER BY rank, position) - 1 FROM queue WHERE ?1 IS NOT NULL"
+            },
+            [index],
+        )?;
+        tx.execute_batch(
+            "UPDATE queue SET position = -1 - (SELECT new FROM arrange WHERE old = queue.position);
+             UPDATE queue SET position = -1 - position;",
+        )?;
+        let at = tx
+            .query_row("SELECT new FROM arrange WHERE old = ?1", [index], |row| {
+                row.get(0)
+            })
+            .optional()?
+            .unwrap_or(0);
+        tx.commit()?;
+        self.shuffled = shuffle;
+        Ok(at)
     }
 
     fn validate(&self, index: i32) -> TfResult<()> {
@@ -358,5 +415,53 @@ mod tests {
             serde_json::from_str::<Value>(restored.get()).unwrap(),
             edited
         );
+    }
+
+    #[test]
+    fn queue_shuffles_for_real_and_restores_the_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("queue.sqlite3");
+        let mut library = LibraryStore::open(&path).unwrap();
+        let tracks = (0..50)
+            .map(|ordinal| Track {
+                id: format!("{ordinal:03}"),
+                added_ms: ordinal,
+                ..Default::default()
+            })
+            .collect();
+        library
+            .apply_sync_delta(&LibrarySyncDelta {
+                upsert_tracks: tracks,
+                ..Default::default()
+            })
+            .unwrap();
+        let mut queue = LibraryQueue::open(&path).unwrap();
+        let mut request = |input: &str| -> Value {
+            serde_json::from_str(queue.call(input).unwrap().get()).unwrap()
+        };
+        let ids = |page: &Value| -> Vec<String> {
+            page["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["id"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let before = ids(&request(r#"{"op":"page","offset":0,"limit":300}"#));
+        assert_eq!(request(r#"{"op":"arrange","index":7,"shuffle":true}"#), 0);
+        let shuffled = ids(&request(r#"{"op":"page","offset":0,"limit":300}"#));
+        assert_eq!(shuffled[0], before[7]);
+        assert_ne!(shuffled, before);
+        let mut sorted = shuffled.clone();
+        sorted.sort();
+        let mut want = before.clone();
+        want.sort();
+        assert_eq!(sorted, want);
+        request(r#"{"op":"insert","index":1,"track":{"id":"next"}}"#);
+        assert_eq!(request(r#"{"op":"arrange","index":0,"shuffle":false}"#), 7);
+        let restored = ids(&request(r#"{"op":"page","offset":0,"limit":300}"#));
+        let mut want = before.clone();
+        want.insert(8, "next".to_owned());
+        assert_eq!(restored, want);
     }
 }

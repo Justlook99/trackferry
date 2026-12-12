@@ -42,7 +42,7 @@ public sealed partial class ThemePanelControl : UserControl
         InitializeComponent();
         var shadow = new ThemeShadow();
         PanelCard.Shadow = shadow;
-        PanelCard.Translation = new Vector3(0, 0, 52);
+        PanelCard.Translation = new Vector3(0, 0, 16);
     }
 
     public void Open()
@@ -61,7 +61,8 @@ public sealed partial class ThemePanelControl : UserControl
         void StyleSeg(Button btn, bool active)
         {
             btn.Background = new SolidColorBrush(active ? p.Stone : Microsoft.UI.Colors.Transparent);
-            btn.Foreground = new SolidColorBrush(active ? p.Bg : p.Ink2);
+            btn.Foreground = new SolidColorBrush(active ? (p.IsDark ? p.Bg : Microsoft.UI.Colors.White) : p.Ink2);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(btn, active ? "已选择" : "");
         }
 
         StyleSeg(ModeSystemBtn, tm.Mode == ThemeModePreference.System);
@@ -113,23 +114,29 @@ public sealed partial class ThemePanelControl : UserControl
                 Children =
                 {
                     new TextBlock { Text = meta.Label, FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(p.Ink) },
-                    new TextBlock { Text = meta.Note, FontSize = 11, Foreground = new SolidColorBrush(p.Ink3) }
+                    new TextBlock { Text = meta.Note, FontSize = 12, Foreground = new SolidColorBrush(p.Ink3) }
                 }
             });
 
-            var card = new Border
+            var card = new Button
             {
-                CornerRadius = new CornerRadius(14),
+                CornerRadius = new CornerRadius(10),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Padding = new Thickness(14, 12, 14, 12),
                 Background = new SolidColorBrush(p.Bg),
                 BorderBrush = new SolidColorBrush(isLive ? p.Stone : (isPreferred ? p.Ink3 : p.Line)),
-                BorderThickness = new Thickness(isLive ? 1.8 : 1),
-                Child = content
+                BorderThickness = new Thickness(isLive ? 2 : 1),
+                Content = content
             };
-            card.Tapped += (_, _) =>
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(card, meta.Label);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(card, isLive ? "当前主题" : isPreferred ? "已选择" : "");
+            var selectedIndex = i;
+            card.Click += (_, _) =>
             {
+                var keyboard = card.FocusState == FocusState.Keyboard;
                 _services.MainWindow?.PickThemePreset(meta.Preset);
-                RefreshVisuals();
+                if (keyboard && host.Children[selectedIndex] is Button selected) selected.Focus(FocusState.Keyboard);
                 ThemeSelectionChanged?.Invoke(this, EventArgs.Empty);
             };
 
@@ -141,19 +148,16 @@ public sealed partial class ThemePanelControl : UserControl
     private void OnModeSystemClick(object sender, RoutedEventArgs e)
     {
         _services.MainWindow?.SetThemeMode(ThemeModePreference.System);
-        RefreshVisuals();
     }
 
     private void OnModeLightClick(object sender, RoutedEventArgs e)
     {
         _services.MainWindow?.SetThemeMode(ThemeModePreference.Light);
-        RefreshVisuals();
     }
 
     private void OnModeDarkClick(object sender, RoutedEventArgs e)
     {
         _services.MainWindow?.SetThemeMode(ThemeModePreference.Dark);
-        RefreshVisuals();
     }
 
     private void OnBackdropAcrylicClick(object sender, RoutedEventArgs e)

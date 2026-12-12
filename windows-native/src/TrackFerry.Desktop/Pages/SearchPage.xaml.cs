@@ -209,7 +209,7 @@ public sealed partial class SearchPage : Page
             Background = new SolidColorBrush(p.Elevated),
             BorderBrush = new SolidColorBrush(p.Line),
             BorderThickness = new Thickness(0, 1, 1, 1),
-            Content = new Controls.PlayGlyph { Size = 11, Foreground = new SolidColorBrush(p.Stone) }
+            Content = new Controls.MorphIcon { Kind = Controls.IconKind.Play, Size = 11, Foreground = new SolidColorBrush(p.Stone) }
         };
         ToolTipService.SetToolTip(play, artist ? $"播放{x.Name}的歌" : $"播放专辑“{x.Name}”");
         play.Click += async (_, _) => await PlayShelfAsync(x, play);

@@ -421,7 +421,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         }
     }
 
-    private async Task<(bool Ok, string Body)> SendClientV1Async(HttpMethod method, string path, object? body, CancellationToken ct)
+    private async Task<(bool Ok, string Body)> SendClientV1Async(HttpMethod method, string path, object? body, CancellationToken ct, bool waitForConfirmation = false)
     {
         var baseUrl = ActiveBaseUrl;
         if (string.IsNullOrWhiteSpace(baseUrl)) return (false, string.Empty);
@@ -434,10 +434,12 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 {
                     req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
                 }
-                using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+                using var timeout = waitForConfirmation ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
+                timeout?.CancelAfter(TimeSpan.FromSeconds(35));
+                using var resp = await (waitForConfirmation ? _mediaHttp : _http).SendAsync(req, timeout?.Token ?? ct).ConfigureAwait(false);
                 CheckTokenRejection(resp, sentToken);
                 var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                return (resp.IsSuccessStatusCode, text);
+                return (waitForConfirmation ? resp.StatusCode == System.Net.HttpStatusCode.OK : resp.IsSuccessStatusCode, text);
             }
         }
         catch
@@ -723,17 +725,33 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return _cachedTracks.ToList();
     }
 
+    public async Task<(IReadOnlyList<TrackItem> Tracks, int Total)> GetFavoritePageAsync(int offset, int limit, CancellationToken ct = default)
+    {
+        using var doc = await GetClientV1Async($"/api/client/v1/favorites?from={offset}&limit={limit}", ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (doc is null) throw new InvalidOperationException("收藏读取失败，请重新加载");
+        var page = ParseCollection(doc.RootElement);
+        return (page.Select(track => track with { IsFavorite = true }).ToArray(), GetInt(doc.RootElement, "total", offset + page.Count));
+    }
+
     public async Task<IReadOnlyList<TrackItem>> GetFavoriteTracksAsync(CancellationToken ct = default)
     {
         if (IsSandboxMode) return await _fallback.GetFavoriteTracksAsync(ct).ConfigureAwait(false);
-        using var doc = await GetClientV1Async("/api/client/v1/favorites", ct).ConfigureAwait(false);
-        if (doc is not null && doc.RootElement.TryGetProperty("tracks", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        var list = new List<TrackItem>();
+        var serverKey = CurrentServerKey();
+        var offset = 0;
+        while (true)
         {
-            var list = ParseClientTracks(arr);
-            _favoriteTrackIds = list.Select(t => t.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return list;
+            ct.ThrowIfCancellationRequested();
+            var (page, total) = await GetFavoritePageAsync(offset, 200, ct).ConfigureAwait(false);
+            if (CurrentServerKey() != serverKey) throw new InvalidOperationException("已切换服务器，请重新加载");
+            list.AddRange(page);
+            offset += page.Count;
+            if (offset >= total) break;
+            if (page.Count == 0) throw new InvalidOperationException("收藏列表不完整，请刷新");
         }
-        return Array.Empty<TrackItem>();
+        _favoriteTrackIds = list.Select(t => t.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return list;
     }
 
     public async Task<IReadOnlyList<AlbumItem>> GetAlbumsAsync(CancellationToken ct = default)
@@ -883,20 +901,31 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
 
     public async Task<IReadOnlyList<TrackItem>> GetPlaylistTracksAsync(string playlistId, CancellationToken ct = default)
     {
-        if (IsSandboxMode) return await _fallback.GetPlaylistTracksAsync(playlistId, ct).ConfigureAwait(false);
+        return (await GetPlaylistDetailAsync(playlistId, ct).ConfigureAwait(false)).Tracks;
+    }
+
+    public async Task<(IReadOnlyList<TrackItem> Tracks, int Index, TimeSpan Position)> GetPlaylistDetailAsync(string playlistId, CancellationToken ct = default)
+    {
+        if (IsSandboxMode) return (await _fallback.GetPlaylistTracksAsync(playlistId, ct).ConfigureAwait(false), -1, TimeSpan.Zero);
         using var doc = await GetClientV1Async($"/api/client/v1/playlists/{Uri.EscapeDataString(playlistId)}", ct).ConfigureAwait(false);
-        if (doc is not null)
+        if (doc is null) throw new InvalidOperationException("歌单读取失败，请重新加载");
+        var tracks = ParseCollection(doc.RootElement);
+        if (doc.RootElement.TryGetProperty("resume", out var resume) && resume.ValueKind == JsonValueKind.Object)
         {
-            if (doc.RootElement.TryGetProperty("tracks", out var arr) && arr.ValueKind == JsonValueKind.Array && arr.GetArrayLength() > 0)
-            {
-                return ParseClientTracks(arr);
-            }
-            if (doc.RootElement.TryGetProperty("entries", out var entArr) && entArr.ValueKind == JsonValueKind.Array)
-            {
-                return ParseListEntries(entArr);
-            }
+            var index = GetInt(resume, "index", -1);
+            if (index >= 0 && index < tracks.Count && !tracks[index].IsMissing)
+                return (tracks, index, TimeSpan.FromMilliseconds(Math.Clamp(GetLong(resume, "position_ms"), 0, 604800000)));
         }
-        return Array.Empty<TrackItem>();
+        return (tracks, -1, TimeSpan.Zero);
+    }
+
+    private List<TrackItem> ParseCollection(JsonElement root)
+    {
+        if (root.TryGetProperty("entries", out var entries) && entries.ValueKind == JsonValueKind.Array)
+            return ParseListEntries(entries);
+        if (root.TryGetProperty("tracks", out var tracks) && tracks.ValueKind == JsonValueKind.Array)
+            return ParseClientTracks(tracks);
+        throw new InvalidOperationException("服务器未返回曲目清单");
     }
 
     public void AttachApiClient(ITrackFerryApiClient? apiClient)
@@ -932,7 +961,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             throw new InvalidOperationException("尚未建立服务端管理会话，无法加入歌单；请在设置页点击「管理员登录」。");
         }
         var track = await GetLocalTrackAsync(trackId, ct).ConfigureAwait(false)
-            ?? new TrackItem(trackId, trackId, "", "", "", "", TimeSpan.Zero, "FLAC", 44100, 16, 0, null, 0, 0, false, false, false, "曲库", "");
+            ?? new TrackItem(trackId, trackId, "", "", "", "", TimeSpan.Zero, "", 0, 0, 0, null, 0, 0, false, false, false, "曲库", "");
         var res = await _apiClient.AddTrackToServerPlaylistsAsync(new[] { playlistId }, track, ct).ConfigureAwait(false);
         if (!res.Ok)
         {
@@ -954,18 +983,23 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
 
     // ==================== P8: 歌单进度（int64 track_id / online + session_ms + sampled_ms） ====================
 
-    public async Task SavePlaylistProgressAsync(string playlistId, string trackId, TimeSpan position, CancellationToken ct = default)
+    public Task SavePlaylistProgressAsync(string playlistId, string trackId, TimeSpan position, CancellationToken ct = default)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        return ReportPlaylistProgressAsync(playlistId, trackId, position, now, now, false, ct);
+    }
+
+    public async Task ReportPlaylistProgressAsync(string playlistId, string trackId, TimeSpan position, long sessionMs, long sampledMs, bool finished, CancellationToken ct = default)
     {
         if (IsSandboxMode)
         {
             await _fallback.SavePlaylistProgressAsync(playlistId, trackId, position, ct).ConfigureAwait(false);
             return;
         }
-        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        object body = long.TryParse(trackId, out var numId)
-            ? new { track_id = numId, position_ms = (long)position.TotalMilliseconds, session_ms = nowMs, sampled_ms = nowMs }
-            : new { online = trackId, position_ms = (long)position.TotalMilliseconds, session_ms = nowMs, sampled_ms = nowMs };
-        await SendClientV1Async(HttpMethod.Put, $"/api/client/v1/playlists/{Uri.EscapeDataString(playlistId)}/progress", body, ct).ConfigureAwait(false);
+        var body = ClientPolicy.PlaylistProgress(trackId, position, sessionMs, sampledMs, finished)
+            ?? throw new InvalidOperationException("无法生成歌单进度");
+        var result = await SendClientV1Async(HttpMethod.Put, $"/api/client/v1/playlists/{Uri.EscapeDataString(playlistId)}/progress", body, ct).ConfigureAwait(false);
+        if (!result.Ok) throw new InvalidOperationException("歌单播放进度未保存");
     }
 
     // ==================== P5: 收藏支持 POST 添加与 DELETE 取消 ====================
@@ -976,41 +1010,23 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
 
         var slot = await GetLocalTrackAsync(trackId, ct).ConfigureAwait(false);
         var currentlyFav = slot?.IsFavorite ?? _favoriteTrackIds.Contains(trackId);
-        var nextFav = !currentlyFav;
-        var method = nextFav ? HttpMethod.Post : HttpMethod.Delete;
-        object body = long.TryParse(trackId, out var numericId)
-            ? new { track_id = numericId }
-            : new { online = trackId };
-        var (ok, _) = await SendClientV1Async(method, "/api/client/v1/favorites", body, ct).ConfigureAwait(false);
-        if (ok)
-        {
-            if (nextFav) _favoriteTrackIds.Add(trackId);
-            else _favoriteTrackIds.Remove(trackId);
-            var idx = _cachedTracks.FindIndex(t => t.Id == trackId);
-            if (idx >= 0) _cachedTracks[idx] = _cachedTracks[idx] with { IsFavorite = nextFav };
-            var key = CurrentServerKey();
-            if (OpenMirror(key) is { } mirror)
-            {
-                await _syncGate.WaitAsync(ct).ConfigureAwait(false);
-                try
-                {
-                    if (key == CurrentServerKey()) MirrorCall(mirror, new { op = "set_favorite", id = trackId, enabled = nextFav });
-                }
-                finally { _syncGate.Release(); }
-            }
-            return nextFav;
-        }
-        return currentlyFav;
+        var error = await WriteFavoriteAsync(trackId, slot?.Title, slot?.ArtistName, !currentlyFav, ct).ConfigureAwait(false);
+        return error == null ? !currentlyFav : currentlyFav;
     }
 
     public async Task<string?> SetFavoriteAsync(TrackItem track, bool favorite, CancellationToken ct = default)
     {
         if (IsSandboxMode) return await ((IMusicRepository)_fallback).SetFavoriteAsync(track, favorite, ct).ConfigureAwait(false);
 
-        var trackId = track.Id;
+        return await WriteFavoriteAsync(track.Id, track.Title, track.ArtistName, favorite, ct).ConfigureAwait(false);
+    }
+
+    private async Task<string?> WriteFavoriteAsync(string trackId, string? title, string? artist, bool favorite, CancellationToken ct)
+    {
+        var key = CurrentServerKey();
         object body = long.TryParse(trackId, out var numericId)
             ? new { track_id = numericId }
-            : new { online = trackId, title = track.Title, artist = track.ArtistName };
+            : new { online = trackId, title, artist };
         var (ok, text) = await SendClientV1Async(favorite ? HttpMethod.Post : HttpMethod.Delete, "/api/client/v1/favorites", body, ct).ConfigureAwait(false);
         if (!ok)
         {
@@ -1023,11 +1039,24 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             return string.IsNullOrEmpty(text) ? "连不上服务器，收藏没改成" : "收藏没改成，再试一次";
         }
 
+        if (key != CurrentServerKey()) return "服务器已切换，请重新加载";
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            var response = doc.RootElement;
+            if (response.ValueKind != JsonValueKind.Object || !response.TryGetProperty("favorite", out var result) ||
+                result.ValueKind != (favorite ? JsonValueKind.True : JsonValueKind.False)) return "服务端未确认收藏状态";
+            if (response.TryGetProperty("targets", out _))
+            {
+                var outcome = ClientPolicy.WriteOutcome(response);
+                if (outcome.Error.Length > 0) return $"收藏未完全同步。{outcome.Error}";
+            }
+        }
+        catch (JsonException) { return "收藏结果无法读取"; }
         if (favorite) _favoriteTrackIds.Add(trackId);
         else _favoriteTrackIds.Remove(trackId);
         var idx = _cachedTracks.FindIndex(t => t.Id == trackId);
         if (idx >= 0) _cachedTracks[idx] = _cachedTracks[idx] with { IsFavorite = favorite };
-        var key = CurrentServerKey();
         if (OpenMirror(key) is { } mirror)
         {
             await _syncGate.WaitAsync(ct).ConfigureAwait(false);
@@ -1195,7 +1224,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     var src = state == "missing" ? "没找到"
                         : ClientPolicy.SourceName(GetStr(e, "source") ?? "online", GetStr(e, "origin"), null);
                     track = new TrackItem(key, title, artist, artist, album, album,
-                        TimeSpan.FromMilliseconds(GetLong(e, "duration_ms")), "mp3", 44100, 16, 320,
+                        TimeSpan.FromMilliseconds(GetLong(e, "duration_ms")), "", 0, 0, 0,
                         NormalizeCover(GetStr(e, "cover")), 0x1A4E5E, 0xF4C95D, false, false, false, src, title, i);
                 }
                 entries.Add(new FixedListEntry(GetStr(e, "ref") ?? $"entry-{i}", track, state, string.IsNullOrWhiteSpace(why) ? null : why));
@@ -1457,16 +1486,28 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         {
             ["target_type"] = targetType,
             ["target_id"] = targetId,
+            ["wait_for_confirmation"] = true,
+            ["drift"] = queue.Count == 1 && string.IsNullOrEmpty(playlistId),
             ["items"] = items,
             ["index"] = Math.Clamp(index, 0, queue.Count - 1),
             ["position_ms"] = Math.Max(0, (long)position.TotalMilliseconds)
         };
         if (!string.IsNullOrWhiteSpace(mode)) body["mode"] = mode;
         if (!string.IsNullOrWhiteSpace(listName)) body["list"] = listName;
-        if (!string.IsNullOrWhiteSpace(playlistId)) body["playlist_id"] = playlistId;
+        if (!string.IsNullOrWhiteSpace(playlistId))
+        {
+            body["playlist_id"] = playlistId;
+            body["session_ms"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        }
 
-        var (ok, _) = await SendClientV1Async(HttpMethod.Post, "/api/client/v1/handoff", body, ct).ConfigureAwait(false);
-        return ok;
+        var (ok, text) = await SendClientV1Async(HttpMethod.Post, "/api/client/v1/handoff", body, ct, waitForConfirmation: true).ConfigureAwait(false);
+        if (!ok) return false;
+        try
+        {
+            using var response = JsonDocument.Parse(text);
+            return response.RootElement.ValueKind == JsonValueKind.Object && GetBool(response.RootElement, "confirmed");
+        }
+        catch (JsonException) { return false; }
     }
 
     // ==================== P12: 带 Bearer Token 拉取封面字节 ====================
@@ -2003,9 +2044,9 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return new TrackItem(
             id, title, artist, artist, GetStr(el, "album_id") ?? album, album,
             TimeSpan.FromMilliseconds(GetLong(el, "duration_ms")),
-            GetStr(el, "format") ?? GetStr(el, "codec") ?? "flac",
-            GetInt(el, "sample_rate", 44100),
-            GetInt(el, "bits", GetInt(el, "bit_depth", 16)),
+            GetStr(el, "format") ?? GetStr(el, "codec") ?? "",
+            GetInt(el, "sample_rate"),
+            GetInt(el, "bits", GetInt(el, "bit_depth")),
             GetInt(el, "bitrate_kbps"),
             NormalizeCover(GetStr(el, "cover") ?? GetStr(el, "cover_url")),
             0x1A4E5E, 0xF4C95D,
@@ -2030,7 +2071,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             list.Add(new TrackItem(
                 key, title, artist, artist, album, album,
                 TimeSpan.FromMilliseconds(GetLong(el, "duration_ms")),
-                "mp3", 44100, 16, 320,
+                GetStr(el, "format") ?? GetStr(el, "codec") ?? "", GetInt(el, "sample_rate"), GetInt(el, "bits"), GetInt(el, "bitrate_kbps"),
                 NormalizeCover(GetStr(el, "cover")),
                 0x1A4E5E, 0xF4C95D,
                 false, false, false, src, title));
@@ -2045,30 +2086,23 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         {
             if (el.TryGetProperty("track", out var tr) && tr.ValueKind == JsonValueKind.Object)
             {
-                var id = tr.TryGetProperty("id", out var idEl) ? idEl.ToString() : "";
-                var title = GetStr(tr, "title") ?? GetStr(el, "title") ?? "未知曲目";
-                var artist = GetStr(tr, "artist") ?? GetStr(el, "artist") ?? "未知歌手";
-                var album = GetStr(tr, "album") ?? GetStr(el, "album") ?? "";
-                list.Add(new TrackItem(
-                    id, title, artist, artist, GetStr(tr, "album_id") ?? album, album,
-                    TimeSpan.FromMilliseconds(GetLong(tr, "duration_ms", GetLong(el, "duration_ms"))),
-                    GetStr(tr, "format") ?? "flac", GetInt(tr, "sample_rate", 44100), GetInt(tr, "bits", 16), 0,
-                    NormalizeCover(GetStr(tr, "cover") ?? GetStr(el, "cover")),
-                    0x1A4E5E, 0xF4C95D, GetBool(tr, "favorite"), false, false, "曲库", title));
+                list.Add(ParseClientTrack(tr) with { EntryRef = GetStr(el, "ref") ?? "" });
             }
             else
             {
-                var key = GetStr(el, "key") ?? GetStr(el, "ref") ?? Guid.NewGuid().ToString("N");
+                var entryRef = GetStr(el, "ref") ?? "";
+                var key = GetStr(el, "key") ?? GetStr(el, "online") ?? (entryRef.StartsWith("on:") ? entryRef[3..] : "");
+                var missing = GetStr(el, "state") == "missing" || key.Length == 0;
                 var title = GetStr(el, "title") ?? "未知曲目";
                 var artist = GetStr(el, "artist") ?? "未知歌手";
                 var album = GetStr(el, "album") ?? "";
                 var src = GetStr(el, "source") ?? GetStr(el, "state") ?? "online";
                 list.Add(new TrackItem(
-                    key, title, artist, artist, album, album,
+                    missing ? $"missing:{list.Count}" : key, title, artist, artist, album, album,
                     TimeSpan.FromMilliseconds(GetLong(el, "duration_ms")),
-                    "mp3", 44100, 16, 320,
+                    "", 0, 0, 0,
                     NormalizeCover(GetStr(el, "cover")),
-                    0x1A4E5E, 0xF4C95D, false, false, false, src, title));
+                    0x1A4E5E, 0xF4C95D, false, false, false, missing ? "暂不可播" : src, title, IsMissing: missing, EntryRef: entryRef));
             }
         }
         return list;

@@ -28,7 +28,7 @@
                 <StackPanel Orientation="Horizontal" Spacing="10">
                     <Button Style="{StaticResource TfIconButtonStyle}" Click="OnBackClick" Padding="4,2">
                         <StackPanel Orientation="Horizontal" Spacing="5">
-                            <FontIcon Glyph="&#xE72B;" FontSize="11" Foreground="{ThemeResource TfInk3Brush}" />
+                            <controls:MorphIcon Kind="Back" Size="11" Foreground="{ThemeResource TfInk2Brush}" />
                             <TextBlock Text="返回" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
                         </StackPanel>
                     </Button>
@@ -41,13 +41,13 @@
                 <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,6,0,0">
                     <Button Style="{StaticResource TfPrimaryButtonStyle}" Click="OnPlayFromStartClick">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <controls:PlayGlyph Size="9.8" />
+                            <controls:MorphIcon Kind="Play" Size="11" />
                             <TextBlock Text="播放全部" FontSize="13" FontWeight="SemiBold" />
                         </StackPanel>
                     </Button>
                     <Button Style="{StaticResource TfSecondaryButtonStyle}" x:Name="PushPlaylistBtn" Click="OnPushPlaylistClick">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE7F5;" FontSize="12" Foreground="{ThemeResource TfStoneBrush}" />
+                            <controls:MorphIcon Kind="Speaker" Size="12" Foreground="{ThemeResource TfStoneHiBrush}" />
                             <TextBlock Text="推到音箱" FontSize="12.5" Foreground="{ThemeResource TfInkBrush}" />
                         </StackPanel>
                     </Button>

@@ -100,20 +100,25 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
     private val _serverConfig = MutableStateFlow(ServerConfig())
     val serverConfig: StateFlow<ServerConfig> = _serverConfig.asStateFlow()
 
-    private val _currentMe = MutableStateFlow(com.trackferry.nativeapp.model.ClientMeInfo())
+    private val _currentMe = MutableStateFlow(com.trackferry.nativeapp.model.ClientMeInfo.Unconfirmed)
     val currentMe: StateFlow<com.trackferry.nativeapp.model.ClientMeInfo> = _currentMe.asStateFlow()
 
     fun refreshCurrentMe() {
         val cfg = _serverConfig.value
         if (cfg.isSandboxMode || cfg.deviceToken.isBlank()) {
-            _currentMe.value = com.trackferry.nativeapp.model.ClientMeInfo()
+            _currentMe.value = if (cfg.isSandboxMode) com.trackferry.nativeapp.model.ClientMeInfo()
+                else com.trackferry.nativeapp.model.ClientMeInfo.Unconfirmed
             return
         }
         val base = activeBaseUrl().ifBlank { cfg.lanUrl.ifBlank { cfg.wanUrl } }
         if (base.isBlank()) return
         appScope.launch {
-            apiService.fetchMe(base, cfg.deviceToken).onSuccess { me ->
-                _currentMe.value = me
+            val result = apiService.fetchMe(base, cfg.deviceToken)
+            synchronized(this@TrackFerryApp) {
+                val current = _serverConfig.value
+                if (current.deviceToken == cfg.deviceToken && current.serverId == cfg.serverId && !current.isSandboxMode) {
+                    _currentMe.value = result.getOrDefault(com.trackferry.nativeapp.model.ClientMeInfo.Unconfirmed)
+                }
             }
         }
     }
@@ -164,6 +169,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         val savedConfig = preferences.loadServerConfig()
         val migrated = preferences.migrateLegacyServer(savedConfig)
         _serverConfig.value = migrated ?: savedConfig
+        if (_serverConfig.value.isSandboxMode) _currentMe.value = com.trackferry.nativeapp.model.ClientMeInfo()
         if (migrated != null) _signInNotice.value = "已经换成新版 App，请重新登录一次"
         _routeStatus.value = idleRoute(_serverConfig.value)
 
@@ -207,7 +213,6 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
             )
         }
 
-        // 输出设备变化后重建均衡器，按新输出的声道数配置
         runCatching {
             val am = getSystemService(android.media.AudioManager::class.java)
             am.registerAudioDeviceCallback(object : android.media.AudioDeviceCallback() {
@@ -215,12 +220,10 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
                 override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>?) {
                     // 注册时系统会把现有设备回调一遍，这次不算变化
                     if (!primed) { primed = true; return }
-                    com.trackferry.nativeapp.core.DiagLog.i("输出", "接入：" + added.orEmpty().joinToString { "${it.productName}(类型 ${it.type})" })
-                    audioDsp.onOutputDeviceChanged()
+                    com.trackferry.nativeapp.core.DiagLog.i("输出", "接入设备类型 " + added.orEmpty().filter { it.isSink }.joinToString { it.type.toString() })
                 }
                 override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>?) {
-                    com.trackferry.nativeapp.core.DiagLog.i("输出", "移除：" + removed.orEmpty().joinToString { "${it.productName}(类型 ${it.type})" })
-                    audioDsp.onOutputDeviceChanged()
+                    com.trackferry.nativeapp.core.DiagLog.i("输出", "移除设备类型 " + removed.orEmpty().filter { it.isSink }.joinToString { it.type.toString() })
                 }
             }, android.os.Handler(android.os.Looper.getMainLooper()))
         }
@@ -236,6 +239,8 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
             initialLyricOffsetMs = preferences.loadLyricOffsetMs(),
             initialShowTranslation = preferences.loadShowTranslation(),
         )
+        networkRepository.onFavoriteConfirmed = playbackStore::setFavorite
+        networkRepository.onWriteError = playbackStore::setErrorMessage
         playbackController = PlaybackController(
             context = this,
             store = playbackStore,
@@ -329,6 +334,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
                 val wasOffline = _routeStatus.value.kind == RouteKind.Offline
                 probeRoute()
                 if (_routeStatus.value.kind != RouteKind.Offline) {
+                    refreshCurrentMe()
                     // 同步不跟着选路任务一起取消，否则网络一抖动曲库就同步不完
                     if (wasOffline || syncAfter) appScope.launch { networkRepository.syncLibrary() }
                     return@launch
@@ -430,6 +436,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         // 只改地址不算换服务端：选路时会核对 server_id，对不上的地址不会用
         val accountChanged = prev.serverId != config.serverId || prev.deviceToken != config.deviceToken
         val addressChanged = prev.lanUrl != config.lanUrl || prev.wanUrl != config.wanUrl
+        if (accountChanged || modeChanged) _currentMe.value = com.trackferry.nativeapp.model.ClientMeInfo.Unconfirmed
         _serverConfig.value = config
         preferences.saveServerConfig(config)
         preferences.saveWifiOnlyLossless(config.wifiOnlyLosslessDownload)

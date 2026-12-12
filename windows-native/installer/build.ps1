@@ -47,6 +47,9 @@ function Build-Package([string]$Runtime, [string]$Publish, [string]$Name) {
     }
     & (Join-Path $PSScriptRoot "test-policy.ps1") -Library (Join-Path $Publish "tf_core.dll") `
         -Fixtures (Join-Path $root "native-core\testdata\policy_cases.json")
+    dotnet run --project (Join-Path $root "windows-native\contract") -c Release -p:NuGetAudit=false `
+        -- (Join-Path $Publish "tf_core.dll") (Join-Path $root "native-core\testdata")
+    if ($LASTEXITCODE -ne 0) { throw "Windows native contracts failed" }
     & $InnoCompiler "/DAppVersion=$version" "/DPublishDir=$Publish" "/O$root" "/F$Name" $iss
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
     $asset = Get-Item -LiteralPath (Join-Path $root "$Name.exe")

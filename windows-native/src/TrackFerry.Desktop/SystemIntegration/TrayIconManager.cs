@@ -155,14 +155,14 @@ public sealed class TrayIconManager : IDisposable
         Win32Interop.GetCursorPos(out var pt);
         var items = new List<TrayMenuWindow.Item?>
         {
-            new("\uE80F", "打开主窗口", null, false, () => DispatchTrayCommand(CmdShowMain)),
-            new("\uE8A7", "迷你播放器", null, false, () => DispatchTrayCommand(CmdMiniPlayer)),
+            new(Controls.IconKind.Monitor, "打开主窗口", null, false, () => DispatchTrayCommand(CmdShowMain)),
+            new(Controls.IconKind.Detach, "迷你播放器", null, false, () => DispatchTrayCommand(CmdMiniPlayer)),
             null,
-            new("\uE8D2", "桌面歌词", "Ctrl+Alt+L", IsDesktopLyricsVisible, () => DispatchTrayCommand(CmdDesktopLyrics)),
-            new(IsDesktopLyricsLocked ? "\uE72E" : "\uE785", "锁定桌面歌词", "Ctrl+Alt+Shift+L", IsDesktopLyricsLocked, () => DispatchTrayCommand(CmdDesktopLyricsLock)),
+            new(Controls.IconKind.Lyrics, "桌面歌词", "Ctrl+Alt+L", IsDesktopLyricsVisible, () => DispatchTrayCommand(CmdDesktopLyrics)),
+            new(Controls.IconKind.Lock, "锁定桌面歌词", "Ctrl+Alt+Shift+L", IsDesktopLyricsLocked, () => DispatchTrayCommand(CmdDesktopLyricsLock)),
             null,
-            new("\uE713", "设置", null, false, () => _openSettings?.Invoke()),
-            new("\uE7E8", "退出 TrackFerry", null, false, () => DispatchTrayCommand(CmdExit)),
+            new(Controls.IconKind.Settings, "设置", null, false, () => _openSettings?.Invoke()),
+            new(Controls.IconKind.Power, "退出 TrackFerry", null, false, () => DispatchTrayCommand(CmdExit)),
         };
         try
         {

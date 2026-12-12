@@ -35,6 +35,9 @@ public sealed record ClientCanInfo(
 /// </summary>
 public sealed record ClientMeInfo(ClientUserInfo User, ClientCanInfo Can)
 {
+    public static ClientMeInfo Unconfirmed { get; } = new(
+        new ClientUserInfo(0, "", "身份待确认", "unknown"),
+        new ClientCanInfo(false, false, Array.Empty<string>(), "none"));
     public static ClientMeInfo DefaultAdmin { get; } = new(
         new ClientUserInfo(1, "admin", "管理员", "admin"),
         new ClientCanInfo(true, true, Array.Empty<string>(), "all"));

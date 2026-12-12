@@ -592,7 +592,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit) {
         }
     }
 
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp
+    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
     val tabLabels = listOf(
         "设备 ${speakers.size}",
         "音乐闹钟 ${alarms.size}",

@@ -32,7 +32,7 @@ public sealed class WaterStageCanvas : UserControl
     private int _rippleCursor;
 
     private ThemePreset _themePreset = ThemePreset.Night;
-    private WindowBackdropPreference _backdrop = WindowBackdropPreference.Acrylic;
+    private WindowBackdropPreference _backdrop = WindowMaterial.Default;
     private Color _primaryColor = Color.FromArgb(255, 26, 78, 94);
     private Color _secondaryColor = Color.FromArgb(255, 244, 201, 93);
     private Color _currentPrimary = Color.FromArgb(255, 26, 78, 94);

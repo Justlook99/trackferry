@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"trackferry/internal/listrules"
 	"trackferry/internal/online"
 	"trackferry/internal/takeover"
 )
@@ -67,8 +68,6 @@ func (s *Server) queueSong(slot takeover.ListedSlot) queued {
 	return q
 }
 
-const queuePage = 60
-
 // queue lists what comes on a speaker.
 func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 	out := struct {
@@ -86,7 +85,7 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 	out.On, out.List, out.Total, out.Aside, out.Mode = on, l.List, l.Total, l.Aside, s.Dispatcher.PlayMode(r.Context(), dev)
 	from, _ := strconv.Atoi(r.URL.Query().Get("from"))
 	from = min(max(0, from), len(l.Songs))
-	to := min(from+queuePage, len(l.Songs))
+	to := min(from+listrules.Page, len(l.Songs))
 	for _, x := range l.Songs[from:to] {
 		out.Songs = append(out.Songs, s.queueSong(x))
 	}

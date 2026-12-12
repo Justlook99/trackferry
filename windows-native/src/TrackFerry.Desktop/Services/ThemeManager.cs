@@ -16,13 +16,6 @@ public enum ThemeModePreference
     Dark
 }
 
-public enum WindowBackdropPreference
-{
-    Acrylic,
-    Mica,
-    Solid
-}
-
 /// <summary>
 /// 四套主题运行时管理器（晨雾青 / 暖宣纸 / 夜渡深青 / 玄墨纯黑）。
 /// - 默认跟随 Windows 系统深浅色（System）
@@ -36,7 +29,7 @@ public sealed class ThemeManager
         public string Mode { get; set; } = "System";
         public string LightPreset { get; set; } = "Mist";
         public string DarkPreset { get; set; } = "Night";
-        public string Backdrop { get; set; } = "Acrylic";
+        public string? Backdrop { get; set; }
     }
 
     private static readonly string PrefsFilePath = Path.Combine(
@@ -45,11 +38,11 @@ public sealed class ThemeManager
         "theme.json");
 
     public ThemeModePreference Mode { get; private set; } = ThemeModePreference.System;
-    public WindowBackdropPreference Backdrop { get; private set; } = WindowBackdropPreference.Acrylic;
+    public WindowBackdropPreference Backdrop { get; private set; } = WindowMaterial.Default;
     public ThemePreset LightPreset { get; private set; } = ThemePreset.Mist;
     public ThemePreset DarkPreset { get; private set; } = ThemePreset.Night;
     public ThemePreset CurrentPreset { get; private set; } = ThemePreset.Mist;
-    public TrackFerryPalette CurrentPalette => DesignTokens.ForPreset(CurrentPreset);
+    public TrackFerryPalette CurrentPalette { get; private set; }
 
     public event EventHandler<ThemePreset>? ThemeChanged;
     public event EventHandler<WindowBackdropPreference>? BackdropChanged;
@@ -58,6 +51,17 @@ public sealed class ThemeManager
     {
         LoadPreferences();
         CurrentPreset = ResolvePreset();
+        CurrentPalette = DesktopPalette(CurrentPreset);
+    }
+
+    private static TrackFerryPalette DesktopPalette(ThemePreset preset)
+    {
+        var palette = DesignTokens.ForPreset(preset);
+        return palette with
+        {
+            Ink3 = Color.FromArgb(palette.IsDark ? (byte)158 : (byte)171, palette.Ink.R, palette.Ink.G, palette.Ink.B),
+            Line = Color.FromArgb(palette.IsDark ? (byte)34 : (byte)30, palette.Ink.R, palette.Ink.G, palette.Ink.B)
+        };
     }
 
     public static bool IsWindowsSystemDark()
@@ -107,29 +111,23 @@ public sealed class ThemeManager
     public Color GetShellSurfaceColor()
     {
         var p = CurrentPalette;
-        return Backdrop switch
-        {
-            // DesktopAcrylicBackdrop / MicaBackdrop 已自带系统级模糊与着墨，RootShell 只需极轻薄的 10% 色调雾膜即可透出清晰壁纸磨砂
-            WindowBackdropPreference.Acrylic => Color.FromArgb(p.IsDark ? (byte)28 : (byte)24, p.Bg.R, p.Bg.G, p.Bg.B),
-            WindowBackdropPreference.Mica => Color.FromArgb(p.IsDark ? (byte)36 : (byte)32, p.Bg.R, p.Bg.G, p.Bg.B),
-            _ => p.Bg
-        };
+        return Color.FromArgb(WindowMaterial.ShellAlpha(Backdrop, p.IsDark), p.Bg.R, p.Bg.G, p.Bg.B);
     }
 
-    public Color GetCardGlassColor(byte solidFallback = 255)
-    {
-        var p = CurrentPalette;
-        return Backdrop switch
-        {
-            WindowBackdropPreference.Acrylic => Color.FromArgb(p.IsDark ? (byte)138 : (byte)158, p.Elevated.R, p.Elevated.G, p.Elevated.B),
-            WindowBackdropPreference.Mica => Color.FromArgb(p.IsDark ? (byte)172 : (byte)188, p.Elevated.R, p.Elevated.G, p.Elevated.B),
-            _ => Color.FromArgb(solidFallback, p.Elevated.R, p.Elevated.G, p.Elevated.B)
-        };
-    }
+    public Color GetCardGlassColor() => Surface(CurrentPalette.Elevated, Backdrop, CurrentPalette.IsDark);
+
+    private static Color Surface(Color color, WindowBackdropPreference backdrop, bool dark) =>
+        Color.FromArgb(WindowMaterial.PanelAlpha(backdrop, dark), color.R, color.G, color.B);
 
     public void SetMode(ThemeModePreference mode, FrameworkElement? rootElement = null, AppWindow? appWindow = null)
+        => SetPreferences(mode, LightPreset, DarkPreset, rootElement, appWindow);
+
+    public void SetPreferences(ThemeModePreference mode, ThemePreset light, ThemePreset dark,
+        FrameworkElement? rootElement, AppWindow? appWindow)
     {
         Mode = mode;
+        LightPreset = light;
+        DarkPreset = dark;
         SavePreferences();
         ApplyPreset(ResolvePreset(), rootElement, appWindow, persistPreset: false);
     }
@@ -160,7 +158,7 @@ public sealed class ThemeManager
         try
         {
             CurrentPreset = preset;
-            var p = DesignTokens.ForPreset(preset);
+            var p = CurrentPalette = DesktopPalette(preset);
 
             if (persistPreset)
             {
@@ -215,7 +213,7 @@ public sealed class ThemeManager
             var dto = JsonSerializer.Deserialize<ThemePrefsDto>(json);
             if (dto is null) return;
             if (Enum.TryParse<ThemeModePreference>(dto.Mode, true, out var m)) Mode = m;
-            if (Enum.TryParse<WindowBackdropPreference>(dto.Backdrop, true, out var bd)) Backdrop = bd;
+            Backdrop = WindowMaterial.FromPreference(dto.Backdrop);
             if (Enum.TryParse<ThemePreset>(dto.LightPreset, true, out var lp) && !DesignTokens.ForPreset(lp).IsDark) LightPreset = lp;
             if (Enum.TryParse<ThemePreset>(dto.DarkPreset, true, out var dp) && DesignTokens.ForPreset(dp).IsDark) DarkPreset = dp;
         }
@@ -321,19 +319,6 @@ public sealed class ThemeManager
 
     private static void ApplyPaletteToDictionary(ResourceDictionary res, TrackFerryPalette p, WindowBackdropPreference backdrop)
     {
-        var elevatedColor = backdrop switch
-        {
-            WindowBackdropPreference.Acrylic => Color.FromArgb(p.IsDark ? (byte)146 : (byte)166, p.Elevated.R, p.Elevated.G, p.Elevated.B),
-            WindowBackdropPreference.Mica => Color.FromArgb(p.IsDark ? (byte)184 : (byte)198, p.Elevated.R, p.Elevated.G, p.Elevated.B),
-            _ => p.Elevated
-        };
-        var panelColor = backdrop switch
-        {
-            WindowBackdropPreference.Acrylic => Color.FromArgb(p.IsDark ? (byte)132 : (byte)152, p.Panel.R, p.Panel.G, p.Panel.B),
-            WindowBackdropPreference.Mica => Color.FromArgb(p.IsDark ? (byte)172 : (byte)188, p.Panel.R, p.Panel.G, p.Panel.B),
-            _ => p.Panel
-        };
-
         SetBrush(res, "TfBgBrush", p.Bg);
         SetBrush(res, "TfWaterTopBrush", p.WaterTop);
         SetBrush(res, "TfInkBrush", p.Ink);
@@ -346,8 +331,8 @@ public sealed class ThemeManager
         SetBrush(res, "TfHeartBrush", p.Heart);
         SetBrush(res, "TfTealBrush", p.Teal);
         SetBrush(res, "TfLineBrush", p.Line);
-        SetBrush(res, "TfPanelBrush", panelColor);
-        SetBrush(res, "TfElevatedBrush", elevatedColor);
+        SetBrush(res, "TfPanelBrush", Surface(p.Panel, backdrop, p.IsDark));
+        SetBrush(res, "TfElevatedBrush", Surface(p.Elevated, backdrop, p.IsDark));
         SetBrush(res, "TfSheetSolidBrush", p.SheetSolid);
         SetBrush(res, "TfGlassFillBrush", p.GlassFill);
         ApplyControlBrushes(res, p);
@@ -359,7 +344,7 @@ public sealed class ThemeManager
         static Color A(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
         var onStone = p.IsDark ? p.Bg : Color.FromArgb(255, 255, 255, 255);
         SetBrush(res, "TfFillBrush", A(p.Ink, p.IsDark ? (byte)0x14 : (byte)0x0F));
-        SetBrush(res, "TfHoverBrush", A(p.Ink, p.IsDark ? (byte)0x17 : (byte)0x10));
+        SetBrush(res, "TfHoverBrush", A(p.Ink, p.IsDark ? (byte)0x2B : (byte)0x20));
         SetBrush(res, "TfOnStoneBrush", onStone);
         foreach (var k in new[] { "AccentFillColorDefaultBrush", "AccentTextFillColorPrimaryBrush", "ToggleSwitchFillOn" }) SetBrush(res, k, p.Stone);
         SetBrush(res, "AccentFillColorSecondaryBrush", A(p.Stone, 0xE6));
@@ -377,11 +362,9 @@ public sealed class ThemeManager
         SetBrush(res, "ToggleSwitchStrokeOffPointerOver", A(p.Ink, 0x80));
         SetBrush(res, "ToggleSwitchKnobFillOff", p.Ink2);
         // 自绘滑块（Design/Controls.xaml 的 TfSliderStyle）
-        SetBrush(res, "TfSliderTrackBrush", A(p.Ink, p.IsDark ? (byte)0x24 : (byte)0x1C));
+        SetBrush(res, "TfSliderTrackBrush", A(p.Ink, p.IsDark ? (byte)0x38 : (byte)0x30));
         SetBrush(res, "TfSliderValueBrush", p.Stone);
-        SetBrush(res, "TfSliderThumbBrush", p.IsDark ? p.Ink : Color.FromArgb(255, 255, 255, 255));
-        SetBrush(res, "TfSliderThumbStrokeBrush", p.IsDark ? Color.FromArgb(0x40, 0, 0, 0) : A(p.Ink, 0x2E));
-        SetBrush(res, "TfSliderShadowBrush", Color.FromArgb(p.IsDark ? (byte)0x59 : (byte)0x1F, 0, 0, 0));
+        SetBrush(res, "TfSliderThumbBrush", p.Stone);
     }
 
     private static void SetBrush(ResourceDictionary res, string key, Color color)

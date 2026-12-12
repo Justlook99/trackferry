@@ -398,8 +398,9 @@ public sealed partial class ChartsPage : Page
                 Padding = new Thickness(7, 5, 7, 5),
                 CornerRadius = new CornerRadius(8),
                 VerticalAlignment = VerticalAlignment.Center,
-                Content = new FontIcon { Glyph = "\uE712", FontSize = 13, Foreground = new SolidColorBrush(p.Ink2) }
+                Content = new Controls.MorphIcon { Kind = Controls.IconKind.More, Size = 13, Foreground = new SolidColorBrush(p.Ink2) }
             };
+            ToolTipService.SetToolTip(moreBtn, $"《{entry.Track.Title}》的更多操作");
             moreBtn.Click += (_, _) =>
             {
                 var flyout = new MenuFlyout();

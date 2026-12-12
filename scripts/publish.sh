@@ -33,6 +33,7 @@ step "核对 $tag"
 [ -z "$(git status --porcelain)" ] || { echo "工作区有未提交的改动" >&2; exit 1; }
 [ "$(git rev-parse --abbrev-ref HEAD)" = main ] || { echo "请在 main 上发版" >&2; exit 1; }
 scripts/check-release.sh "$tag"
+python3 scripts/check-native.py
 go run ./scripts/sign check
 for f in compose.yaml compose.bridge.yaml; do docker compose -f "$f" config -q; done
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null && [ "$(git rev-parse "$tag^{commit}")" != "$(git rev-parse HEAD)" ]; then
@@ -43,6 +44,7 @@ commit="$(git rev-parse HEAD)"
 built=dist/.built # the commit everything in dist was tested and built from
 done_before() {
   [ "${1:-}" != --rebuild ] && [ "$(cat "$built" 2>/dev/null)" = "$commit" ] || return 1
+  [ -f dist/.native-checksums ] && shasum -a 256 -c dist/.native-checksums >/dev/null || return 1
   local f
   for f in dist/amd64/trackferry dist/arm64/trackferry dist/arm/trackferry dist/ca-certificates.crt \
     "dist/trackferry-android-$v.apk" "dist/trackferry-windows-$v-x64-setup.exe" "dist/trackferry-tv-$v-android-armeabi-v7a.apk" \
@@ -72,8 +74,9 @@ rm -f "$built"
 [ -z "$(gofmt -l cmd internal)" ] || { echo "有文件没有 gofmt" >&2; exit 1; }
 go vet ./...
 go test -race ./...
-(cd native-core && cargo test --workspace --locked)
+bash scripts/check-native.sh
 python3 design/parity/check_generated.py
+python3 design/parity/check_list_rules.py
 node design/parity/literals.mjs
 
 step 构建
@@ -100,24 +103,14 @@ tv() {
   done
 }
 app() {
-  local sdk signer f native_test_name native_test_lib
+  local sdk signer f
   [ -f .private/trackferry-app.properties ] || { echo "缺少 .private/trackferry-app.properties，安卓应用无法签名" >&2; exit 1; }
   [ -f android-native/local.properties ] || [ -n "${ANDROID_HOME:-}" ] || { echo "找不到 Android SDK：设置 ANDROID_HOME 或 android-native/local.properties" >&2; exit 1; }
   sdk="${ANDROID_HOME:-$(sed -n 's/^sdk.dir=//p' android-native/local.properties)}"
-  case "$(uname -s)" in
-    Darwin) native_test_name=libtf_core.dylib ;;
-    Linux) native_test_name=libtf_core.so ;;
-    *) echo "无法识别本机 JNI 测试库格式" >&2; exit 1 ;;
-  esac
-  (cd native-core && cargo build --locked -p tf-core --features jni-test)
-  native_test_lib="$(pwd)/native-core/target/debug/$native_test_name"
-  (cd android-native && ./gradlew --no-daemon -q :app:testDebugUnitTest \
-    --tests '*.NativePolicyContractTest' "-PtrackferryNativeTestLibrary=$native_test_lib")
-  (cd native-core && ANDROID_HOME="$sdk" cargo ndk -P 26 -t aarch64-linux-android -t armv7-linux-androideabi \
-    -o ../android-native/app/src/main/jniLibs build --profile android --locked -p tf-core)
-  (cd android-native && ./gradlew --no-daemon -q testDebugUnitTest assembleRelease)
+  (cd android-native && ANDROID_HOME="$sdk" ./gradlew --no-daemon -q testDebugUnitTest assembleRelease)
   signer="$(ls -d "$sdk"/build-tools/*/ | sort -V | tail -1)apksigner"
   f="android-native/app/build/outputs/apk/release/app-release.apk"
+  python3 scripts/check-native.py --apk "$f"
   "$signer" verify "$f" >/dev/null || { echo "$f 没有签名" >&2; exit 1; }
   "$signer" verify --print-certs "$f" | grep -Eq 'CN=TrackFerry($|,)' || { echo "$f 不是用应用密钥签的" >&2; exit 1; }
   cp "$f" "dist/trackferry-android-$v.apk"
@@ -146,6 +139,8 @@ step Windows 安装包
 bash scripts/build-windows-client.sh
 step 飞牛应用包
 fpk
+shasum -a 256 "dist/trackferry-android-$v.apk" "dist/trackferry-windows-$v-x64-setup.exe" \
+  "dist/trackferry-tv-$v-android-arm64-v8a.apk" "dist/trackferry-tv-$v-android-armeabi-v7a.apk" > dist/.native-checksums
 printf '%s\n' "$commit" > "$built"
 fi
 native_android="dist/trackferry-android-$v.apk"

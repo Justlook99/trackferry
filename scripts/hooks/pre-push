@@ -5,6 +5,7 @@ cd "$(git rev-parse --show-toplevel)"
 zero=0000000000000000000000000000000000000000
 remote="${1:-origin}"
 tested=
+native_checked=
 while read -r _ sha ref old; do
   case "$ref" in
     refs/tags/v*)
@@ -27,6 +28,14 @@ while read -r _ sha ref old; do
   else
     node scripts/check-commits.mjs "$sha" --not --remotes="$remote"
     changed="$(git log --name-only --format= "$sha" --not --remotes="$remote")"
+  fi
+  if grep -Eq '^(native-core/|windows-native/|android-native/|android-tv/|web/src/(lyrics|playlist|playback|here|api|handoff|tv)\.ts|web/tests/sharedPlayback|scripts/(.*native|publish|release|hooks/)|internal/(api|lists|tv|names|update)/|docs/openapi-client-v1.yaml|\.github/workflows/)' <<< "$changed"; then
+    revision="$(git rev-parse "$sha^{commit}")"
+    if [ "$native_checked" != "$revision" ] &&
+       { git cat-file -e "$revision:scripts/check-native.sh" 2>/dev/null || git cat-file -e "$old:scripts/check-native.sh" 2>/dev/null; }; then
+      python3 scripts/check-native.py --revision "$revision"
+      native_checked="$revision"
+    fi
   fi
   # 网页界面、设计基准或演示数据动了：实测布局、截图和基准比，原生端以 spec.json 为准
   if [ -z "${parity:-}" ] && printf '%s\n' "$changed" | grep -Eq '^(web/src/|web/index\.html|design/|cmd/demo/)'; then

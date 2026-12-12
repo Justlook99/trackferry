@@ -163,10 +163,15 @@ class EndToEndClientTest {
             createContext("/api/client/v1/favorites") { ex ->
                 if (!checkAuth(ex)) return@createContext
                 when (ex.requestMethod.uppercase()) {
+                    "GET" -> {
+                        val entries = JSONArray().put(JSONObject().put("track", JSONObject().put("id", 1001)))
+                            .put(JSONObject().put("key", "demo:2").put("state", "online").put("title", "在线曲目"))
+                        respondJson(ex, 200, JSONObject().put("total", 2).put("entries", entries))
+                    }
                     "POST" -> {
                         val body = JSONObject(readRequestBody(ex))
                         favoriteIds.add(body.optLong("track_id"))
-                        respondJson(ex, 200, JSONObject().put("ok", true))
+                        respondJson(ex, 200, JSONObject().put("favorite", true))
                     }
                     "DELETE" -> {
                         val id = ex.requestURI.rawQuery.orEmpty()
@@ -174,7 +179,7 @@ class EndToEndClientTest {
                             .substringBefore("&")
                             .toLongOrNull()
                         if (id != null) favoriteIds.remove(id)
-                        respondJson(ex, 200, JSONObject().put("ok", true))
+                        respondJson(ex, 200, JSONObject().put("favorite", false))
                     }
                     else -> respondJson(ex, 405, JSONObject().put("message", "method not allowed"))
                 }
@@ -184,7 +189,11 @@ class EndToEndClientTest {
                 if (!checkAuth(ex)) return@createContext
                 val body = JSONObject(readRequestBody(ex))
                 lastHandoffTarget.set("${body.optString("target_type")}:${body.optString("target_id")}")
-                respondJson(ex, 200, JSONObject().put("ok", true))
+                if (body.optString("target_id") == "pending") {
+                    respondJson(ex, 202, JSONObject().put("command", JSONObject().put("state", "pending")))
+                    return@createContext
+                }
+                respondJson(ex, 200, JSONObject().put("confirmed", body.optBoolean("wait_for_confirmation")))
             }
 
             createContext("/api/client/v1/download/") { ex ->
@@ -311,6 +320,11 @@ class EndToEndClientTest {
 
         // 5. 收藏添加与取消
         assertTrue(api.addFavorite(baseUrl, validToken, trackId = 1001L).isSuccess)
+        val page = api.getFavorites(baseUrl, validToken).getOrThrow()
+        assertEquals(2, page.total)
+        assertEquals(listOf("1001", "demo:2"), page.tracks.map { it.id })
+        assertTrue(page.tracks.all { it.isFavorite })
+        assertEquals(0L, page.tracks.last().durationMs)
         assertTrue(1001L in favoriteIds)
         assertTrue(api.removeFavorite(baseUrl, validToken, trackId = 1001L).isSuccess)
         assertFalse(1001L in favoriteIds)
@@ -320,7 +334,7 @@ class EndToEndClientTest {
             baseUrl = baseUrl,
             token = validToken,
             payload = HandoffPayload(
-                targetType = "xiaoai",
+                targetType = "speaker",
                 targetId = "spk_living",
                 trackIds = listOf(1001L),
                 index = 0,
@@ -328,7 +342,8 @@ class EndToEndClientTest {
             ),
         )
         assertTrue(handoffRes.isSuccess)
-        assertEquals("xiaoai:spk_living", lastHandoffTarget.get())
+        assertEquals("speaker:spk_living", lastHandoffTarget.get())
+        assertTrue(api.handoff(baseUrl, validToken, HandoffPayload("tv", "pending", listOf(1001L))).isFailure)
     }
 
     @Test

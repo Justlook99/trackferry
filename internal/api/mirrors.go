@@ -17,6 +17,10 @@ import (
 // listDetail is one list as it stands: the favourites ("favorites"), a playlist, a 网易云
 // playlist copied here or a chart, each song with what it can do now, and the sum of that.
 func (s *Server) listDetail(w http.ResponseWriter, r *http.Request) {
+	s.writeListDetail(w, r, false)
+}
+
+func (s *Server) writeListDetail(w http.ResponseWriter, r *http.Request, includeProgress bool) {
 	if !s.hasLists(w) {
 		return
 	}
@@ -27,7 +31,7 @@ func (s *Server) listDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dl := s.decorateList(ctx, principalOrFamily(r.Context()), l)
-	writeJSON(w, http.StatusOK, map[string]any{
+	detail := map[string]any{
 		"list":            dl,
 		"entries":         es,
 		"tracks":          tracksOf(es),
@@ -35,7 +39,13 @@ func (s *Server) listDetail(w http.ResponseWriter, r *http.Request) {
 		"random_excluded": s.Lists.RandomExcluded(ctx, l.ID),
 		"can_manage":      dl.CanManage,
 		"managers":        dl.Managers,
-	})
+	}
+	if includeProgress {
+		detail["total"] = len(es)
+		detail["listening"] = s.Lists.PlaylistListening(ctx, l.ID)
+		detail["resume"] = s.Lists.ResumePlaylist(ctx, l.ID, es)
+	}
+	writeJSON(w, http.StatusOK, detail)
 }
 
 func (s *Server) listOf(ctx context.Context, w http.ResponseWriter, id string) (lists.List, []lists.Entry, bool) {

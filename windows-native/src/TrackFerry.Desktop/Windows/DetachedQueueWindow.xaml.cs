@@ -14,6 +14,7 @@ public sealed partial class DetachedQueueWindow : Window
 {
     private readonly AppServices _services = AppServices.Instance;
     private readonly DispatcherTimer _syncTimer;
+    private readonly global::Windows.UI.ViewManagement.UISettings _ui = new();
     private int _lastLyricIndex = -1;
     private string? _lastTrackId;
     private int _lastQueueCount = -1;
@@ -37,14 +38,13 @@ public sealed partial class DetachedQueueWindow : Window
             _services.ThemeManager.BackdropChanged -= OnBackdropChanged;
         };
 
-        UpdateTabVisual();
         SyncState();
     }
 
     private void OnThemeOrBackdropChanged(object? sender, Design.ThemePreset e) => ApplyWindowSurface();
     private void OnBackdropChanged(object? sender, WindowBackdropPreference e) => ApplyWindowSurface();
 
-    private void ApplyWindowSurface()
+    private void ApplyWindowSurface(bool refreshQueue = true)
     {
         var palette = _services.ThemeManager.CurrentPalette;
         RootGrid.RequestedTheme = palette.IsDark ? ElementTheme.Dark : ElementTheme.Light;
@@ -56,10 +56,10 @@ public sealed partial class DetachedQueueWindow : Window
             appWindow.TitleBar.ButtonHoverForegroundColor = palette.Ink;
             appWindow.TitleBar.ButtonHoverBackgroundColor = palette.Elevated;
         }
-        try { SystemBackdrop = ThemeManager.CreateSystemBackdrop(_services.ThemeManager.Backdrop); } catch { }
-        RootGrid.Background = new SolidColorBrush(_services.ThemeManager.GetShellSurfaceColor());
+        try { SystemBackdrop = ThemeManager.CreateSystemBackdrop(_services.ThemeManager.Backdrop); } catch { SystemBackdrop = null; }
+        RootGrid.Background = new SolidColorBrush(SystemBackdrop is null ? palette.Bg : _services.ThemeManager.GetShellSurfaceColor());
         UpdateTabVisual();
-        RenderQueueList();
+        if (refreshQueue) RenderQueueList();
     }
 
     private void ConfigureWindow()
@@ -71,8 +71,7 @@ public sealed partial class DetachedQueueWindow : Window
         appWindow.Resize(new SizeInt32(396, 690));
         BrandAssets.ApplyWindowIcon(appWindow, hwnd);
         _services.ThemeManager.ApplyPreset(_services.ThemeManager.CurrentPreset, RootGrid, appWindow, persistPreset: false);
-        try { SystemBackdrop = ThemeManager.CreateSystemBackdrop(_services.ThemeManager.Backdrop); } catch { }
-        RootGrid.Background = new SolidColorBrush(_services.ThemeManager.GetShellSurfaceColor());
+        ApplyWindowSurface(refreshQueue: false);
     }
 
     private void UpdateTabVisual()
@@ -108,7 +107,7 @@ public sealed partial class DetachedQueueWindow : Window
             RenderQueueList();
         }
 
-        FooterPlayIcon.IsPlaying = store.IsPlaying;
+        FooterPlayIcon.SetActive(store.IsPlaying);
         FooterTimeText.Text = $"{TrackItem.FormatTime(TimeSpan.FromSeconds(store.DisplayedPositionSeconds))} / {TrackItem.FormatTime(TimeSpan.FromSeconds(store.DurationSeconds))}";
         FooterCountText.Text = $"{store.QueueTotalCount} 首";
 
@@ -119,7 +118,7 @@ public sealed partial class DetachedQueueWindow : Window
             store.ActiveLyricLineIndex < doc.Lines.Count)
         {
             _lastLyricIndex = store.ActiveLyricLineIndex;
-            Controls.LyricScroll.Center(LyricListView, _lastLyricIndex, animate: true);
+            Controls.LyricScroll.Center(LyricListView, _lastLyricIndex, animate: _ui.AnimationsEnabled);
         }
     }
 
@@ -197,11 +196,13 @@ public sealed partial class DetachedQueueWindow : Window
                     Padding = new Thickness(6),
                     CornerRadius = new CornerRadius(8),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Content = new FontIcon { Glyph = "\uE711", FontSize = 11, Foreground = new SolidColorBrush(p.Ink3) }
+                    Content = new Controls.MorphIcon { Kind = Controls.IconKind.Close, Size = 11, Foreground = new SolidColorBrush(p.Ink3) }
                 };
-                removeBtn.Click += (_, _) =>
+                ToolTipService.SetToolTip(removeBtn, $"从队列移出《{t.Title}》");
+                removeBtn.Click += async (_, _) =>
                 {
-                    store.RemoveQueueItem(idx);
+                    var result = await store.RemoveAsync(idx);
+                    if (!result.Ok) _services.MainWindow?.ShowToast(result.Message);
                     RenderQueueList();
                 };
                 Grid.SetColumn(removeBtn, 2);
@@ -248,6 +249,7 @@ public sealed partial class DetachedQueueWindow : Window
         if (appWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.IsAlwaysOnTop = AlwaysOnTopToggle.IsChecked == true;
+            QueuePinIcon.SetActive(presenter.IsAlwaysOnTop);
         }
     }
 }

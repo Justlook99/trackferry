@@ -775,6 +775,7 @@ func serve() error {
 		}
 	}
 	dispatcher.Random = func(n int) []int64 { return takeover.Following(ctx, st, lib, n) }
+	dispatcher.Draw = func(n int) []int64 { return takeover.Draw(ctx, st, lib, n) }
 	played := func(dev, title, artist string, track int64) {
 		dispatcher.Drop(dev) // a song sent by hand ends a list
 		dispatcher.Remember(dev, title, artist, track, "")

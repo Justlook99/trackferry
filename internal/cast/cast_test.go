@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -445,5 +447,53 @@ func TestOrderOnceStopsAtABadLastSong(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if got := strings.Join(f.titles(), ","); got != "一,坏" {
 		t.Fatalf("played on after the end: %s", got)
+	}
+}
+
+func TestShuffleIsARealOrderAndComesBack(t *testing.T) {
+	titles := func(q []tv.Ref) []string {
+		out := make([]string, len(q))
+		for i, r := range q {
+			out[i] = r.Title
+		}
+		return out
+	}
+	var items []tv.Ref
+	for i := range 20 {
+		items = append(items, tv.Ref{Online: "kuwo:" + strconv.Itoa(i), Title: strconv.Itoa(i)})
+	}
+	want := titles(items)
+	p := newPlayer("dlna-z", "音响", nil, tv.NewRemote(), nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	p.queue, p.index = slices.Clone(items), 5
+	ctx := context.Background()
+	if err := p.do(ctx, tv.Command{Action: "mode", Mode: "shuffle"}); err != nil {
+		t.Fatal(err)
+	}
+	got := titles(p.queue)
+	if got[0] != "5" || p.index != 0 || slices.Equal(got, want) {
+		t.Fatalf("shuffled: %v at %d", got, p.index)
+	}
+	if sorted := slices.Sorted(slices.Values(got)); !slices.Equal(sorted, slices.Sorted(slices.Values(want))) {
+		t.Fatalf("songs lost: %v", got)
+	}
+	if err := p.do(ctx, tv.Command{Action: "insert", Items: []tv.Ref{{Online: "kuwo:new", Title: "new"}}, QueueMode: "next"}); err != nil {
+		t.Fatal(err)
+	}
+	if next := p.after(p.index, true); next != 1 {
+		t.Fatalf("next in shuffle is %d, want the one after", next)
+	}
+	if err := p.do(ctx, tv.Command{Action: "mode", Mode: "loop"}); err != nil {
+		t.Fatal(err)
+	}
+	back := slices.Insert(slices.Clone(want), 6, "new")
+	if got := titles(p.queue); !slices.Equal(got, back) || p.index != 5 {
+		t.Fatalf("back: %v at %d", got, p.index)
+	}
+	if err := p.do(ctx, tv.Command{Action: "mode", Mode: "shuffle"}); err != nil {
+		t.Fatal(err)
+	}
+	last := p.queue[len(p.queue)-1].Title
+	if next := p.after(len(p.queue)-1, true); next != 1 || p.queue[0].Title != last {
+		t.Fatalf("at the end: next %d, first %s, want 1 and %s", next, p.queue[0].Title, last)
 	}
 }

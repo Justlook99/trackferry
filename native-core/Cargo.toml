@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/tf-core",
+    "crates/tf-dsp",
     "crates/tf-audio-desktop",
     "crates/tf-cli",
 ]

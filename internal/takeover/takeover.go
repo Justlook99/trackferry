@@ -48,9 +48,11 @@ type Track struct {
 	Label     string
 	Fetched   <-chan struct{} // closed when the speaker requests the stream
 	Restarted <-chan struct{} // closed when the speaker requests it from the start again (looping); optional
-	Duration  time.Duration   // play length when known; 0 = unknown
-	Length    time.Duration   // the song's length; unlike Duration it ends nothing by the clock alone
-	Lost      func() bool     // the speaker hung up before it had everything; optional
+	// Release lets a replay the stream holds back through, when the song is to start over after all; optional.
+	Release  func()
+	Duration time.Duration // play length when known; 0 = unknown
+	Length   time.Duration // the song's length; unlike Duration it ends nothing by the clock alone
+	Lost     func() bool   // the speaker hung up before it had everything; optional
 	// Resume prepares the same song from a point and says where it really starts; optional.
 	Resume func(ctx context.Context, at time.Duration) (Track, time.Duration, error)
 	// Seekable: its format can be started in the middle.

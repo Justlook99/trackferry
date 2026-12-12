@@ -2,6 +2,7 @@
     x:Class="TrackFerry.Desktop.Pages.DiagnosticsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TrackFerry.Desktop.Controls"
     Background="Transparent">
 
     <!-- 诊断日志：和安卓端同一套内容，出问题时一键复制或导出给我们 -->
@@ -24,25 +25,25 @@
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <Button Style="{StaticResource TfPrimaryButtonStyle}" Click="OnExportClick" Padding="14,7">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE74E;" FontSize="14" />
+                        <controls:MorphIcon Kind="Download" Size="14" />
                         <TextBlock Text="导出文件" FontSize="13" />
                     </StackPanel>
                 </Button>
                 <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnMarkClick" Padding="14,7" ToolTipService.ToolTip="听到或看到问题的当下点一下，把这一刻的播放状态记进日志">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE7C1;" FontSize="14" />
+                        <controls:MorphIcon Kind="Mark" Size="14" />
                         <TextBlock Text="记录此刻" FontSize="13" />
                     </StackPanel>
                 </Button>
                 <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnOpenFolderClick" Padding="14,7">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE838;" FontSize="14" />
+                        <controls:MorphIcon Kind="Folder" Size="14" />
                         <TextBlock Text="打开所在文件夹" FontSize="13" />
                     </StackPanel>
                 </Button>
                 <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnClearClick" Padding="14,7">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE74D;" FontSize="14" />
+                        <controls:MorphIcon Kind="Delete" Size="14" />
                         <TextBlock Text="清空" FontSize="13" />
                     </StackPanel>
                 </Button>

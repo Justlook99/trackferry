@@ -7,6 +7,8 @@ import (
 	"errors"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -45,6 +47,8 @@ type player struct {
 
 	mu         sync.Mutex
 	queue      []tv.Ref
+	ranks      []float64 // where each song stood before shuffling; turning shuffle off puts them back
+	shuffled   bool
 	index      int
 	mode       string
 	drift      *bool
@@ -308,14 +312,70 @@ func (p *player) after(i int, auto bool) int {
 		return 0
 	case p.mode == "one" && auto:
 		return i
-	case p.mode == "shuffle":
-		j := rand.IntN(n - 1)
-		if j >= i {
-			j++
-		}
-		return j
+	case p.mode == "shuffle" && i+1 >= n && n > 2:
+		// shuffled for real, as on every output: at the end, shuffle again with this song first, go on to the second
+		p.arrange(i, true)
+		return 1
 	}
 	return (i + 1) % n
+}
+
+// arrange puts the queue in shuffled order, song on first, or back in the order it had; p.mu is held.
+func (p *player) arrange(on int, shuffle bool) {
+	n := len(p.queue)
+	if len(p.ranks) != n {
+		p.ranks = make([]float64, n)
+		for i := range p.ranks {
+			p.ranks[i] = float64(i)
+		}
+	}
+	order := make([]int, 0, n)
+	if shuffle {
+		rest := make([]int, 0, n)
+		for i := range n {
+			if i != on {
+				rest = append(rest, i)
+			}
+		}
+		rand.Shuffle(len(rest), func(i, j int) { rest[i], rest[j] = rest[j], rest[i] })
+		if on >= 0 && on < n {
+			order = append(order, on)
+		}
+		order = append(order, rest...)
+	} else {
+		for i := range n {
+			order = append(order, i)
+		}
+		sort.SliceStable(order, func(a, b int) bool { return p.ranks[order[a]] < p.ranks[order[b]] })
+	}
+	queue, ranks, was := make([]tv.Ref, n), make([]float64, n), p.index
+	for k, i := range order {
+		queue[k], ranks[k] = p.queue[i], p.ranks[i]
+		if i == was {
+			p.index = k
+		}
+	}
+	p.queue, p.ranks, p.shuffled, p.revision = queue, ranks, shuffle, token()
+}
+
+// rankAt is where a song put in at position at stands in the order before shuffling.
+func (p *player) rankAt(at int) float64 {
+	if len(p.ranks) != len(p.queue) || len(p.ranks) == 0 {
+		return float64(at)
+	}
+	if at >= len(p.ranks) {
+		return slices.Max(p.ranks) + 1
+	}
+	if at == 0 {
+		return slices.Min(p.ranks) - 1
+	}
+	before, after := p.ranks[at-1], p.ranks[at-1]+1
+	for _, r := range p.ranks {
+		if r > before && r < after {
+			after = r
+		}
+	}
+	return (before + after) / 2
 }
 
 // start plays song i of the queue from pos and waits until the device plays it.
@@ -380,14 +440,20 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 		}
 		p.mu.Lock()
 		p.queue, p.revision = append([]tv.Ref{}, c.Items...), token()
+		p.ranks, p.shuffled, p.index = nil, false, c.Index
 		p.mode = c.Mode
 		p.drift, p.list = c.Drift, c.List
 		p.playlistID, p.sessionMS = c.PlaylistID, c.SessionMS
 		if p.mode == "" {
 			p.mode = "loop"
 		}
+		start := c.Index
+		if p.mode == "shuffle" { // a list put on in shuffle: the song picked first, the rest shuffled for real
+			p.arrange(c.Index, true)
+			start = 0
+		}
 		p.mu.Unlock()
-		return p.start(ctx, c.Index, time.Duration(c.Position)*time.Millisecond)
+		return p.start(ctx, start, time.Duration(c.Position)*time.Millisecond)
 	case "insert":
 		if len(c.Items) != 1 {
 			return errors.New("每次只加一首")
@@ -395,6 +461,7 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 		if n == 0 {
 			p.mu.Lock()
 			p.queue, p.revision = append([]tv.Ref{}, c.Items...), token()
+			p.ranks, p.shuffled = nil, false
 			p.mu.Unlock()
 			return p.start(ctx, 0, 0)
 		}
@@ -407,7 +474,11 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 			p.mu.Unlock()
 			return errors.New("播放队列已满")
 		}
+		rank := p.rankAt(at)
 		p.queue = append(p.queue[:at], append([]tv.Ref{c.Items[0]}, p.queue[at:]...)...)
+		if len(p.ranks) == len(p.queue)-1 {
+			p.ranks = slices.Insert(p.ranks, at, rank)
+		}
 		p.revision = token()
 		p.mu.Unlock()
 		return nil
@@ -464,6 +535,9 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 		}
 		p.mu.Lock()
 		p.queue = append(p.queue[:c.Index:c.Index], p.queue[c.Index+1:]...)
+		if len(p.ranks) == len(p.queue)+1 {
+			p.ranks = slices.Delete(p.ranks, c.Index, c.Index+1)
+		}
 		if c.Index < p.index {
 			p.index--
 		}
@@ -473,6 +547,10 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 	case "mode":
 		p.mu.Lock()
 		p.mode = c.Mode
+		if c.Mode != "one" && (c.Mode == "shuffle") != p.shuffled {
+			// as on the web: single-song repeat leaves the order; shuffle shuffles for real, order and loop put it back
+			p.arrange(p.index, c.Mode == "shuffle")
+		}
 		p.mu.Unlock()
 		return nil
 	case "volume":

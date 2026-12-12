@@ -524,6 +524,10 @@ pub struct PlaylistProgress {
     #[serde(default)]
     pub position_ms: u64,
     #[serde(default)]
+    pub session_ms: Option<u64>,
+    #[serde(default)]
+    pub finished: bool,
+    #[serde(default)]
     pub updated_at_ms: u64,
 }
 

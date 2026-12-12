@@ -48,6 +48,15 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        TvOrder.keepListOrder(player)
+        player.addListener(object : Player.Listener {
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
+                    val last = old.mediaItemIndex
+                    scope.launch(Dispatchers.Main) { TvOrder.roundOver(player, last) }
+                }
+            }
+        })
         remote = TvRemote(applicationContext, player, scope) { automatic ->
             drift?.cancel()
             val nas = NasPlayback.connection
@@ -64,7 +73,7 @@ class PlaybackService : MediaSessionService() {
             else {
                 val media = tracks.map { it.mediaItem(true) }
                 player.setMediaItems(media, index, position)
-                if (listening?.ordered == true) player.setMode("order")
+                player.startMode(if (listening?.ordered == true) "order" else player.modeName())
                 remote?.setContinuation(goesOn, listening?.title.orEmpty(), listening?.playlist.orEmpty(), System.currentTimeMillis())
                 player.prepare()
                 player.play()
@@ -73,26 +82,22 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    /** Keeps random songs coming after the list for as long as it is the one on, as the browser does;
-     *  a slow or unreachable server is tried again rather than ending the music. */
+    /** A song put on alone has ListRules.FOLLOW random songs follow it, at once and only once, as on
+     *  every output (design/list-rules.json); a slow or unreachable server is tried again. */
     private suspend fun goOn(player: ExoPlayer, nas: NasConnection, first: String) {
         var fails = 0
         while (true) {
-            if (NasPlayback.connection !== nas || player.mediaItemCount == 0 || player.getMediaItemAt(0).mediaId != first) return
-            if (player.mediaItemCount - player.currentMediaItemIndex > 4 || player.mediaItemCount >= MAX_QUEUE) { delay(5_000); continue }
+            if (NasPlayback.connection !== nas || player.mediaItemCount != 1 || player.getMediaItemAt(0).mediaId != first) return
             try {
                 val more = withContext(Dispatchers.IO) { nas.drift() }
-                if (player.mediaItemCount == 0 || player.getMediaItemAt(0).mediaId != first) return
-                val had = (0 until player.mediaItemCount).mapTo(HashSet()) { mediaRef(player.getMediaItemAt(it).mediaId) }
+                if (player.mediaItemCount != 1 || player.getMediaItemAt(0).mediaId != first) return
+                val had = hashSetOf(mediaRef(first))
                 val add = more.map { it.mediaItem(true) }.filter { had.add(mediaRef(it.mediaId)) }
                 if (add.isNotEmpty()) {
                     if (player.repeatMode == Player.REPEAT_MODE_OFF) player.setMode("loop")
                     player.addMediaItems(add.take(MAX_QUEUE - player.mediaItemCount))
-                } else if (more.isEmpty() && player.repeatMode != Player.REPEAT_MODE_ONE) {
-                    player.repeatMode = Player.REPEAT_MODE_OFF
                 }
-                fails = 0
-                delay(if (add.isEmpty()) 30_000L else 1_000L) // a library smaller than the draw has nothing new
+                return
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { fails++; delay(3_000L * minOf(fails, 10)) }
         }

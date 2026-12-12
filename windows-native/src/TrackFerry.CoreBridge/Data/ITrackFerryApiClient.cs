@@ -1,4 +1,5 @@
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.CoreBridge.State;
 
 namespace TrackFerry.CoreBridge.Data;
 
@@ -51,11 +52,23 @@ public interface ITrackFerryApiClient : IDisposable
     Task<ApiActionResult> PreviewAiMusicAsync(string clue, string deviceId, AiModeConfig? draft = null, string? apiKey = null, CancellationToken ct = default);
     Task<ApiActionResult> PreviewAiVoiceAsync(AiModeConfig draft, string text, string deviceId, string? speechApiKey = null, CancellationToken ct = default);
     Task<(bool Ok, string Message, byte[]? AudioBytes, string? ContentType)> PreviewAiVoiceWithAudioAsync(AiModeConfig draft, string text, string deviceId, string? speechApiKey = null, CancellationToken ct = default);
-    Task<RemotePlaybackSnapshotModel?> GetRemotePlaybackSnapshotAsync(OutputTargetKind targetKind, string targetId, CancellationToken ct = default);
+    Task<RemotePlaybackSnapshotModel?> GetRemotePlaybackSnapshotAsync(OutputTargetKind targetKind, string targetId, int want = ListRules.Page, CancellationToken ct = default);
 
     /// <summary>让音箱跳到它队列里的某一首（对齐 Web：POST /api/devices/{id}/queue action=play）。</summary>
     Task<ApiActionResult> JumpSpeakerQueueAsync(string deviceId, RemoteQueuePick pick, CancellationToken ct = default)
         => Task.FromResult(new ApiActionResult(false, "这里不支持"));
+
+    Task<ApiActionResult> InsertRemoteAsync(OutputTarget target, TrackItem track, bool next, CancellationToken ct = default)
+        => Task.FromResult(new ApiActionResult(false, "此设备不支持远端插队"));
+
+    Task<ApiActionResult> RemoveSpeakerItemAsync(string deviceId, RemoteQueuePick? pick, CancellationToken ct = default)
+        => Task.FromResult(new ApiActionResult(false, "此设备不支持移除"));
+
+    Task<ApiActionResult> TvQueueCommandAsync(string deviceId, string action, int index, string revision, string? entry, CancellationToken ct = default)
+        => Task.FromResult(new ApiActionResult(false, "此设备不支持调整电视队列"));
+
+    Task<ApiActionResult> PauseSourceAsync(OutputTarget target, RemotePlaybackSnapshotModel snapshot, CancellationToken ct = default)
+        => Task.FromResult(new ApiActionResult(false, "未取得源设备的播放记录"));
 
     // 5. 实时流转与点歌记录
     Task<IReadOnlyList<CommandFlowRecord>> GetRecentFlowsAsync(CancellationToken ct = default);
@@ -81,6 +94,8 @@ public interface ITrackFerryApiClient : IDisposable
     Task<IReadOnlyList<ChartPlatformInfo>> GetChartPlatformsAsync(CancellationToken ct = default);
     Task<IReadOnlyList<ChartDetailInfo>> GetChartsOfPlatformAsync(string platform, CancellationToken ct = default);
     Task<IReadOnlyList<TrackItem>> GetChartTracksAsync(string platform, string chartKey, CancellationToken ct = default);
+    /// <summary>单曲开播后跟上的随机歌（GET /api/here?source=random，ListRules.Follow 首），各端同一个来源。</summary>
+    Task<IReadOnlyList<TrackItem>> GetFollowTracksAsync(CancellationToken ct = default);
     Task<ApiActionResult> SaveChartAsPlaylistAsync(string platform, string chartKey, string name = "", CancellationToken ct = default);
     Task<ApiActionResult> SetCommandNativeNoteAsync(long commandId, string note, CancellationToken ct = default);
     Task<(bool Ok, string Summary, string Detail)> ExplainVoiceIntentAsync(string spokenText, CancellationToken ct = default);
@@ -175,6 +190,20 @@ public interface ITrackFerryApiClient : IDisposable
     Task<IReadOnlyList<UserDeviceEntry>> GetMyDevicesAsync(CancellationToken ct = default);
     Task<ApiActionResult> KickMyDeviceAsync(string kind, string deviceId, CancellationToken ct = default);
     Task<IReadOnlyList<UserAccountSummary>> GetUsersAsync(CancellationToken ct = default);
+    Task<ApiActionResult> SaveAccountAsync(long userId, string login, string displayName, string? initialPassword, CancellationToken ct = default)
+        => Task.FromResult(new ApiActionResult(false, "当前连接不支持账号管理"));
+    Task<ApiActionResult> SetMemberDisabledAsync(long userId, bool disabled, CancellationToken ct = default)
+        => Task.FromResult(new ApiActionResult(false, "当前连接不支持账号管理"));
+    Task<ApiActionResult> ResetMemberPasswordAsync(long userId, string password, CancellationToken ct = default)
+        => Task.FromResult(new ApiActionResult(false, "当前连接不支持账号管理"));
+    Task<ApiActionResult> DeleteMemberAsync(long userId, CancellationToken ct = default)
+        => Task.FromResult(new ApiActionResult(false, "当前连接不支持账号管理"));
+    Task<ApiActionResult> SetMemberAlarmsAsync(long userId, IEnumerable<string> ids, CancellationToken ct = default)
+        => Task.FromResult(new ApiActionResult(false, "当前连接不支持闹钟授权"));
+    Task<ApiActionResult> SetListManagersAsync(string id, IEnumerable<long> userIds, CancellationToken ct = default)
+        => Task.FromResult(new ApiActionResult(false, "当前连接不支持歌单授权"));
+    Task<IReadOnlyList<(string Id, string Name)>> GetAssignablePlaylistsAsync(CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<(string, string)>>(Array.Empty<(string, string)>());
     Task<IReadOnlyList<UserDeviceEntry>> GetUserDevicesAsync(long userId, CancellationToken ct = default);
     Task<ApiActionResult> KickUserDeviceAsync(long userId, string kind, string deviceId, CancellationToken ct = default);
 

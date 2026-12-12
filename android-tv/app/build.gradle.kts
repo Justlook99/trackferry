@@ -21,6 +21,11 @@ val key = Properties().apply { if (keyFile.isFile) keyFile.inputStream().use(::l
 android {
     namespace = "com.trackferry.tv"
     compileSdk = 36
+    testOptions.unitTests.all {
+        val fixtures = rootProject.file("../native-core/testdata/lyrics.tsv")
+        it.systemProperty("trackferry.lyrics.fixtures", fixtures.absolutePath)
+        it.inputs.file(fixtures)
+    }
 
     defaultConfig {
         applicationId = "com.trackferry.tv"

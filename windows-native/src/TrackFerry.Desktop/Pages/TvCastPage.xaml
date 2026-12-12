@@ -21,7 +21,7 @@
         <ScrollViewer Grid.Row="1">
             <StackPanel Spacing="18" Padding="0,0,6,12">
                 <!-- Android TV 配对输入栏 -->
-                <Border CornerRadius="16" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="18,14">
+                <Border x:Name="PairPanel" CornerRadius="16" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="18,14">
                     <StackPanel Spacing="10">
                         <TextBlock Text="配对新 Android TV" FontSize="15.5" FontWeight="SemiBold" />
                         <Grid ColumnSpacing="10">

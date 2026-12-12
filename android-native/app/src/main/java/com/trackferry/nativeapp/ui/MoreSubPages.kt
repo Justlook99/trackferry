@@ -367,6 +367,9 @@ fun TVSubPage(onBack: () -> Unit) {
     val app = ctx.applicationContext as? TrackFerryApp
     val scope = rememberCoroutineScope()
     val isLive = AdminApiHelper.rememberIsLive(app)
+    val currentMe by (app?.currentMe?.collectAsState()
+        ?: remember { mutableStateOf(com.trackferry.nativeapp.model.ClientMeInfo()) })
+    val canSettings = currentMe.canSettings
 
     val tvs = remember {
         demoSeed(app) { listOf(
@@ -387,7 +390,10 @@ fun TVSubPage(onBack: () -> Unit) {
     var localCastNote by remember { mutableStateOf<String?>(null) }
 
     fun applyTvDevicesJson(root: JSONObject, onlineIds: Set<String> = emptySet()) {
-        val arr = root.optJSONArray("devices") ?: root.optJSONArray("items") ?: return
+        val arr = root.optJSONArray("tvs")
+            ?: root.optJSONArray("devices")
+            ?: root.optJSONArray("items")
+            ?: return
         val parsed = buildList {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
@@ -429,17 +435,8 @@ fun TVSubPage(onBack: () -> Unit) {
 
     LaunchedEffect(app, isLive) {
         if (!isLive) return@LaunchedEffect
-        val onlineIds = mutableSetOf<String>()
-        AdminApiHelper.requestJson(app, "GET", "/api/tv/outputs").onSuccess { outRoot ->
-            val arr = outRoot.optJSONArray("devices") ?: outRoot.optJSONArray("outputs") ?: outRoot.optJSONArray("items") ?: return@onSuccess
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                if (o.optBoolean("online", false)) {
-                    o.optString("id").takeIf { it.isNotBlank() }?.let(onlineIds::add)
-                }
-            }
-        }
-        AdminApiHelper.requestJson(app, "GET", "/api/tv/devices").onSuccess { applyTvDevicesJson(it, onlineIds) }
+        AdminApiHelper.requestJson(app, "GET", "/api/client/v1/outputs")
+            .onSuccess { applyTvDevicesJson(it) }
         AdminApiHelper.requestJson(app, "GET", "/api/cast")
             .onSuccess { applyCastDevicesJson(it) }
             .onFailure { err ->
@@ -454,7 +451,7 @@ fun TVSubPage(onBack: () -> Unit) {
             start = DesignTokens.Layout.gutterDp,
             end = DesignTokens.Layout.gutterDp,
             top = DesignTokens.Layout.trackCoverRadiusDp,
-            bottom = subPageBottomClearance,
+            bottom = subPageBottomClearance + navBarBottom(),
         ),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.gutterDp),
         modifier = Modifier
@@ -479,7 +476,7 @@ fun TVSubPage(onBack: () -> Unit) {
                     lineHeight = 38.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Box(
+                if (canSettings) Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
                         .background(palette.stone)
@@ -541,7 +538,7 @@ fun TVSubPage(onBack: () -> Unit) {
                                     fontSize = DesignTokens.TypeSize.micro,
                                 )
                             }
-                            Text(
+                            if (canSettings) Text(
                                 text = "重命名",
                                 color = palette.ink2,
                                 fontSize = DesignTokens.TypeSize.caption,
@@ -554,7 +551,7 @@ fun TVSubPage(onBack: () -> Unit) {
                                     }
                                     .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp, vertical = 6.dp),
                             )
-                            Text(
+                            if (canSettings) Text(
                                 text = "解除配对",
                                 color = palette.ink3,
                                 fontSize = DesignTokens.TypeSize.caption,
@@ -603,7 +600,7 @@ fun TVSubPage(onBack: () -> Unit) {
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier
                             .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
-                            .clickable(enabled = !scanning) {
+                            .clickable(enabled = canSettings && !scanning) {
                                 app?.haptics?.lightTick()
                                 scanning = true
                                 scope.launch {
@@ -663,6 +660,7 @@ fun TVSubPage(onBack: () -> Unit) {
                             }
                             TfSwitch(
                                 checked = dev.on,
+                                enabled = canSettings,
                                 onCheckedChange = { checked ->
                                     val i = castDevices.indexOfFirst { it.id == dev.id }
                                     if (i >= 0) {
@@ -1171,7 +1169,7 @@ fun SaySubPage(onBack: () -> Unit) {
             start = DesignTokens.Layout.gutterDp,
             end = DesignTokens.Layout.gutterDp,
             top = DesignTokens.Layout.trackCoverRadiusDp,
-            bottom = subPageBottomClearance,
+            bottom = subPageBottomClearance + navBarBottom(),
         ),
         verticalArrangement = Arrangement.spacedBy(26.dp),
         modifier = Modifier
@@ -2804,7 +2802,7 @@ fun FlowSubPage(onBack: () -> Unit) {
             start = DesignTokens.Layout.gutterDp,
             end = DesignTokens.Layout.gutterDp,
             top = DesignTokens.Layout.trackCoverRadiusDp,
-            bottom = subPageBottomClearance,
+            bottom = subPageBottomClearance + navBarBottom(),
         ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier
@@ -3867,6 +3865,7 @@ fun SettingsSubPage(
     val app = ctx.applicationContext as? TrackFerryApp
     val currentMe by (app?.currentMe?.collectAsState() ?: remember { mutableStateOf(com.trackferry.nativeapp.model.ClientMeInfo()) })
     val canSettings = currentMe.canSettings
+    LaunchedEffect(app, serverConfig.deviceToken) { app?.refreshCurrentMe() }
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var neteaseLinked by remember { mutableStateOf(false) }
@@ -4890,7 +4889,7 @@ fun SettingsSubPage(
             start = DesignTokens.Layout.gutterDp,
             end = DesignTokens.Layout.gutterDp,
             top = DesignTokens.Layout.trackCoverRadiusDp,
-            bottom = subPageBottomClearance,
+            bottom = subPageBottomClearance + navBarBottom(),
         ),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp),
         modifier = Modifier
@@ -8684,7 +8683,7 @@ fun SettingsSubPage(
         item {
             SettingActionCard(
                 title = "我的账号 · ${currentMe.displayName}",
-                says = "${if (currentMe.isAdmin) "管理员" else "家庭成员"}（${currentMe.username}）· 修改密码后你的其他设备会退出登录",
+                says = if (currentMe.role == "unknown") "等待服务端确认账号权限" else "${if (currentMe.isAdmin) "管理员" else "家庭成员"}（${currentMe.username}）· 修改密码后你的其他设备会退出登录",
                 icon = {
                     SvgPathIcon(
                         pathData = "M5 10.5h14a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5.5a2 2 0 0 1 2-2zm3 0V8a4 4 0 0 1 8 0v2.5M12 14.5v2",
@@ -8744,11 +8743,12 @@ fun SettingsSubPage(
             )
         }
 
-        if (canSettings) {
+        if (canSettings && currentMe.isAdmin && app != null && !serverConfig.isSandboxMode) {
             item {
+                var managingFamily by remember { mutableStateOf(false) }
                 SettingActionCard(
                     title = "家庭成员",
-                    says = "新增成员、重置密码、分配歌单管理者与闹钟音箱授权请在网页端「设置 → 家庭成员」操作",
+                    says = "给家人开账号，分配歌单和闹钟音箱，管理登录设备。",
                     icon = {
                         SvgPathIcon(
                             pathData = "M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19M10 8.5a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM20 19v-1.5a3.5 3.5 0 0 0-2.5-3.35",
@@ -8756,9 +8756,10 @@ fun SettingsSubPage(
                             size = DesignTokens.Layout.chipRadiusDp,
                         )
                     },
-                    actions = {},
+                    actions = { SubActionPill("管理家庭成员", accent = true) { managingFamily = true } },
                     footer = null,
                 )
+                if (managingFamily) FamilyManager(app) { managingFamily = false }
             }
         }
 
@@ -10704,7 +10705,7 @@ private fun SubMiniOrderButton(label: String, enabled: Boolean, onClick: () -> U
 }
 
 @Composable
-private fun SubPasswordField(label: String, value: String, onValueChange: (String) -> Unit) {
+internal fun SubPasswordField(label: String, value: String, onValueChange: (String) -> Unit) {
     val palette = LocalPalette.current
     Column {
         Text(label, color = palette.ink2, fontSize = DesignTokens.TypeSize.micro)

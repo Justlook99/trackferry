@@ -385,15 +385,15 @@ class ClientApiService(
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) error(extractErrorMessage(body, "获取账号信息失败：HTTP ${resp.code}"))
                 val root = JSONObject(body)
-                val userObj = root.optJSONObject("user") ?: JSONObject()
-                val canObj = root.optJSONObject("can") ?: JSONObject()
-                val role = userObj.optString("role", "admin")
+                val userObj = root.getJSONObject("user")
+                val canObj = root.getJSONObject("can")
+                val role = userObj.getString("role")
                 val isAdmin = role.equals("admin", ignoreCase = true)
                 val alarmRaw = canObj.opt("alarm_devices")
-                var allAlarms = isAdmin
+                var allAlarms = false
                 val alarmSet = mutableSetOf<String>()
                 when (alarmRaw) {
-                    is String -> allAlarms = alarmRaw == "*"
+                    is String -> allAlarms = isAdmin && alarmRaw == "*"
                     is org.json.JSONArray -> {
                         allAlarms = false
                         for (i in 0 until alarmRaw.length()) {
@@ -403,14 +403,14 @@ class ClientApiService(
                     }
                 }
                 com.trackferry.nativeapp.model.ClientMeInfo(
-                    userId = userObj.optLong("id", 1L),
-                    username = userObj.optString("username", "admin"),
-                    displayName = userObj.optString("name", "管理员").ifBlank { "管理员" },
+                    userId = userObj.optLong("id"),
+                    username = userObj.optString("username"),
+                    displayName = userObj.optString("name").ifBlank { "身份待确认" },
                     role = role,
-                    canSettings = canObj.optBoolean("settings", isAdmin),
+                    canSettings = isAdmin && canObj.optBoolean("settings"),
                     allAlarmDevices = allAlarms,
                     alarmDevices = alarmSet,
-                    manageLists = canObj.optString("manage_lists", if (isAdmin) "all" else "some"),
+                    manageLists = canObj.optString("manage_lists", "none"),
                 )
             }
         }
@@ -544,6 +544,8 @@ class ClientApiService(
         }
     }
 
+    data class FavoritePage(val tracks: List<Track>, val total: Int)
+
     suspend fun getFavorites(
         baseUrl: String,
         token: String,
@@ -551,7 +553,7 @@ class ClientApiService(
         limit: Int = 200,
         source: String? = null,
         qualityKey: String = "original",
-    ): Result<List<Track>> = withContext(Dispatchers.IO) {
+    ): Result<FavoritePage> = withContext(Dispatchers.IO) {
         runCatching {
             val sb = StringBuilder("${baseUrl.trimEnd('/')}/api/client/v1/favorites?from=$from&limit=$limit")
             if (!source.isNullOrBlank()) sb.append("&source=").append(encodeQuery(source))
@@ -559,9 +561,23 @@ class ClientApiService(
             baseClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) error(extractErrorMessage(body, "获取收藏失败：HTTP ${resp.code}"))
-                parseSearchJson(body, baseUrl, token, qualityKey)
+                val root = JSONObject(body)
+                check(root.optJSONArray("entries") != null || root.optJSONArray("tracks") != null) { "收藏清单无效" }
+                val rows = parsePlaylistEntriesJson(body, baseUrl, token, qualityKey)
+                    .map { it.first.copy(isFavorite = true) }
+                FavoritePage(rows, root.optInt("total", from + rows.size))
             }
         }
+    }
+
+    private fun checkFavoriteWrite(text: String, enabled: Boolean): Boolean {
+        val response = JSONObject(text)
+        if (response.has("targets")) {
+            val outcome = TfCoreBridge.writeOutcome(response) ?: error("未收到有效的收藏结果")
+            check(outcome.getString("error").isBlank()) { outcome.getString("error") }
+        }
+        check(response.opt("favorite") == enabled) { "服务器未确认收藏状态" }
+        return true
     }
 
     suspend fun addFavorite(
@@ -584,7 +600,7 @@ class ClientApiService(
                 .build()
             baseClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error(extractErrorMessage(resp.body?.string().orEmpty(), "添加收藏失败：HTTP ${resp.code}"))
-                true
+                checkFavoriteWrite(resp.body?.string().orEmpty(), true)
             }
         }
     }
@@ -606,7 +622,7 @@ class ClientApiService(
                 .build()
             baseClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error(extractErrorMessage(resp.body?.string().orEmpty(), "取消收藏失败：HTTP ${resp.code}"))
-                true
+                checkFavoriteWrite(resp.body?.string().orEmpty(), false)
             }
         }
     }
@@ -651,14 +667,13 @@ class ClientApiService(
         sampledMs: Long = System.currentTimeMillis(),
     ): Result<Boolean> = withContext(Dispatchers.IO) {
         runCatching {
-            val payload = JSONObject().apply {
-                if (trackId != null) put("track_id", trackId)
-                if (!onlineKey.isNullOrBlank()) put("online", onlineKey)
+            val payload = TfCoreBridge.clientPolicy("playlist_progress") {
+                put("id", trackId?.toString() ?: onlineKey.orEmpty())
                 put("position_ms", positionMs.coerceAtLeast(0L))
                 put("finished", finished)
                 put("session_ms", sessionMs.coerceAtLeast(1L))
                 put("sampled_ms", sampledMs.coerceAtLeast(1L))
-            }.toString()
+            }?.toString() ?: error("无法生成歌单进度")
             val req = authorizedBuilder(
                 "${baseUrl.trimEnd('/')}/api/client/v1/playlists/${encodePath(playlistId)}/progress",
                 token,
@@ -917,14 +932,18 @@ class ClientApiService(
             runCatching {
                 val json = buildHandoffBodyJson(payload, includeTarget = true)
                 val handoffClient = baseClient.newBuilder()
-                    .readTimeout(25, TimeUnit.SECONDS)
-                    .callTimeout(28, TimeUnit.SECONDS)
+                    .readTimeout(30, TimeUnit.SECONDS)
+                    .callTimeout(35, TimeUnit.SECONDS)
                     .build()
                 val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/client/v1/handoff", token)
                     .post(json.toRequestBody(jsonMediaType))
                     .build()
                 handoffClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) error(extractErrorMessage(resp.body?.string().orEmpty(), "接力失败：HTTP ${resp.code}"))
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) error(extractErrorMessage(body, "接力失败：HTTP ${resp.code}"))
+                    if (resp.code != 200 || JSONObject(body).optBoolean("confirmed") != true) {
+                        error("目标未确认接力，原设备继续播放")
+                    }
                     true
                 }
             }
@@ -933,6 +952,7 @@ class ClientApiService(
     private fun buildHandoffBodyJson(payload: HandoffPayload, includeTarget: Boolean): String {
         return JSONObject().apply {
             if (includeTarget) {
+                put("wait_for_confirmation", true)
                 put("target_type", payload.targetType)
                 put("target_id", payload.targetId)
             }
@@ -1672,7 +1692,7 @@ class ClientApiService(
                 artistId = "art-${abs(artist.hashCode())}",
                 album = album,
                 albumId = albumId,
-                durationMs = if (durationMs > 0L) durationMs else 180_000L,
+                durationMs = durationMs,
                 qualityLabel = qualityLabel,
                 sampleRateHz = sampleRate,
                 bitDepth = bits,

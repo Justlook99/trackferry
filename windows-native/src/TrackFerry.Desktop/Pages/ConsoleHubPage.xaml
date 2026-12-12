@@ -2,6 +2,7 @@
     x:Class="TrackFerry.Desktop.Pages.ConsoleHubPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TrackFerry.Desktop.Controls"
     Background="Transparent">
 
     <Grid>
@@ -9,8 +10,8 @@
         <ScrollViewer x:Name="MoreIndexView" Padding="32,12,32,116" VerticalScrollBarVisibility="Auto">
             <StackPanel HorizontalAlignment="Stretch" Spacing="26">
                 <StackPanel Spacing="4">
-                    <TextBlock Text="更多" FontSize="28" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
-                    <TextBlock Text="音箱接管、实时流转、语音口令与服务端完整设置" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" />
+                    <TextBlock Text="更多" FontSize="28" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                    <TextBlock Text="管理播放设备、语音口令和服务器" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" />
                 </StackPanel>
 
                 <!-- 分组 1：设备与播放（干净细线分隔，零笨重白盒边框） -->
@@ -34,8 +35,8 @@
                             </StackPanel>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                 <Ellipse x:Name="SpeakersAlertDot" Width="7" Height="7" Fill="{ThemeResource TfStoneBrush}" Visibility="Collapsed" />
-                                <TextBlock x:Name="SpeakersStateBadge" Text="3/3 在线" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
-                                <FontIcon Glyph="&#xE76C;" FontSize="11" Foreground="{ThemeResource TfInk3Brush}" />
+                                <TextBlock x:Name="SpeakersStateBadge" Text="读取中…" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
+                                <controls:MorphIcon Kind="Right" Size="11" Foreground="{ThemeResource TfInk3Brush}" />
                             </StackPanel>
                         </Grid>
                     </Button>
@@ -49,13 +50,13 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <Border Width="32" Height="32" CornerRadius="9" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
-                                <FontIcon Glyph="&#xE7F4;" FontSize="14" Foreground="{ThemeResource TfStoneBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <controls:MorphIcon Kind="Tv" Size="14" Foreground="{ThemeResource TfStoneHiBrush}" />
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                 <TextBlock Text="电视和投放" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                 <TextBlock Text="配对电视端播放，或发现局域网 DLNA / Chromecast" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                            <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="11" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
+                            <controls:MorphIcon Grid.Column="2" Kind="Right" Size="11" Foreground="{ThemeResource TfInk3Brush}" />
                         </Grid>
                     </Button>
                     <Border Height="1" Background="{ThemeResource TfLineBrush}" />
@@ -74,13 +75,13 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <Border Width="32" Height="32" CornerRadius="9" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
-                                <FontIcon Glyph="&#xE720;" FontSize="14" Foreground="{ThemeResource TfStoneBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <controls:MorphIcon Kind="Mic" Size="14" Foreground="{ThemeResource TfStoneHiBrush}" />
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                 <TextBlock Text="怎么说" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                 <TextBlock Text="按你的曲库拼口令、当场测试解析、查看声波打断规则" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                            <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="11" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
+                            <controls:MorphIcon Grid.Column="2" Kind="Right" Size="11" Foreground="{ThemeResource TfInk3Brush}" />
                         </Grid>
                     </Button>
                     <Border Height="1" Background="{ThemeResource TfLineBrush}" />
@@ -93,13 +94,13 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <Border Width="32" Height="32" CornerRadius="9" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
-                                <FontIcon Glyph="&#xE9D9;" FontSize="14" Foreground="{ThemeResource TfStoneBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <controls:MorphIcon Kind="Handoff" Size="14" Foreground="{ThemeResource TfStoneHiBrush}" />
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                 <TextBlock Text="流转" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                 <TextBlock x:Name="FlowSummaryText" Text="查看听到、查库、接管与出声每一步耗时" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                            <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="11" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
+                            <controls:MorphIcon Grid.Column="2" Kind="Right" Size="11" Foreground="{ThemeResource TfInk3Brush}" />
                         </Grid>
                     </Button>
                     <Border Height="1" Background="{ThemeResource TfLineBrush}" />
@@ -118,13 +119,13 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <Border Width="32" Height="32" CornerRadius="9" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
-                                <FontIcon Glyph="&#xE713;" FontSize="14" Foreground="{ThemeResource TfStoneBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <controls:MorphIcon Kind="Settings" Size="14" Foreground="{ThemeResource TfStoneHiBrush}" />
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                 <TextBlock Text="设置" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                 <TextBlock Text="音频输出、曲库来源、小爱账号、找歌与设备安全" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                            <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="11" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
+                            <controls:MorphIcon Grid.Column="2" Kind="Right" Size="11" Foreground="{ThemeResource TfInk3Brush}" />
                         </Grid>
                     </Button>
                     <Border Height="1" Background="{ThemeResource TfLineBrush}" />
@@ -137,13 +138,13 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <Border Width="32" Height="32" CornerRadius="9" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
-                                <FontIcon Glyph="&#xEB52;" FontSize="14" Foreground="{ThemeResource TfHeartBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <controls:MorphIcon Kind="Favorite" Size="14" Foreground="{ThemeResource TfHeartBrush}" />
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                 <TextBlock Text="同路人" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                 <TextBlock Text="心意榜、光荣墙、专属登船证与上船方式" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                            <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="11" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
+                            <controls:MorphIcon Grid.Column="2" Kind="Right" Size="11" Foreground="{ThemeResource TfInk3Brush}" />
                         </Grid>
                     </Button>
                     <Border Height="1" Background="{ThemeResource TfLineBrush}" />
@@ -156,13 +157,13 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <Border Width="32" Height="32" CornerRadius="9" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
-                                <FontIcon Glyph="&#xE774;" FontSize="14" Foreground="{ThemeResource TfStoneBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <controls:MorphIcon Kind="Connect" Size="14" Foreground="{ThemeResource TfStoneHiBrush}" />
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                 <TextBlock Text="连接服务器" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                 <TextBlock x:Name="ConnectionSummaryText" Text="配置 TrackFerry 服务端地址或切换沙盒模式" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                            <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="11" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
+                            <controls:MorphIcon Grid.Column="2" Kind="Right" Size="11" Foreground="{ThemeResource TfInk3Brush}" />
                         </Grid>
                     </Button>
                     <Border Height="1" Background="{ThemeResource TfLineBrush}" />
@@ -174,13 +175,13 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <Border Width="32" Height="32" CornerRadius="9" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
-                                <FontIcon Glyph="&#xE9D9;" FontSize="14" Foreground="{ThemeResource TfStoneBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <controls:MorphIcon Kind="Notes" Size="14" Foreground="{ThemeResource TfStoneHiBrush}" />
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                 <TextBlock Text="诊断日志" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                 <TextBlock Text="闪退、播放和网络报错都记在这台电脑上，出问题时导出文件发给开发者" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                            <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="11" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
+                            <controls:MorphIcon Grid.Column="2" Kind="Right" Size="11" Foreground="{ThemeResource TfInk3Brush}" />
                         </Grid>
                     </Button>
                     <Border Height="1" Background="{ThemeResource TfLineBrush}" />
@@ -200,7 +201,7 @@
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                     <Button Style="{StaticResource TfIconButtonStyle}" Click="OnBackToMoreClick" Padding="8,6">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE72B;" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
+                            <controls:MorphIcon Kind="Back" Size="12" />
                             <TextBlock Text="更多" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" />
                         </StackPanel>
                     </Button>

@@ -337,6 +337,9 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 		case <-track.Restarted:
 			if length > 0 && at() < length*8/10 {
 				track.Restarted = nil // it went back to the beginning; the song is not over
+				if track.Release != nil {
+					track.Release()
+				}
 				play(0, e.now().Add(startLag))
 				continue
 			}

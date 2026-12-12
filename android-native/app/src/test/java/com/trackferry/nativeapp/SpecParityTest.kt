@@ -28,6 +28,7 @@ import com.trackferry.nativeapp.model.PerformanceTier
 import com.trackferry.nativeapp.model.PlaybackSnapshot
 import com.trackferry.nativeapp.model.SandboxSimulationState
 import com.trackferry.nativeapp.ui.FloatingLiquidDock
+import com.trackferry.nativeapp.ui.FamilyDialog
 import com.trackferry.nativeapp.ui.HomeScreen
 import com.trackferry.nativeapp.ui.LibraryScreen
 import com.trackferry.nativeapp.ui.MoreHomeContent
@@ -77,6 +78,20 @@ class SpecParityTest {
         "padLeft" to 1f,
         "padRight" to 1f,
     )
+
+    @Test
+    fun familyPanelUsesSharedSpacingAndRadius() {
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Night) {
+                FamilyDialog({}) { androidx.compose.material3.Text("家庭成员") }
+            }
+        }
+        val panel = rule.onNodeWithTag("family.manager", useUnmergedTree = true).assertIsDisplayed()
+        val attributes = panel.fetchSemanticsNode().config
+        assertTrue(attributes.getOrNull(SpecRadius) == DesignTokens.Layout.nowBarRadiusDp.value)
+        assertTrue(attributes.getOrNull(SpecPadLeft) == DesignTokens.Layout.gutterDp.value)
+        assertTrue(attributes.getOrNull(SpecPadRight) == DesignTokens.Layout.gutterDp.value)
+    }
 
     @Test
     fun updateDialogUsesTheSharedPanelRadius() {

@@ -37,7 +37,7 @@ public sealed partial class PlaylistSheetControl : UserControl
         InitializeComponent();
         var shadow = new ThemeShadow();
         SheetCard.Shadow = shadow;
-        SheetCard.Translation = new Vector3(0, 0, 56);
+        SheetCard.Translation = new Vector3(0, 0, 16);
     }
 
     public async Task OpenAddToAsync(TrackItem track)
@@ -206,13 +206,14 @@ public sealed partial class PlaylistSheetControl : UserControl
         var newRow = new Grid { ColumnSpacing = 12, Padding = new Thickness(12, 10, 12, 10) };
         newRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         newRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var addIcon = new MorphIcon { Kind = IconKind.Add, Size = 15, Foreground = new SolidColorBrush(p.Bg) };
         newRow.Children.Add(new Border
         {
             Width = 40,
             Height = 40,
             CornerRadius = new CornerRadius(10),
             Background = new SolidColorBrush(p.Stone),
-            Child = new FontIcon { Glyph = "\uE710", FontSize = 15, Foreground = new SolidColorBrush(p.Bg) }
+            Child = addIcon
         });
         var newMeta = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
         newMeta.Children.Add(new TextBlock { Text = "新建歌单", FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(p.Ink) });
@@ -228,8 +229,8 @@ public sealed partial class PlaylistSheetControl : UserControl
             BorderThickness = new Thickness(1),
             Child = newRow
         };
-        newCard.PointerEntered += (_, _) => newCard.BorderBrush = new SolidColorBrush(p.Stone);
-        newCard.PointerExited += (_, _) => newCard.BorderBrush = new SolidColorBrush(p.Line);
+        newCard.PointerEntered += (_, _) => { addIcon.SetActive(true); newCard.BorderBrush = new SolidColorBrush(p.Stone); };
+        newCard.PointerExited += (_, _) => { addIcon.SetActive(false); newCard.BorderBrush = new SolidColorBrush(p.Line); };
         newCard.Tapped += (_, _) =>
         {
             _newListDestId = _filterSource == "all" ? "local" : _filterSource;
@@ -351,7 +352,7 @@ public sealed partial class PlaylistSheetControl : UserControl
             {
                 await _services.ActiveRepository.AddTrackToPlaylistAsync(playlist.Id, track.Id);
             }
-            _services.MainWindow?.ShowToast(res.Ok ? $"已加入「{playlist.Name}」歌单" : res.Message);
+            _services.MainWindow?.ShowToast(res.Message);
         }
         PlaylistsMutated?.Invoke(this, EventArgs.Empty);
     }

@@ -2,6 +2,7 @@
     x:Class="TrackFerry.Desktop.Controls.CommentsDrawerControl"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TrackFerry.Desktop.Controls"
     Visibility="Collapsed">
 
     <Grid>
@@ -18,7 +19,7 @@
             HorizontalAlignment="Right"
             VerticalAlignment="Stretch"
             Margin="16,46,14,14"
-            CornerRadius="26"
+            CornerRadius="14"
             Background="{ThemeResource TfSheetSolidBrush}"
             BorderBrush="{ThemeResource TfLineBrush}"
             BorderThickness="1"
@@ -52,7 +53,7 @@
                         BorderBrush="{ThemeResource TfLineBrush}"
                         BorderThickness="1"
                         ToolTipService.ToolTip="关闭 (Esc)">
-                        <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="{ThemeResource TfInkBrush}" />
+                        <controls:MorphIcon Kind="Close" Size="12" Foreground="{ThemeResource TfInkBrush}" />
                     </Button>
                 </Grid>
 

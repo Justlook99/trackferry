@@ -3,6 +3,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using TrackFerry.CoreBridge.State;
 using TrackFerry.Desktop.Services;
 using Windows.Graphics;
 using WinRT.Interop;
@@ -15,7 +16,7 @@ namespace TrackFerry.Desktop.SystemIntegration;
 /// </summary>
 public sealed class TrayMenuWindow : Window
 {
-    public sealed record Item(string Glyph, string Label, string? Hint, bool Checked, Action Invoke);
+    public sealed record Item(Controls.IconKind Icon, string Label, string? Hint, bool Checked, Action Invoke);
 
     private const double MenuWidth = 268;
     private const double HeaderHeight = 64;
@@ -28,6 +29,7 @@ public sealed class TrayMenuWindow : Window
     private readonly IntPtr _hwnd;
     private readonly AppWindow _appWindow;
     private bool _shown;
+    private Controls.MorphIcon? _playIcon;
 
     public TrayMenuWindow()
     {
@@ -51,11 +53,13 @@ public sealed class TrayMenuWindow : Window
         {
             if (e.WindowActivationState == WindowActivationState.Deactivated && _shown) Hide();
         };
+        Closed += (_, _) => DetachPlayback();
     }
 
     /// <summary>在鼠标位置弹出（贴着任务栏往上展开），内容每次按当前状态重建。</summary>
     public void ShowAt(int cursorX, int cursorY, IReadOnlyList<Item?> items)
     {
+        DetachPlayback();
         var p = _services.ThemeManager.CurrentPalette;
         var root = new Grid
         {
@@ -104,12 +108,33 @@ public sealed class TrayMenuWindow : Window
         Activate();
         Win32Interop.SetForegroundWindow(_hwnd);
         _shown = true;
+        _services.PlaybackStore.PropertyChanged += OnPlaybackChanged;
+        _playIcon?.SetActive(_services.PlaybackStore.IsPlaying);
     }
 
     public void Hide()
     {
-        _shown = false;
+        DetachPlayback();
         _appWindow.Hide();
+    }
+
+    private void DetachPlayback()
+    {
+        _shown = false;
+        _services.PlaybackStore.PropertyChanged -= OnPlaybackChanged;
+        _playIcon = null;
+    }
+
+    private void OnPlaybackChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName is not (nameof(PlaybackStore.IsPlaying) or nameof(PlaybackStore.CurrentTrack) or nameof(PlaybackStore.ActiveOutputTarget))) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_shown || _playIcon == null) return;
+            _playIcon.SetActive(_services.PlaybackStore.IsPlaying);
+            if (args.PropertyName != nameof(PlaybackStore.IsPlaying) && Content is Grid { Children: [StackPanel stack] })
+                stack.Children[0] = BuildHeader(_services.ThemeManager.CurrentPalette);
+        });
     }
 
     private FrameworkElement BuildHeader(Design.TrackFerryPalette p)
@@ -165,52 +190,34 @@ public sealed class TrayMenuWindow : Window
             Height = TransportHeight,
             Padding = new Thickness(0, 2, 0, 6)
         };
-        row.Children.Add(RoundButton(p, new FontIcon { Glyph = "", FontSize = 14, Foreground = new SolidColorBrush(p.Ink) }, false, "上一首  Ctrl+Alt+←", () => _ = store.PreviousAsync()));
-        row.Children.Add(RoundButton(p, new Controls.PlayGlyph { IsPlaying = store.IsPlaying, Size = 12, Foreground = new SolidColorBrush(OnStone(p)) }, true,
-            store.IsPlaying ? "暂停  Ctrl+Alt+空格" : "播放  Ctrl+Alt+空格", () => _ = store.TogglePlayPauseAsync()));
-        row.Children.Add(RoundButton(p, new FontIcon { Glyph = "", FontSize = 14, Foreground = new SolidColorBrush(p.Ink) }, false, "下一首  Ctrl+Alt+→", () => _ = store.NextAsync()));
+        _playIcon = new Controls.MorphIcon { Kind = Controls.IconKind.Playback, Active = store.IsPlaying, Size = 14 };
+        row.Children.Add(RoundButton(new Controls.MorphIcon { Kind = Controls.IconKind.Previous, Size = 14, Foreground = new SolidColorBrush(p.Ink) }, "上一首", "Ctrl+Alt+←", () => _ = store.PreviousAsync()));
+        row.Children.Add(RoundButton(_playIcon, store.IsPlaying ? "暂停" : "播放", "Ctrl+Alt+空格", () => _ = store.TogglePlayPauseAsync()));
+        row.Children.Add(RoundButton(new Controls.MorphIcon { Kind = Controls.IconKind.Next, Size = 14, Foreground = new SolidColorBrush(p.Ink) }, "下一首", "Ctrl+Alt+→", () => _ = store.NextAsync()));
         return row;
     }
 
-    private static global::Windows.UI.Color OnStone(Design.TrackFerryPalette p) => p.IsDark ? p.Bg : Microsoft.UI.Colors.White;
+    private bool HasShortcut(string shortcut) => _services.GlobalHotkeysEnabled &&
+        _services.Hotkeys is { } hotkeys && !hotkeys.Conflicts.Contains(shortcut);
 
-    private Border RoundButton(Design.TrackFerryPalette p, UIElement glyph, bool primary, string tip, Action click)
+    private Button RoundButton(Controls.MorphIcon glyph, string name, string shortcut, Action click)
     {
-        var idle = primary ? new SolidColorBrush(p.Stone) : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        var hover = primary
-            ? new SolidColorBrush(p.Stone) { Opacity = 0.86 }
-            : new SolidColorBrush(global::Windows.UI.Color.FromArgb(p.IsDark ? (byte)30 : (byte)16, p.Ink.R, p.Ink.G, p.Ink.B));
-        var b = new Border
+        var style = glyph.Kind == Controls.IconKind.Playback ? "TfPlayButtonStyle" : "TfIconButtonStyle";
+        var button = new Button
         {
+            Style = (Style)Application.Current.Resources[style],
             Width = 38,
             Height = 38,
             CornerRadius = new CornerRadius(19),
-            Background = idle,
-            Child = glyph
+            Padding = new Thickness(0),
+            Content = glyph
         };
-        if (glyph is FrameworkElement fe)
-        {
-            fe.HorizontalAlignment = HorizontalAlignment.Center;
-            fe.VerticalAlignment = VerticalAlignment.Center;
-        }
-        ToolTipService.SetToolTip(b, tip);
-        b.PointerEntered += (_, _) => b.Background = hover;
-        b.PointerExited += (_, _) => b.Background = idle;
-        // 切歌、暂停后菜单不收起，方便连按
-        b.Tapped += (_, _) =>
-        {
-            click();
-            _ = RefreshTransportSoonAsync(b, p, primary);
-        };
-        return b;
-    }
-
-    private async Task RefreshTransportSoonAsync(Border b, Design.TrackFerryPalette p, bool primary)
-    {
-        await Task.Delay(250);
-        if (!_shown || Content is not Grid { Children: [StackPanel stack] }) return;
-        stack.Children[0] = BuildHeader(p);
-        if (primary && b.Child is Controls.PlayGlyph g) g.IsPlaying = _services.PlaybackStore.IsPlaying;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
+        var showShortcut = HasShortcut(shortcut);
+        if (showShortcut) Microsoft.UI.Xaml.Automation.AutomationProperties.SetAcceleratorKey(button, shortcut);
+        ToolTipService.SetToolTip(button, showShortcut ? $"{name} ({shortcut})" : name);
+        button.Click += (_, _) => click();
+        return button;
     }
 
     private FrameworkElement BuildItem(Item item, Design.TrackFerryPalette p)
@@ -228,13 +235,15 @@ public sealed class TrayMenuWindow : Window
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        g.Children.Add(new FontIcon
+        var icon = new Controls.MorphIcon
         {
-            Glyph = item.Glyph,
-            FontSize = 14,
+            Kind = item.Icon,
+            Size = 14,
+            Active = item.Checked,
             Foreground = new SolidColorBrush(item.Checked ? p.Stone : p.Ink2),
             VerticalAlignment = VerticalAlignment.Center
-        });
+        };
+        g.Children.Add(icon);
         var label = new TextBlock
         {
             Text = item.Label,
@@ -247,7 +256,7 @@ public sealed class TrayMenuWindow : Window
         g.Children.Add(label);
         FrameworkElement? right = item.Checked
             ? new FontIcon { Glyph = "", FontSize = 12, Foreground = new SolidColorBrush(p.Stone) }
-            : item.Hint is { Length: > 0 } hint
+            : item.Hint is { Length: > 0 } hint && HasShortcut(hint)
                 ? new TextBlock { Text = hint, FontSize = 11.5, Foreground = new SolidColorBrush(p.Ink3) }
                 : null;
         if (right is not null)
@@ -256,8 +265,9 @@ public sealed class TrayMenuWindow : Window
             Grid.SetColumn(right, 2);
             g.Children.Add(right);
         }
-        g.PointerEntered += (_, _) => g.Background = hover;
-        g.PointerExited += (_, _) => g.Background = clear;
+        var toggle = item.Icon is Controls.IconKind.Lock or Controls.IconKind.Lyrics;
+        g.PointerEntered += (_, _) => { g.Background = hover; if (!toggle) icon.SetActive(true); };
+        g.PointerExited += (_, _) => { g.Background = clear; if (!toggle) icon.SetActive(false); };
         g.Tapped += (_, _) =>
         {
             Hide();

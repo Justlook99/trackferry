@@ -3,6 +3,7 @@ package com.trackferry.nativeapp.core
 import org.json.JSONArray
 import org.json.JSONObject
 import android.util.Log
+import java.nio.ByteBuffer
 import com.trackferry.nativeapp.model.LyricLine
 import com.trackferry.nativeapp.model.LyricWord
 
@@ -30,7 +31,15 @@ object TfCoreBridge {
 
     val isNativeAvailable: Boolean get() = nativeLoaded
     val hasCompatiblePolicyContract: Boolean
-        get() = (clientPolicy("contract") {} as? Number)?.toInt() == 2
+        get() = (clientPolicy("contract") {} as? Number)?.toInt() == 3 && guarded("dsp_contract") {
+            val handle = nativeDspOpen(48000, 2)
+            if (handle == 0L) return@guarded false
+            try {
+                nativeDspProcess(handle, ByteBuffer.allocateDirect(4), 4, null, FloatArray(7))
+            } finally {
+                nativeDspClose(handle)
+            }
+        } == true
     internal val isJvmTest: Boolean
         get() = System.getProperty("java.vm.name") != "Dalvik" &&
             System.getProperty("trackferry.test.jvm") == "true"
@@ -61,7 +70,7 @@ object TfCoreBridge {
         nativeQueueRule(action, count, current, mode, argument, flags, seed)
     }
 
-    internal data class QueueChange(val current: Int, val position: Int, val appended: List<Int>)
+    internal data class QueueChange(val current: Int, val position: Int, val appended: List<Int>, val order: List<Int> = emptyList())
 
     internal fun openClientQueue(): Long = guarded("open_client_queue") { nativeClientQueueOpen() } ?: 0
 
@@ -69,14 +78,20 @@ object TfCoreBridge {
         if (handle != 0L) guarded("close_client_queue") { nativeClientQueueClose(handle) }
     }
 
+    internal fun queueEnvelope(handle: Long, command: JSONObject) = guarded("client_queue") {
+        JSONObject(nativeClientQueueCall(handle, command.toString()))
+    }
+
     internal fun clientQueueCall(handle: Long, op: String, args: JSONObject.() -> Unit): QueueChange? = guarded("client_queue") {
         val command = JSONObject().put("op", op).apply(args)
-        val response = JSONObject(nativeClientQueueCall(handle, command.toString()))
+        val response = requireNotNull(queueEnvelope(handle, command))
         check(response.getBoolean("ok")) { response.optString("error") }
         val data = response.getJSONObject("data")
         val appended = data.optJSONArray("appended")
+        val order = data.optJSONArray("order")
         QueueChange(data.getInt("current"), data.getInt("position"),
-            appended?.let { List(it.length(), it::getInt) }.orEmpty())
+            appended?.let { List(it.length(), it::getInt) }.orEmpty(),
+            order?.let { List(it.length(), it::getInt) }.orEmpty())
     }
 
     internal fun clientPolicy(op: String, args: JSONObject.() -> Unit): Any? = guarded("client_policy") {
@@ -84,8 +99,18 @@ object TfCoreBridge {
         policyResult(command)
     }
 
+    internal fun writeOutcome(response: JSONObject, expected: List<String>? = null): JSONObject? =
+        clientPolicy("write_outcome") {
+            put("targets", response.getJSONArray("targets"))
+            if (expected != null) put("expected", JSONArray(expected))
+        } as? JSONObject
+
+    internal fun policyEnvelope(command: JSONObject) = guarded("client_policy") {
+        JSONObject(nativeClientPolicy(command.toString()))
+    }
+
     internal fun policyResult(command: JSONObject): Any? = guarded("client_policy") {
-        val response = JSONObject(nativeClientPolicy(command.toString()))
+        val response = requireNotNull(policyEnvelope(command))
         check(response.getBoolean("ok")) { response.optString("error") }
         response.get("data")
     }
@@ -211,6 +236,15 @@ object TfCoreBridge {
     private external fun nativeClientQueueCall(handle: Long, command: String): String
     private external fun nativeLyricsParse(command: String): String
     private external fun nativeClientPolicy(command: String): String
+    internal fun openDsp(rate: Int, channels: Int) = guarded("dsp_open") { nativeDspOpen(rate, channels) } ?: 0L
+    internal fun closeDsp(handle: Long) = guarded("dsp_close") { nativeDspClose(handle) }
+    internal fun processDsp(handle: Long, pcm: ByteBuffer, length: Int, settings: FloatArray?, stats: FloatArray) =
+        !pcm.isReadOnly && pcm.isDirect && pcm.position() == 0 && length <= pcm.limit() &&
+            guarded("dsp_process") { nativeDspProcess(handle, pcm, length, settings, stats) } == true
+
+    private external fun nativeDspOpen(rate: Int, channels: Int): Long
+    private external fun nativeDspClose(handle: Long)
+    private external fun nativeDspProcess(handle: Long, pcm: ByteBuffer, length: Int, settings: FloatArray?, stats: FloatArray): Boolean
 
     @JvmStatic
     private external fun nativeQueueRule(

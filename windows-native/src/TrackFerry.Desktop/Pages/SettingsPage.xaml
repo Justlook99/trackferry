@@ -2,6 +2,7 @@
     x:Class="TrackFerry.Desktop.Pages.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TrackFerry.Desktop.Controls"
     Background="Transparent">
 
     <ScrollViewer x:Name="SettingsScroll" Padding="32,8,32,116" VerticalScrollBarVisibility="Auto">
@@ -260,7 +261,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE8B7;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon Kind="Folder" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="音乐文件夹" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="打开后扫描挂进来的音乐文件夹，读标签、封面和歌词" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
@@ -305,7 +306,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE8CB;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon Kind="Sequential" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="来源顺序" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="同一首歌几处都有时只显示一份，放排在前面的；它连不上就换下一份" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
@@ -333,7 +334,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xEB51;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon Kind="Favorite" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="收藏和歌单" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="新歌单默认建在哪；收藏两边都会记" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
@@ -365,7 +366,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE8D6;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon Kind="Home" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="音质" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock x:Name="QualitySummarySays" Text="网页原文件 · 线上要最高" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
@@ -471,7 +472,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE8D2;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon Kind="Lyrics" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="桌面歌词" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="透明悬浮窗、鼠标穿透与歌词字号" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
@@ -535,7 +536,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE774;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon Kind="Connect" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="音箱取歌地址" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="音箱靠这个地址拿音频。没设好时，音箱会答应了却一直不出声" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
@@ -569,7 +570,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE720;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon Kind="Mic" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="听歌识别" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="多久问一次小米音箱听到了什么。说“小爱同学，放晴天”靠的就是它" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
@@ -706,7 +707,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE8EE;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon Kind="Repeat" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="连续播放" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="放完接着放什么，音箱、本机、电视和投放都一样" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
@@ -898,7 +899,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE896;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon Kind="Download" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="转存" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="把音乐服务器上的歌存进自己的曲库" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
@@ -990,7 +991,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE8BD;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon Kind="Comments" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="歌曲热评" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="播放页在歌词旁边轮播网易云的热评" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
@@ -1037,7 +1038,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xEDA2;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon Kind="Storage" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="缓存与空间" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="线上听过的歌、转码的文件、线上封面、曲库小封面、数据库" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
@@ -1141,7 +1142,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE7F4;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon Kind="Monitor" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="这台设备" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="每台设备各有名字与外观。往音箱送歌时会写上是哪台设备点的" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
@@ -1224,7 +1225,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE80F;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon Kind="House" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="Home Assistant" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="把音箱正在放的歌、歌词、封面和点歌口令实时给它，也能控制音箱" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
@@ -1366,7 +1367,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE756;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon Kind="Notes" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="运行日志与诊断" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="查看服务端实时脱敏日志，导出真实诊断包（不含凭据与 Subsonic 地址）" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
@@ -1420,7 +1421,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE74E;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon Kind="Backup" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="备份与恢复" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="导出或导入设置、音箱、Subsonic 与闹钟配置" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
@@ -1454,7 +1455,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE72E;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon Kind="Lock" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="管理密码" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="修改后其他浏览器会退出登录" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
@@ -1510,7 +1511,7 @@
                             <TextBlock x:Name="NativeUpdateCheckTime" VerticalAlignment="Center" FontSize="12" Margin="0,0,6,0" Foreground="{ThemeResource TfInk3Brush}" />
                             <Button Style="{StaticResource TfIconButtonStyle}" Click="OnCheckUpdateClick" Padding="11,6" Foreground="{ThemeResource TfInk2Brush}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE72C;" FontSize="12" />
+                                    <controls:MorphIcon Kind="Refresh" Size="12" />
                                     <TextBlock Text="检查更新" FontSize="12.5" />
                                 </StackPanel>
                             </Button>
@@ -1572,13 +1573,13 @@
                     <StackPanel Orientation="Horizontal" Spacing="4" Margin="-10,0,0,0">
                         <Button Style="{StaticResource TfIconButtonStyle}" x:Name="NativeUpdateNotesButton" Visibility="Collapsed" Click="OnNativeUpdateNotesClick" Padding="10,6" Foreground="{ThemeResource TfStoneBrush}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon Glyph="&#xE7C3;" FontSize="12" />
+                                <controls:MorphIcon Kind="Notes" Size="12" />
                                 <TextBlock Text="看看新版本有什么" FontSize="12.5" FontWeight="SemiBold" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" x:Name="NativeUpdateLogsButton" Visibility="Collapsed" Click="OnNativeUpdateLogsClick" Padding="10,6" Foreground="{ThemeResource TfInk2Brush}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon Glyph="&#xE9D9;" FontSize="12" />
+                                <controls:MorphIcon Kind="Home" Size="12" />
                                 <TextBlock Text="查看运行日志" FontSize="12.5" />
                             </StackPanel>
                         </Button>

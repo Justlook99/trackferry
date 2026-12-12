@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"trackferry/internal/library"
+	"trackferry/internal/listrules"
 	"trackferry/internal/lists"
 	"trackferry/internal/observe"
 	"trackferry/internal/online"
@@ -239,13 +240,6 @@ func (s *Server) playSongs(w http.ResponseWriter, r *http.Request, d store.Devic
 	answer(run, nil)
 }
 
-// afterRandom is how many songs of the library at random follow songs that were not picked as a
-// whole: a single one or the few that happened to be shown. The same on every output.
-const afterRandom = 500
-
-// fullList is how many random songs the browser and the television draw at a time to go on with.
-const fullList = 100
-
 // following draws what follows songs that were not picked as a whole, as the settings say.
 func (s *Server) following(n int) []int64 {
 	return takeover.Following(context.Background(), s.Store, s.Library, n)
@@ -254,7 +248,7 @@ func (s *Server) following(n int) []int64 {
 // withRandom has random songs follow one, as the settings say.
 func (s *Server) withRandom(first int64) []int64 {
 	ids := []int64{first}
-	for _, id := range s.following(afterRandom) {
+	for _, id := range s.following(listrules.Follow) {
 		if id != first {
 			ids = append(ids, id)
 		}

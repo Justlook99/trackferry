@@ -552,9 +552,50 @@ func TestClientMusicEndpointsAndOutputsHandoff(t *testing.T) {
 
 	// TV 接力：让一台模拟电视先上报心跳上线，再发起 handoff
 	s.Remote.Sync("tv-demo-1", tv.Heartbeat{Epoch: "e1", Sequence: 1, Playback: tv.Playback{Phase: "idle"}})
+	if rec := clientCall(h, http.MethodGet, clientAPI+"/outputs/tv-demo-1/snapshot", tok, "", nil, ""); rec.Code != http.StatusOK {
+		t.Fatalf("client tv snapshot = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := clientCall(h, http.MethodPost, clientAPI+"/outputs/tv-demo-1/commands", tok, `{"action":"pause"}`, nil, ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("client tv command = %d: %s", rec.Code, rec.Body.String())
+	}
 	handoffRec := clientCall(h, http.MethodPost, clientAPI+"/handoff", tok, `{"target_type":"tv","target_id":"tv-demo-1","track_ids":[1],"index":0,"position_ms":12000}`, nil, "")
 	if handoffRec.Code != http.StatusAccepted {
 		t.Fatalf("tv handoff = %d: %s", handoffRec.Code, handoffRec.Body.String())
+	}
+	if rec := clientCall(h, http.MethodPost, clientAPI+"/handoff", tok,
+		`{"target_type":"tv","target_id":"tv-demo-1","items":[{"id":-1,"online":"demo:1"}],"index":0}`,
+		nil, ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("negative handoff id = %d: %s", rec.Code, rec.Body.String())
+	}
+	for index, state := range []string{"failed", "done"} {
+		device := "confirmation-" + state
+		s.Remote.Sync(device, tv.Heartbeat{Epoch: "test", Sequence: 1})
+		completed := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			completed <- clientCall(h, http.MethodPost, clientAPI+"/handoff", tok, `{"target_type":"tv","target_id":"`+device+`","track_ids":[1],"wait_for_confirmation":true}`, nil, "")
+		}()
+		deadline := time.Now().Add(3 * time.Second)
+		for sequence := int64(2); ; sequence++ {
+			update := s.Remote.Sync(device, tv.Heartbeat{Epoch: "test", Sequence: sequence})
+			if update.Command != nil {
+				select {
+				case <-completed:
+					t.Fatal("接力在设备确认之前就返回")
+				default:
+				}
+				s.Remote.Sync(device, tv.Heartbeat{Epoch: "test", Sequence: sequence + 1, Result: &tv.Result{ID: update.Command.ID, State: state}})
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("未收到接力命令")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		record := <-completed
+		var result struct{ Confirmed bool }
+		if json.Unmarshal(record.Body.Bytes(), &result) != nil || record.Code != []int{409, 200}[index] || result.Confirmed != (state == "done") {
+			t.Fatalf("接力结果 %s = %d %s", state, record.Code, record.Body.String())
+		}
 	}
 
 	// 已授权设备令牌可直接访问 /api/* 管理接口，登出吊销后立刻失效

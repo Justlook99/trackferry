@@ -513,6 +513,7 @@ public sealed partial class PartnersPage : Page
     {
         var open = JoinTicketPanel.Visibility != Visibility.Visible;
         JoinTicketPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        JoinIcon.SetActive(open);
         JoinToggleText.Text = open ? "收起" : "上船";
     }
 

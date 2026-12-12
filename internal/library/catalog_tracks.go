@@ -9,18 +9,14 @@ import (
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 
+	"trackferry/internal/listrules"
 	"trackferry/internal/store"
 )
 
-// trackPageSize is a page of 「全部歌曲」 on a wide screen; a phone asks for fewer.
-const trackPageSize = 50
-
-// TrackPageSize keeps a requested page size sane: 0 or less means the default.
-func TrackPageSize(size int) int {
-	if size <= 0 {
-		return trackPageSize
-	}
-	return min(max(size, 10), 100)
+// TrackPageSize is a page of 「全部歌曲」: the same on every screen (design/list-rules.json), whatever
+// a client asks for.
+func TrackPageSize(int) int {
+	return listrules.LibraryPage
 }
 
 // trackOrder holds positions in index.rows, not copies: a library of tens of thousands of

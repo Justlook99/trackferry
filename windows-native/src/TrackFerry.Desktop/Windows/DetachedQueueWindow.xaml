@@ -33,7 +33,7 @@
                 BorderBrush="{ThemeResource TfLineBrush}"
                 BorderThickness="1"
                 ToolTipService.ToolTip="副窗置顶">
-                <FontIcon Glyph="&#xE718;" FontSize="13" />
+                <controls:MorphIcon x:Name="QueuePinIcon" Kind="Pin" Size="13" Active="False" />
             </ToggleButton>
         </Grid>
 
@@ -80,14 +80,14 @@
             <Grid>
                 <TextBlock x:Name="FooterTimeText" Text="00:00 / 00:00" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" HorizontalAlignment="Left" />
                 <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
-                    <Button Style="{StaticResource TfIconButtonStyle}" Click="OnPrevClick" Padding="7">
-                        <FontIcon Glyph="&#xE892;" FontSize="14" Foreground="{ThemeResource TfInkBrush}" />
+                    <Button Style="{StaticResource TfIconButtonStyle}" Click="OnPrevClick" ToolTipService.ToolTip="上一首" Padding="7">
+                        <controls:MorphIcon Kind="Previous" Size="14" Foreground="{ThemeResource TfInkBrush}" />
                     </Button>
                     <Button Style="{StaticResource TfPlayButtonStyle}" Click="OnPlayPauseClick" Width="36" Height="36">
-                        <controls:PlayGlyph x:Name="FooterPlayIcon" Size="12.3" />
+                        <controls:MorphIcon x:Name="FooterPlayIcon" Kind="Playback" Active="False" Size="15" />
                     </Button>
-                    <Button Style="{StaticResource TfIconButtonStyle}" Click="OnNextClick" Padding="7">
-                        <FontIcon Glyph="&#xE893;" FontSize="14" Foreground="{ThemeResource TfInkBrush}" />
+                    <Button Style="{StaticResource TfIconButtonStyle}" Click="OnNextClick" ToolTipService.ToolTip="下一首" Padding="7">
+                        <controls:MorphIcon Kind="Next" Size="14" Foreground="{ThemeResource TfInkBrush}" />
                     </Button>
                 </StackPanel>
                 <TextBlock x:Name="FooterCountText" Text="0 首" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" HorizontalAlignment="Right" />

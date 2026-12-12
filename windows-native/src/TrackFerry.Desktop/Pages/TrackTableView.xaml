@@ -2,6 +2,7 @@
     x:Class="TrackFerry.Desktop.Pages.TrackTableView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TrackFerry.Desktop.Controls"
     xmlns:models="using:TrackFerry.CoreBridge.Models">
 
     <Grid RowSpacing="4">
@@ -26,26 +27,26 @@
                     <ColumnDefinition Width="116" />
                 </Grid.ColumnDefinitions>
 
-                <TextBlock Text="#" Foreground="{ThemeResource TfInk3Brush}" FontSize="11.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock Text="#" Foreground="{ThemeResource TfInk3Brush}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
 
                 <Button Style="{StaticResource TfIconButtonStyle}" Grid.Column="1" Padding="0" HorizontalAlignment="Left" Click="OnSortTitleClick">
-                    <TextBlock x:Name="TitleHeaderText" Text="曲名" FontSize="11.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk3Brush}" />
+                    <TextBlock x:Name="TitleHeaderText" Text="曲名" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
                 </Button>
 
                 <Button Style="{StaticResource TfIconButtonStyle}" Grid.Column="2" Padding="0" HorizontalAlignment="Left" Click="OnSortArtistClick">
-                    <TextBlock x:Name="ArtistHeaderText" Text="歌手" FontSize="11.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk3Brush}" />
+                    <TextBlock x:Name="ArtistHeaderText" Text="歌手" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
                 </Button>
 
                 <Button Style="{StaticResource TfIconButtonStyle}" x:Name="AlbumHeaderButton" Grid.Column="3" Padding="0" HorizontalAlignment="Left" Click="OnSortAlbumClick">
-                    <TextBlock x:Name="AlbumHeaderText" Text="专辑" FontSize="11.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk3Brush}" />
+                    <TextBlock x:Name="AlbumHeaderText" Text="专辑" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
                 </Button>
 
                 <Button Style="{StaticResource TfIconButtonStyle}" Grid.Column="4" Padding="0" HorizontalAlignment="Left" Click="OnSortSpecClick">
-                    <TextBlock x:Name="SpecHeaderText" Text="音质" FontSize="11.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk3Brush}" />
+                    <TextBlock x:Name="SpecHeaderText" Text="音质" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
                 </Button>
 
                 <Button Style="{StaticResource TfIconButtonStyle}" Grid.Column="5" Padding="0" HorizontalAlignment="Right" Click="OnSortDurationClick">
-                    <TextBlock x:Name="DurationHeaderText" Text="操作 / 时长" FontSize="11.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk3Brush}" />
+                    <TextBlock x:Name="DurationHeaderText" Text="操作 / 时长" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
                 </Button>
             </Grid>
         </Border>
@@ -101,25 +102,25 @@
                                 <Image x:Name="RowCoverImage" Stretch="UniformToFill" />
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock Text="{x:Bind Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="{x:Bind SourceTag}" FontSize="11" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind SourceTag}" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
                         </Grid>
 
                         <TextBlock Grid.Column="2" Text="{x:Bind ArtistName}" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Grid.Column="3" Text="{x:Bind AlbumTitle}" FontSize="12.5" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="3" Text="{x:Bind AlbumTitle}" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
 
-                        <Border Grid.Column="4" HorizontalAlignment="Left" VerticalAlignment="Center" Padding="7,2" CornerRadius="6" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
-                            <TextBlock Text="{x:Bind AudioSpecLabel}" FontSize="10.5" Foreground="{ThemeResource TfStoneBrush}" />
+                        <Border Grid.Column="4" HorizontalAlignment="Left" VerticalAlignment="Center" Padding="7,2" CornerRadius="4" Background="{ThemeResource TfFillBrush}" BorderBrush="Transparent" BorderThickness="1">
+                            <TextBlock Text="{x:Bind AudioSpecLabel}" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind AudioSpecLabel}" />
                         </Border>
 
                         <!-- 右侧快捷操作 + 时长 -->
                         <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <Button Style="{StaticResource TfIconButtonStyle}" Click="OnRowAddToPlaylistClick" Padding="5" ToolTipService.ToolTip="加入歌单（在线曲目自动先下载转存）">
-                                <FontIcon Glyph="&#xE710;" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
+                                <controls:MorphIcon Kind="Add" Size="12" />
                             </Button>
                             <Button Style="{StaticResource TfIconButtonStyle}" Click="OnRowPushSpeakerClick" Padding="5" ToolTipService.ToolTip="推送到小爱音箱">
-                                <FontIcon Glyph="&#xE7F5;" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
+                                <controls:MorphIcon Kind="Speaker" Size="12" />
                             </Button>
                             <TextBlock Text="{x:Bind DurationLabel}" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" Margin="4,0,0,0" MinWidth="36" TextAlignment="Right" />
                         </StackPanel>

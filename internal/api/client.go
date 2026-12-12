@@ -115,6 +115,8 @@ func (s *Server) mountClientV1(mux *http.ServeMux) {
 
 	dev("GET "+clientAPI+"/comments", s.clientComments)
 	dev("GET "+clientAPI+"/outputs", s.clientOutputs)
+	dev("GET "+clientAPI+"/outputs/{id}/snapshot", s.clientTVSnapshot)
+	dev("POST "+clientAPI+"/outputs/{id}/commands", s.clientTVCommand)
 	dev("POST "+clientAPI+"/handoff", s.clientHandoff)
 }
 

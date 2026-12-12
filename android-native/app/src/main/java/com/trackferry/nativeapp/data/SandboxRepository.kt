@@ -873,7 +873,7 @@ class SandboxRepository : TrackFerryRepository {
         }
     }
 
-    override fun addTrackToPlaylist(playlistId: String, trackId: String) {
+    override suspend fun addTrackToPlaylist(playlistId: String, trackId: String) {
         _library.update { snap ->
             snap.copy(
                 playlists = snap.playlists.map { pl ->
@@ -885,7 +885,7 @@ class SandboxRepository : TrackFerryRepository {
         }
     }
 
-    override fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
+    override suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
         _library.update { snap ->
             snap.copy(
                 playlists = snap.playlists.map { pl ->
@@ -897,7 +897,7 @@ class SandboxRepository : TrackFerryRepository {
         }
     }
 
-    override fun createPlaylist(name: String, description: String): Playlist {
+    override suspend fun createPlaylist(name: String, description: String): Playlist {
         val trimmed = name.trim().ifBlank { "新建歌单" }
         val id = "pl-sandbox-${UUID.randomUUID().toString().take(8)}"
         val playlist = Playlist(
@@ -914,7 +914,7 @@ class SandboxRepository : TrackFerryRepository {
         return playlist
     }
 
-    override fun renamePlaylist(playlistId: String, name: String) {
+    override suspend fun renamePlaylist(playlistId: String, name: String) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         _library.update { snap ->
@@ -926,13 +926,13 @@ class SandboxRepository : TrackFerryRepository {
         }
     }
 
-    override fun deletePlaylist(playlistId: String) {
+    override suspend fun deletePlaylist(playlistId: String) {
         _library.update { snap ->
             snap.copy(playlists = snap.playlists.filterNot { it.id == playlistId })
         }
     }
 
-    override fun followNeteasePlaylist(linkOrId: String?, liked: Boolean): Result<NeteasePlaylist> {
+    override suspend fun followNeteasePlaylist(linkOrId: String?, liked: Boolean): Result<NeteasePlaylist> {
         val snap = _library.value
         val key = if (liked) "liked" else linkOrId?.trim().orEmpty()
         if (key.isEmpty()) return Result.failure(IllegalArgumentException("请输入网易云歌单的分享链接或 ID"))
@@ -985,7 +985,7 @@ class SandboxRepository : TrackFerryRepository {
         return Result.success(created)
     }
 
-    override fun syncNeteasePlaylist(id: String): Result<Unit> {
+    override suspend fun syncNeteasePlaylist(id: String): Result<Unit> {
         _library.update { current ->
             current.copy(
                 neteasePlaylists = current.neteasePlaylists.map { pl ->
@@ -996,7 +996,7 @@ class SandboxRepository : TrackFerryRepository {
         return Result.success(Unit)
     }
 
-    override fun unfollowNeteasePlaylist(id: String): Result<Unit> {
+    override suspend fun unfollowNeteasePlaylist(id: String): Result<Unit> {
         val rawKey = id.substringAfterLast(':')
         _library.update { current ->
             current.copy(
@@ -1009,7 +1009,7 @@ class SandboxRepository : TrackFerryRepository {
         return Result.success(Unit)
     }
 
-    override fun saveChartAsPlaylist(platform: String, chartKey: String): Playlist? {
+    override suspend fun saveChartAsPlaylist(platform: String, chartKey: String): Playlist? {
         val boards = getCharts(platform)
         val board = boards.firstOrNull { it.boardName == chartKey }
             ?: boards.firstOrNull { it.boardName.contains(chartKey, ignoreCase = true) }

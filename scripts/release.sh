@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 v="${1:?用法：scripts/release.sh x.y.z}"
 [[ "$v" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "版本号必须是 x.y.z" >&2; exit 2; }
 if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then echo "v$v 已经发布过，版本号不能重用" >&2; exit 2; fi
+bash scripts/check-native.sh
 
 grep -Eq "^## \[${v//./\\.}\] " CHANGELOG.md || {
   [ -n "$(scripts/release-notes.sh 未发布)" ] || { echo "CHANGELOG.md 的“未发布”是空的，先写清楚这一版改了什么" >&2; exit 2; }

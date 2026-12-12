@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.CoreBridge.Data;
 using TrackFerry.Desktop.Services;
 
 namespace TrackFerry.Desktop.Pages;
@@ -29,7 +30,23 @@ public sealed partial class PlaylistDetailPage : Page
         using (_services.MainWindow?.BeginLoading("正在读取歌单…"))
         {
             _playlist = e.Parameter as PlaylistItem ?? await _services.ActiveRepository.GetPlaylistAsync(playlistId);
-            _tracks = await _services.ActiveRepository.GetPlaylistTracksAsync(playlistId);
+            try
+            {
+                if (_services.ActiveRepository is CoreMusicRepository repository)
+                {
+                    var detail = await repository.GetPlaylistDetailAsync(playlistId);
+                    _tracks = detail.Tracks;
+                    if (_playlist is not null && detail.Index >= 0)
+                        _playlist = _playlist with { LastPlayedTrackId = _tracks[detail.Index].Id,
+                            LastPlayedPosition = detail.Position, LastPlayedIndex = detail.Index };
+                }
+                else _tracks = await _services.ActiveRepository.GetPlaylistTracksAsync(playlistId);
+            }
+            catch (InvalidOperationException error)
+            {
+                _services.MainWindow?.ShowToast(error.Message);
+                return;
+            }
         }
 
         if (_playlist is not null)
@@ -85,19 +102,16 @@ public sealed partial class PlaylistDetailPage : Page
     private async void OnResumeProgressClick(object sender, RoutedEventArgs e)
     {
         if (_playlist is null || _tracks.Count == 0) return;
-        var idx = 0;
-        for (var i = 0; i < _tracks.Count; i++)
-        {
-            if (_tracks[i].Id == _playlist.LastPlayedTrackId) { idx = i; break; }
-        }
+        var idx = _playlist.LastPlayedIndex;
+        if (idx < 0 || idx >= _tracks.Count)
+            idx = Math.Max(0, _tracks.ToList().FindIndex(track => track.Id == _playlist.LastPlayedTrackId));
         await _services.PlaybackStore.PlayQueueAsync(_tracks, idx, _playlist.Id, _playlist.LastPlayedPosition);
     }
 
     private async void OnDownloadAllClick(object sender, RoutedEventArgs e)
     {
-        foreach (var t in _tracks)
-            await _services.ActiveRepository.EnqueueDownloadAsync(t, AudioQuality.Original);
-        _services.MainWindow?.ShowToast($"已将歌单「{_playlist?.Name}」全部 {_tracks.Count} 首加入离线缓存");
+        var result = await _services.ActiveRepository.DownloadSelectionAsync(_tracks);
+        _services.MainWindow?.ShowToast(result);
     }
 
     private void OnBackClick(object sender, RoutedEventArgs e)

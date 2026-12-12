@@ -2,6 +2,7 @@ import { api, type Collection, type HereListed, type OnlineSong, type Single } f
 import { HERE } from './ear';
 import { commandTV, tvID } from './tv';
 import { setTook } from './took';
+import { QUEUE_PUSH_MOST } from './listRules';
 import { cancelPendingList, listHere, playHere, playListHere, playOnlineHere, type HereSong } from './here';
 
 type Snapshot = { list: string; tracks: HereListed[] };
@@ -17,7 +18,7 @@ export type Playback = ListPlayback | OnlinePlayback | RowPlayback | { single: S
 let sending: AbortController | undefined;
 
 /** A speaker or a television takes at most this many songs of a row at once. */
-const SENT_MOST = 200;
+const SENT_MOST = QUEUE_PUSH_MOST;
 /** The part of a long row sent to a speaker or a television: from the song tapped on, as many as
  * it takes; near the end, the ones before it fill up. start is where the tapped one is in it. */
 function windowed<T>(songs: T[], start: number): { songs: T[]; start: number } {

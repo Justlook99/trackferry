@@ -1,6 +1,6 @@
 # 设计一致性：网页是基准，原生端照它复刻
 
-“像不像”不靠眼睛判断，交给四道机器检查。网页（PWA）是唯一基准；原生端（`android-native`、`windows-native`）只照着这里生成和测出来的数据做。
+“像不像”不靠眼睛判断，交给五道机器检查。网页（PWA）是唯一基准；原生端（`android-native`、`windows-native`）只照着这里生成和测出来的数据做。
 
 | 检查 | 管什么 | 基准文件 | 何时自动跑 |
 | --- | --- | --- | --- |
@@ -9,6 +9,7 @@
 | `parity.mjs spec` | 关键元素的位置、尺寸、圆角、字号、字重：浏览器在 412×915 手机视口里实测 | `spec.json` | 推送时，改了 `web/src`、`design/`、`cmd/demo` |
 | `parity.mjs shots` | 整页截图逐像素比 | `reference/*.png` | 同上 |
 | `literals.mjs` | 原生端写死的 `Color(0x…)`、`12.dp` 只许减不许增 | `literals-baseline.json` | 提交时，改了 `android-native` 的 `.kt` |
+| `check_list_rules.py` | 播放列表规则各端一份：随机是真打乱列表、「接下来」怎么排、一次显示多少、单曲跟多少首随机歌、推送带多少首、全部歌曲一页多少首。生成代码没人手改，各端也没另写数字或自己拼列表 | `design/list-rules.json`（`generate_list_rules.py` 生成 Go、TS、Kotlin、C#） | 提交时，改了服务端、网页、手机、电视、Windows、原生核心代码；发版和 CI 也跑 |
 
 ```sh
 (cd web && npm ci)                         # 装 playwright（固定 1.60.0）

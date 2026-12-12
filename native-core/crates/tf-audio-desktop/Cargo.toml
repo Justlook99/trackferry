@@ -9,6 +9,7 @@ name = "tf_audio_desktop"
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [dependencies]
+tf-dsp = { path = "../tf-dsp" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

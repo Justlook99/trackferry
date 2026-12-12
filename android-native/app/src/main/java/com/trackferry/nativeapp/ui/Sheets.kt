@@ -56,6 +56,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.core.ListRules
 import com.trackferry.nativeapp.core.SourceCatalog
 import com.trackferry.nativeapp.design.TfSwitch
 import com.trackferry.nativeapp.network.AdminApiHelper
@@ -328,15 +329,14 @@ internal fun QueueSheetContent(
     var editingOrder by remember(resetKey) { mutableStateOf(false) }
 
     val currentTrack = playback.currentTrack
-    val upcomingEntries = remember(playback.queue, playback.currentIndex) {
-        if (playback.queue.isEmpty()) {
-            emptyList()
-        } else {
-            val after = ((playback.currentIndex + 1)..playback.queue.lastIndex).map { it to playback.queue[it] }
-            val before = (0 until playback.currentIndex).map { it to playback.queue[it] }
-            after + before
-        }
+    // 「接下来」按 ListRules 排（各端同一份规则），一次显示 ListRules.PAGE 首，滑到底再加；调整顺序时只列当前之后的
+    var shown by remember(resetKey) { mutableIntStateOf(ListRules.PAGE) }
+    val comingAll = remember(playback.queue, playback.currentIndex, playback.playMode, editingOrder) {
+        val order = if (editingOrder) ((playback.currentIndex + 1)..playback.queue.lastIndex).toList()
+        else ListRules.upcoming(playback.queue.size, playback.currentIndex, playback.playMode.wire)
+        order.map { it to playback.queue[it] }
     }
+    val upcomingEntries = comingAll.take(shown)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         // 顶行：左侧 `本机　歌单名`，右侧 `顺序播放　N 首`
@@ -362,7 +362,7 @@ internal fun QueueSheetContent(
         }
 
         // 工具栏（1:1 复刻 app.css:1115-1119 .q-tools：7dp 微圆角浅底无边框按钮，不用垃圾药丸胶囊）
-        if (playback.queue.size > 1) {
+        if (playback.queue.size > 1 && playback.outputTargetId == "local") {
             Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -535,6 +535,9 @@ internal fun QueueSheetContent(
                             TfVectorIcon(icon = TfIcon.Close, tint = palette.ink3, size = 15.dp)
                         }
                     }
+                }
+                if (comingAll.size > shown) item(key = "more-$shown") {
+                    LaunchedEffect(Unit) { shown += ListRules.PAGE }
                 }
             } else if (currentTrack != null) {
                 item(key = "no-more") {
@@ -2910,9 +2913,9 @@ internal fun EqSheetContent(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            val effPre = eqState.effectivePreampDb
+            val effPre = if (eqState.active) eqState.effectivePreampDb else 0f
             Text(
-                text = if (eqState.autoPreamp && effPre < -0.05f) "防削波 %+.1fdB".format(effPre) else "前级 %+.1fdB".format(effPre),
+                text = if (eqState.autoPreamp && eqState.active && effPre < eqState.preampDb) "目标前级 %+.1fdB".format(effPre) else "前级 %+.1fdB".format(effPre),
                 color = if (active) palette.stone else palette.ink3,
                 fontSize = DesignTokens.TypeSize.micro,
                 fontWeight = FontWeight.Medium,
@@ -3200,13 +3203,13 @@ internal fun EqSheetContent(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "自动防削波限幅器",
+                                text = "自动补偿前级",
                                 color = palette.inkBright,
                                 fontSize = DesignTokens.TypeSize.caption,
                                 fontWeight = FontWeight.Medium,
                             )
                             Text(
-                                text = "提升频段时自动压低前级并启用硬件 Limiter，防止失真破音",
+                                text = "按调音后的整体频响预留余量。峰值快过线时会先把音量轻轻压低，不削波形。",
                                 color = palette.ink3,
                                 fontSize = DesignTokens.TypeSize.micro,
                             )
@@ -4311,24 +4314,12 @@ internal fun AddToPlaylistSheetContent(
             }
             AdminApiHelper.requestJson(app, "POST", "/api/lists/playlist-writes", body)
                 .onSuccess { root ->
-                    val arr = root.optJSONArray("targets")
-                    var changed = 0
-                    var queued = 0
-                    var failedMsg: String? = null
-                    if (arr != null) {
-                        for (i in 0 until arr.length()) {
-                            val t = arr.optJSONObject(i) ?: continue
-                            when (t.optString("status")) {
-                                "changed" -> changed++
-                                "queued" -> queued++
-                                "failed", "skipped" -> {
-                                    failedMsg = t.optString("error").ifBlank { "加入「${t.optString("name", name)}」失败" }
-                                }
-                            }
-                        }
-                    }
-                    if (failedMsg != null) {
-                        errorMsg = failedMsg
+                    val result = com.trackferry.nativeapp.core.TfCoreBridge.writeOutcome(root, ids)
+                    val changed = result?.optInt("changed") ?: 0
+                    val queued = result?.optInt("queued") ?: 0
+                    val failedMsg = result?.optString("error") ?: "未收到完整写入结果"
+                    if (failedMsg.isNotBlank()) {
+                        errorMsg = "已加入 $changed 张，排队 $queued 张。$failedMsg"
                     } else {
                         val toast = when {
                             queued > 0 && changed > 0 -> "已加入本地歌单，正在转存，入库后同步到「$name」"

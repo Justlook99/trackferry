@@ -3,6 +3,7 @@ import { api, ApiError, type Coming, type Device, type PlayMode, type Prep, type
 import { deviceTitle, length } from '../copy';
 import { here, hereName, hereSong, useHere } from '../here';
 import { onDeck, songOf, useLive } from '../live';
+import { QUEUE_PAGE, upcoming } from '../listRules';
 import { Cover } from './Cover';
 import { icons, playModes } from './Deck';
 import { Sheet } from './Sheet';
@@ -147,7 +148,7 @@ export function SpeakerQueue({ device, onStop, onClose }: { device: Device; onSt
 }
 
 /** Rows of the list of this device drawn at once. */
-const STEP = 60;
+const STEP = QUEUE_PAGE;
 
 export function HereQueue({ onClose }: { onClose: () => void }) {
   const h = useHere();
@@ -155,7 +156,7 @@ export function HereQueue({ onClose }: { onClose: () => void }) {
   const [editing, setEditing] = useState(false);
   const on = hereSong(h);
   const pending = h.songs.slice(h.i + 1);
-  const rest = h.mode === 'loop' && !editing ? [...pending, ...h.songs.slice(0, h.i)] : pending;
+  const rest = editing ? pending : upcoming(h.songs.length, h.i, h.mode).map((i) => h.songs[i]);
   return <Frame where={hereName} list={h.list} mode={h.mode} total={h.songs.length} busy="" error={null} loading={false} playing={h.on} now={on} wishes={[]} songs={rest.slice(0, n)}
     tools={<div className="q-tools">{pending.length > 1 && <button type="button" aria-pressed={editing} onClick={() => setEditing(!editing)}>{editing ? '完成排序' : '调整顺序'}</button>}{h.songs.length > 1 && <button type="button" onClick={() => { here.clearUpcoming(); setEditing(false); }}>仅保留当前曲目</button>}</div>}
     order={editing ? (row) => {
@@ -172,8 +173,7 @@ export function TVQueue({ device, items, error, busy, send, onClose }: {
   const [n, setN] = useState(STEP);
   const p = device.playback;
   const rows = (items ?? []).map((item, index) => ({ ...item, key: String(index) }));
-  const pending = rows.slice(p.index + 1);
-  const songs = p.mode === 'one' ? pending : [...pending, ...rows.slice(0, p.index)];
+  const songs = upcoming(rows.length, p.index, p.mode).map((i) => rows[i]);
   const now = rows[p.index] ?? (p.current.title ? { key: 'now', title: p.current.title, artist: p.current.artist ?? '' } : null);
   return <Frame where={device.name} list="" mode={p.mode} total={p.count} busy={busy} error={error}
     loading={p.count > 0 && !items && !error} lost={!items && !!error} playing={p.phase === 'playing'} now={now} wishes={[]} songs={songs.slice(0, n)}

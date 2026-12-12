@@ -134,7 +134,7 @@ public sealed partial class LibraryPage : Page
                 case "favorites":
                     PageHeading.Text = "我的收藏";
                     PageSubHeading.Text = "所有曲库里收藏的歌，同一首只出现一次";
-                    var favs = await _services.ActiveRepository.GetFavoriteTracksAsync();
+                    var favs = await ReadFavoritesAsync();
                     TrackTable.BindTracks(favs);
                     TrackTable.Visibility = Visibility.Visible;
                     break;
@@ -191,6 +191,16 @@ public sealed partial class LibraryPage : Page
             TrackTable.BindTracks(await _services.ActiveRepository.GetLibraryTracksAsync());
     }
 
+    private async Task<IReadOnlyList<TrackItem>> ReadFavoritesAsync()
+    {
+        try { return await _services.ActiveRepository.GetFavoriteTracksAsync(); }
+        catch (InvalidOperationException error)
+        {
+            _services.MainWindow?.ShowToast(error.Message);
+            return Array.Empty<TrackItem>();
+        }
+    }
+
     private async Task RenderWallFrontAsync()
     {
         var p = _services.ThemeManager.CurrentPalette;
@@ -198,7 +208,18 @@ public sealed partial class LibraryPage : Page
         var preview = repository is CoreMusicRepository core ? await core.GetLibraryPreviewAsync() :
             (await repository.GetLibraryTracksAsync(), 0, await repository.GetAlbumsAsync(), 0, await repository.GetArtistsAsync());
         var (allTracks, _, albums, _, artists) = preview;
-        var favs = await _services.ActiveRepository.GetFavoriteTracksAsync();
+        IReadOnlyList<TrackItem> favs;
+        int? total;
+        if (repository is CoreMusicRepository network && !network.IsSandboxMode)
+        {
+            try { (favs, total) = await network.GetFavoritePageAsync(0, 6); }
+            catch (InvalidOperationException) { favs = Array.Empty<TrackItem>(); total = null; }
+        }
+        else
+        {
+            favs = await ReadFavoritesAsync();
+            total = favs.Count;
+        }
         var playlists = await _services.ActiveRepository.GetPlaylistsAsync();
 
         _wallAlbums = albums;
@@ -208,14 +229,13 @@ public sealed partial class LibraryPage : Page
         _ = DrawWallRandomPicksAsync();
         _ = LoadAllSongsAsync(_allSongsPage);
 
-        WallFavCountText.Text = favs.Count.ToString();
+        WallFavCountText.Text = total?.ToString() ?? "—";
         WallFavPreviewLeft.Children.Clear();
         WallFavPreviewRight.Children.Clear();
-        // 预览只显示 6 首；点哪首都把整个收藏（没有收藏时是整页歌曲）放进队列
-        var previewTracks = favs.Count > 0 ? favs : allTracks;
+        var previewTracks = favs.Where(track => !track.IsMissing).ToList();
         for (var i = 0; i < Math.Min(6, previewTracks.Count); i++)
         {
-            var card = BuildDesktopTrackCard(previewTracks[i], previewTracks, i, i);
+            var card = BuildDesktopTrackCard(previewTracks[i], previewTracks, i, i, favorites: true);
             if (i < 3) WallFavPreviewLeft.Children.Add(card);
             else WallFavPreviewRight.Children.Add(card);
         }
@@ -315,7 +335,7 @@ public sealed partial class LibraryPage : Page
         }
     }
 
-    private Border BuildDesktopTrackCard(TrackItem t, IReadOnlyList<TrackItem> list, int idx, int coverSeed)
+    private Border BuildDesktopTrackCard(TrackItem t, IReadOnlyList<TrackItem> list, int idx, int coverSeed, bool favorites = false)
     {
         var p = _services.ThemeManager.CurrentPalette;
         var grid = new Grid { ColumnSpacing = 12, Padding = new Thickness(12, 9, 12, 9) };
@@ -354,7 +374,17 @@ public sealed partial class LibraryPage : Page
         };
         card.PointerEntered += (_, _) => grid.Background = hover;
         card.PointerExited += (_, _) => grid.Background = null;
-        card.Tapped += async (_, _) => await _services.PlaybackStore.PlayQueueAsync(list, idx);
+        card.Tapped += async (_, _) =>
+        {
+            if (!favorites) await _services.PlaybackStore.PlayQueueAsync(list, idx);
+            else
+            {
+                var tracks = await ReadFavoritesAsync();
+                var selected = tracks.ToList().FindIndex(track => track.Id == t.Id && track.EntryRef == t.EntryRef);
+                if (selected >= 0) await _services.PlaybackStore.PlayQueueAsync(tracks, selected);
+                else _services.MainWindow?.ShowToast("收藏已变化，请刷新");
+            }
+        };
         return card;
     }
 
@@ -609,7 +639,7 @@ public sealed partial class LibraryPage : Page
     {
         if (_wallFavTracks.Count > 0)
         {
-            await _services.PlaybackStore.PlayQueueAsync(_wallFavTracks, 0);
+            await _services.PlaybackStore.PlayQueueAsync(await ReadFavoritesAsync(), 0);
         }
     }
 
@@ -700,7 +730,7 @@ public sealed partial class LibraryPage : Page
             return;
         }
         var tracks = _mode == "favorites"
-            ? await _services.ActiveRepository.GetFavoriteTracksAsync()
+            ? await ReadFavoritesAsync()
             : await _services.ActiveRepository.GetLibraryTracksAsync();
         if (tracks.Count > 0)
         {

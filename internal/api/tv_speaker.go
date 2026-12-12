@@ -130,7 +130,10 @@ func (s *Server) speakerReceive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, it := range items {
-		if it.ID > 0 {
+		if it.ID < 0 {
+			writeError(w, 400, "bad_queue", "队列里有无法识别的曲目")
+			return
+		} else if it.ID > 0 {
 			if _, ok := s.Library.Track(it.ID); !ok {
 				writeError(w, 404, "no_track", "队列中有曲目已离开曲库")
 				return
@@ -151,6 +154,10 @@ func (s *Server) speakerReceive(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "cannot_handoff", err.Error())
 		return
 	}
+	s.confirmSpeakerHandoff(w, r, d, run, me, had)
+}
+
+func (s *Server) confirmSpeakerHandoff(w http.ResponseWriter, r *http.Request, d store.Device, run store.TakeoverRun, me, had string) {
 	confirmed := false
 	defer func() {
 		if !confirmed {
@@ -172,7 +179,7 @@ func (s *Server) speakerReceive(w http.ResponseWriter, r *http.Request) {
 				if step.Step == takeover.StepConfirmed && step.OK && ctx.Err() == nil {
 					confirmed = true
 					s.Dispatcher.Tag(d.DeviceID, me)
-					writeJSON(w, 200, map[string]any{"run_id": run.ID, "took": took(me, had)})
+					writeJSON(w, 200, map[string]any{"run_id": run.ID, "took": took(me, had), "confirmed": true})
 					return
 				}
 			}

@@ -5,7 +5,7 @@
     xmlns:services="using:TrackFerry.Desktop.Services"
     xmlns:controls="using:TrackFerry.Desktop.Controls"
     xmlns:models="using:TrackFerry.CoreBridge.Models"
-    Background="Transparent">
+    Background="{ThemeResource TfBgBrush}">
 
     <Grid>
         <!-- 底层：TrackFerry 独家实时水面舞台 -->
@@ -39,21 +39,15 @@
                     Padding="10,7"
                     ToolTipService.ToolTip="收起播放页 (Esc)">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE70D;" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" />
+                        <controls:MorphIcon Kind="Down" Size="13" />
                         <TextBlock Text="收起" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                     </StackPanel>
                 </Button>
 
-                <Border
-                    Grid.Column="1"
-                    CornerRadius="14"
-                    Background="{ThemeResource TfGlassFillBrush}"
-                    BorderBrush="{ThemeResource TfLineBrush}"
-                    BorderThickness="1"
-                    Padding="3">
+                <Border x:Name="ModeTabWell" Grid.Column="1" CornerRadius="8" Padding="3" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="2">
-                        <Button x:Name="ModeSplitBtn" Content="封面 + 歌词" Click="OnModeSplitClick" CornerRadius="11" Padding="16,5" FontSize="12.5" BorderThickness="0" />
-                        <Button x:Name="ModePureLyricsBtn" Content="纯词" Click="OnModePureLyricsClick" CornerRadius="11" Padding="18,5" FontSize="12.5" BorderThickness="0" />
+                        <Button x:Name="ModeSplitBtn" Content="封面" Click="OnModeSplitClick" MinWidth="64" ToolTipService.ToolTip="封面和歌词并排" />
+                        <Button x:Name="ModePureLyricsBtn" Content="歌词" Click="OnModePureLyricsClick" MinWidth="64" ToolTipService.ToolTip="只看歌词，字更大" />
                     </StackPanel>
                 </Border>
             </Grid>
@@ -123,7 +117,7 @@
                         ScrollViewer.VerticalScrollBarVisibility="Hidden">
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="models:LyricLine">
-                                <StackPanel Padding="6,13" Spacing="4" Opacity="0.38">
+                                <StackPanel Padding="6,13" Spacing="4" Opacity="0.66">
                                     <TextBlock Text="{x:Bind Text}" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="{x:Bind Translation}" FontSize="13.5" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}" />
                                 </StackPanel>
@@ -168,41 +162,41 @@
                     <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Left" VerticalAlignment="Center">
                         <Button Style="{StaticResource TfIconButtonStyle}" x:Name="ImmersiveLookAtBtn" Click="OnOpenLookAtMenuClick" Padding="8,6" ToolTipService.ToolTip="看哪台设备（仅切换查看与遥控，不推送）">
                             <StackPanel Orientation="Horizontal" Spacing="5">
-                                <FontIcon Glyph="&#xE7F5;" FontSize="14" Foreground="{ThemeResource TfStoneBrush}" />
+                                <controls:MorphIcon x:Name="StageOutputIcon" Kind="Monitor" Size="14" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <TextBlock x:Name="ImmersiveOutputLabel" Text="本机" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" x:Name="ImmersiveHandoffBtn" Click="OnOpenHandoffMenuClick" Padding="8,6" ToolTipService.ToolTip="切换输出（把这首歌接力推到其他设备）">
-                            <FontIcon Glyph="&#xEC15;" FontSize="14" Foreground="{ThemeResource TfInk2Brush}" />
+                            <controls:MorphIcon Kind="Handoff" Size="14" />
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" Click="OnFavoriteClick" Padding="8,6" ToolTipService.ToolTip="收藏">
-                            <FontIcon x:Name="FavIcon" Glyph="&#xEB51;" FontSize="15" Foreground="{ThemeResource TfHeartBrush}" />
+                            <controls:MorphIcon x:Name="FavIcon" Kind="Favorite" Active="False" Size="15" Foreground="{ThemeResource TfHeartBrush}" />
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" x:Name="ImmersiveAddToBtn" Click="OnImmersiveAddToPlaylistClick" Padding="8,6" ToolTipService.ToolTip="加入歌单（在线曲目自动先下载转存）">
-                            <FontIcon Glyph="&#xE710;" FontSize="14" Foreground="{ThemeResource TfInk2Brush}" />
+                            <controls:MorphIcon Kind="Add" Size="14" />
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" x:Name="AcquireBtn" Click="OnAcquireClick" Padding="8,6" ToolTipService.ToolTip="转存当前歌曲到曲库">
-                            <FontIcon Glyph="&#xE896;" FontSize="14" Foreground="{ThemeResource TfInk2Brush}" />
+                            <controls:MorphIcon Kind="Download" Size="14" />
                         </Button>
                     </StackPanel>
 
                     <!-- 中段：播放模式 + 上一曲 + 圆形播放主钮 + 下一曲 -->
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
                         <Button Style="{StaticResource TfIconButtonStyle}" Click="OnCycleModeClick" Padding="8" ToolTipService.ToolTip="切换播放模式">
-                            <FontIcon x:Name="ModeIcon" Glyph="&#xE8EE;" FontSize="15" Foreground="{ThemeResource TfInk2Brush}" />
+                            <controls:MorphIcon x:Name="ModeIcon" Kind="Sequential" Size="15" />
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" Click="OnPrevClick" Padding="8" ToolTipService.ToolTip="上一曲">
-                            <FontIcon Glyph="&#xE892;" FontSize="19" Foreground="{ThemeResource TfInkBrush}" />
+                            <controls:MorphIcon Kind="Previous" Size="19" Foreground="{ThemeResource TfInkBrush}" />
                         </Button>
                         <Button Style="{StaticResource TfPlayButtonStyle}"
                             Click="OnPlayPauseClick"
                             Width="46"
                             Height="46"
                             ToolTipService.ToolTip="播放 / 暂停">
-                            <controls:PlayGlyph x:Name="PlayPauseIcon" Size="15.6" />
+                            <controls:MorphIcon x:Name="PlayPauseIcon" Kind="Playback" Active="False" Size="19" />
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" Click="OnNextClick" Padding="8" ToolTipService.ToolTip="下一曲">
-                            <FontIcon Glyph="&#xE893;" FontSize="19" Foreground="{ThemeResource TfInkBrush}" />
+                            <controls:MorphIcon Kind="Next" Size="19" Foreground="{ThemeResource TfInkBrush}" />
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" Click="OnOpenEqualizerClick" Padding="8,6" ToolTipService.ToolTip="均衡器">
                             <TextBlock Text="EQ" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource TfStoneBrush}" />
@@ -212,16 +206,16 @@
                     <!-- 右段：气泡热评开关 + 全部热评 + 频谱切换 + 桌面歌词 + 紧凑音量条 -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <Button Style="{StaticResource TfIconButtonStyle}" x:Name="BubbleToggleBtn" Click="OnToggleBubblesClick" Padding="8,6" ToolTipService.ToolTip="水面热评气泡：开">
-                            <FontIcon x:Name="BubbleToggleIcon" Glyph="&#xE8BD;" FontSize="14" Foreground="{ThemeResource TfStoneBrush}" />
+                            <controls:MorphIcon x:Name="BubbleToggleIcon" Kind="Comments" Size="14" Foreground="{ThemeResource TfStoneBrush}" />
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" x:Name="OpenTalkSheetBtn" Click="OnOpenCommentsDrawerClick" Padding="8,6" ToolTipService.ToolTip="全部网易云热评">
                             <StackPanel Orientation="Horizontal" Spacing="4">
-                                <FontIcon Glyph="&#xE90A;" FontSize="14" Foreground="{ThemeResource TfInk2Brush}" />
+                                <controls:MorphIcon Kind="Comments" Size="14" />
                                 <TextBlock x:Name="CommentsBadgeText" Text="" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" Visibility="Collapsed" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" Click="OnOpenVisualMenuClick" Padding="8,6" ToolTipService.ToolTip="播放显示与音波样式">
-                            <FontIcon Glyph="&#xE9D9;" FontSize="14" Foreground="{ThemeResource TfInk2Brush}" />
+                            <controls:MorphIcon Kind="Home" Size="14" />
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" Click="OnDesktopLyricsClick" Padding="8,6" ToolTipService.ToolTip="桌面悬浮歌词 (Ctrl+D)">
                             <TextBlock x:Name="DesktopLyricsToggleText" Text="词" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
@@ -230,7 +224,7 @@
                         <Slider x:Name="StageVolumeSlider" Width="84" services:SliderWheel.Step="5" Minimum="0" Maximum="100" Value="80" ValueChanged="OnVolumeChanged" VerticalAlignment="Center">
                         </Slider>
                         <Button Style="{StaticResource TfIconButtonStyle}" Click="OnOpenQueueDrawerClick" Padding="8,6" ToolTipService.ToolTip="播放列表 (Ctrl+Q)">
-                            <FontIcon Glyph="&#xE90B;" FontSize="14" Foreground="{ThemeResource TfInk2Brush}" />
+                            <controls:MorphIcon Kind="Queue" Size="14" />
                         </Button>
                     </StackPanel>
                 </Grid>

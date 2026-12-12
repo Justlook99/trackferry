@@ -26,13 +26,11 @@
 需要 JDK 17、Android SDK 36、Rust 与 `cargo-ndk`。版本号读自仓库根目录的 `VERSION`，versionCode 取 `(主×10000 + 次×100 + 修订)×10`，比旧的网页壳应用大，可以直接覆盖。
 
 ```sh
-# 先把 Rust 核心编进 jniLibs
-(cd ../native-core && cargo ndk -P 26 -t aarch64-linux-android -t armv7-linux-androideabi \
-  -o ../android-native/app/src/main/jniLibs build --profile android --locked -p tf-core)
-
 ./gradlew testDebugUnitTest      # 单元测试、布局与设计一致性
-./gradlew assembleRelease        # 正式包
+./gradlew assembleRelease        # 自动编译两种 ARM 架构的 tf-core
 ```
+
+在仓库根目录执行 `bash scripts/check-native.sh` 验证 JNI 与桌面端的共享行为。安卓的 `buildReleaseCore` 任务依赖 Rust 源码、锁文件、字表和验签公钥。更换 SDK 或 NDK 后可用 `./gradlew buildReleaseCore --rerun-tasks` 强制重编。
 
 分发和实测一律用 Release 包，Debug 包没开 R8，帧率和启动耗时不代表正式版。正式包用 `../.private/trackferry-app.properties` 指向的密钥签名，密钥不进 Git；发版由 `scripts/publish.sh` 构建、核对签名并上传。
 

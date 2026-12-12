@@ -9,11 +9,16 @@ import org.junit.Test
 class AudioDspControllerTest {
 
     @Test
-    fun `auto preamp compensates peak boost stereo width and bass boost`() {
-        val bassPreset = EqPresets.presets.first { it.id == "bass" }
-        val bands = EqPresets.toBands(bassPreset.gainsDb)
-        val auto = EqPresets.autoPreampDb(bands, stereoWidth = 0f, bassBoost = 0.55f)
-        assertTrue("auto preamp must be negative to prevent clipping: $auto", auto <= -6.5f)
+    fun `auto preamp follows summed filter response like the native engine`() {
+        // 参考值来自原生引擎 tf_dsp::auto_preamp_db，两边必须一致
+        fun auto(id: String) = EqPresets.presets.first { it.id == id }.let {
+            EqPresets.autoPreampDb(EqPresets.toBands(it.gainsDb), EqPresets.presetStereoWidth(id), EqPresets.presetBassBoost(id))
+        }
+        assertEquals(-11.6429f, auto("bass"), 0.01f)
+        assertEquals(-7.6906f, auto("electronic"), 0.01f)
+        assertEquals(-4.8610f, auto("rock"), 0.01f)
+        assertEquals(-5.2442f, auto("classical"), 0.01f)
+        assertEquals(-6.2246f, auto("stereo"), 0.01f)
 
         val flat = EqPresets.toBands(EqPresets.presets.first { it.id == "flat" }.gainsDb)
         assertEquals(0f, EqPresets.autoPreampDb(flat), 0.001f)
@@ -39,6 +44,11 @@ class AudioDspControllerTest {
         assertEquals("tiny balance should snap to center", 0f, dsp.eqState.value.balance, 0.001f)
         dsp.setBalance(-0.4f)
         assertEquals(-0.4f, dsp.eqState.value.balance, 0.001f)
+
+        dsp.setPreampDb(6f)
+        dsp.selectPreset("flat")
+        assertFalse(dsp.eqState.value.active)
+        assertEquals(0f, dsp.eqState.value.preampDb, 0f)
 
         dsp.resetFlat()
         assertEquals("flat", dsp.eqState.value.presetId)

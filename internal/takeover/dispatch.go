@@ -94,6 +94,9 @@ type Dispatcher struct {
 
 	// Random draws songs of the library to go on with; optional.
 	Random func(n int) []int64
+	// Draw draws random songs for "next" after a song put on alone, even when nothing follows one
+	// on its own; optional.
+	Draw func(n int) []int64
 }
 
 type lastSong struct {
@@ -358,9 +361,10 @@ func (d *Dispatcher) TrackOf(dev string, rt *routing.Route, tr *live.Trace) (Tra
 	d.sent[dev] = h
 	d.mu.Unlock()
 	Follow(h, tr)
+	h.HoldReplays() // what follows is put on while the speaker waits, not after it began this one again
 	// No Duration: a song the user paused must not be cut off by the clock. Its end is the
 	// speaker asking for the first byte again.
-	return Track{URL: h.URL, Label: h.Label, Fetched: h.Fetched(), Restarted: h.Restarted(),
+	return Track{URL: h.URL, Label: h.Label, Fetched: h.Fetched(), Restarted: h.Restarted(), Release: h.Release,
 		Length: length, Lost: h.Lost, Resume: Resumer(h, tr), Seekable: h.Seekable(), MP3: converted}, true, nil
 }
 
@@ -431,7 +435,8 @@ func Resumer(h *stream.Handle, tr *live.Trace) func(context.Context, time.Durati
 			return Track{}, 0, err
 		}
 		Follow(n, tr)
-		return Track{URL: n.URL, Label: n.Label, Fetched: n.Fetched(), Restarted: n.Restarted(), Lost: n.Lost}, start, nil
+		n.HoldReplays()
+		return Track{URL: n.URL, Label: n.Label, Fetched: n.Fetched(), Restarted: n.Restarted(), Release: n.Release, Lost: n.Lost}, start, nil
 	}
 }
 

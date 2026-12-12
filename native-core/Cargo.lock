@@ -836,6 +836,7 @@ dependencies = [
  "serde_json",
  "symphonia",
  "tempfile",
+ "tf-dsp",
  "thiserror 2.0.21",
  "ureq",
  "url",
@@ -863,8 +864,16 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tf-dsp",
  "thiserror 2.0.21",
  "ureq",
+]
+
+[[package]]
+name = "tf-dsp"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

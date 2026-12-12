@@ -5,10 +5,10 @@ namespace TrackFerry.CoreBridge.Models;
 /// </summary>
 public enum PlaybackMode
 {
-    Sequential,
-    Shuffle,
-    RepeatOne,
-    RepeatAll,
+    Sequential = 0,
+    Shuffle = 1,
+    RepeatOne = 2,
+    RepeatAll = 3,
 }
 
 /// <summary>
@@ -102,21 +102,26 @@ public sealed record TrackItem(
     int TrackNumber = 1,
     int Year = 2025,
     double ReplayGainDb = 0.0,
-    string MediaRevision = ""
+    string MediaRevision = "",
+    bool IsMissing = false,
+    string EntryRef = ""
 )
 {
     /// <summary>
     /// 格式化后的发烧音频规格标签，如 "FLAC · 96kHz/24bit"。
     /// </summary>
-    public string AudioSpecLabel =>
-        BitDepth > 0
+    public string QualityBadge => IsMissing ? "暂不可播" : string.IsNullOrWhiteSpace(Format) ? "音质未知" :
+        SampleRateHz > 0 ? $"{Format.ToUpperInvariant()} {SampleRateHz / 1000.0:0.#}k" : Format.ToUpperInvariant();
+
+    public string AudioSpecLabel => IsMissing ? "暂不可播" :
+        BitDepth > 0 && SampleRateHz > 0 && Format.Length > 0
             ? $"{Format.ToUpperInvariant()} · {SampleRateHz / 1000.0:0.#}kHz/{BitDepth}bit"
-            : $"{Format.ToUpperInvariant()} · {BitrateKbps}kbps";
+            : BitrateKbps > 0 ? $"{QualityBadge} · {BitrateKbps}kbps" : QualityBadge;
 
     /// <summary>
     /// 格式化时长文本 "mm:ss"。
     /// </summary>
-    public string DurationLabel => FormatTime(Duration);
+    public string DurationLabel => Duration > TimeSpan.Zero ? FormatTime(Duration) : "—";
 
     /// <summary>
     /// 判断是否为在线曲目（覆盖英文平台键、中文来源标签、online: 前缀及非数字在线 Key）。
@@ -196,7 +201,8 @@ public sealed record PlaylistItem(
     string SourceKind = "local",
     bool IsReadOnly = false,
     bool CanManage = true,
-    string ManagersLabel = ""
+    string ManagersLabel = "",
+    int LastPlayedIndex = -1
 )
 {
     public int DisplayTrackCount => TrackCount >= 0 ? TrackCount : TrackIds.Count;

@@ -53,6 +53,9 @@ char* tf_core_refresh_route(TfCoreHandle* handle, const char* transport);
 
 /** 离线全文 + 汉字拼音 + 首字母秒搜本地曲库镜像。 */
 char* tf_core_search_library(TfCoreHandle* handle, const char* query, uint32_t limit);
+char* tf_core_sync_library_all(TfCoreHandle* handle);
+char* tf_core_tracks_by_album(TfCoreHandle* handle, const char* album_id);
+char* tf_core_tracks_by_artist(TfCoreHandle* handle, const char* artist_name);
 
 /** 执行队列操作命令 JSON 并返回最新 QueueState 快照。 */
 char* tf_core_queue_command(TfCoreHandle* handle, const char* cmd_json);
