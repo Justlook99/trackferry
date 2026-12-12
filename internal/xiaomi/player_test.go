@@ -40,6 +40,9 @@ func TestPlayerCallsRelayThroughUbus(t *testing.T) {
 	if err := m.PlayURL(ctx, "d1", "S12", "http://nas/stream/def"); err != nil {
 		t.Fatal(err)
 	}
+	if err := m.PlayURL(ctx, "d1", "QH2P", "http://nas/stream/ghi"); err != nil {
+		t.Fatal(err)
+	}
 
 	f.ubusMu.Lock()
 	defer f.ubusMu.Unlock()
@@ -47,7 +50,10 @@ func TestPlayerCallsRelayThroughUbus(t *testing.T) {
 	for _, c := range f.ubusCalls {
 		methods = append(methods, c.Get("method"))
 	}
-	want := []string{"player_get_play_status", "player_play_operation", "player_set_volume", "player_play_music", "player_play_url"}
+	want := []string{
+		"player_get_play_status", "player_play_operation", "player_set_volume",
+		"player_play_music", "player_play_url", "player_play_music",
+	}
 	if len(methods) != len(want) {
 		t.Fatalf("methods %v", methods)
 	}

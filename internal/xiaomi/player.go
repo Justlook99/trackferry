@@ -38,7 +38,7 @@ const musicCPID = "355454500"
 // models use player_play_url. List from songloft-plugin-miot DEFAULT_MUSIC_API_MODELS.
 var musicAPIModels = map[string]bool{
 	"X08C": true, "X08E": true, "X8S": true, "X8F": true, "X4B": true, "LX05": true, "OH11": true,
-	"OH2": true, "OH2P": true, "X6A": true, "LX04": true, "L05B": true, "L05C": true, "LX06": true,
+	"OH2": true, "OH2P": true, "QH2P": true, "X6A": true, "LX04": true, "L05B": true, "L05C": true, "LX06": true,
 	"L06A": true, "X08A": true, "X10A": true, "L15A": true, "L16A": true, "L17A": true,
 }
 
