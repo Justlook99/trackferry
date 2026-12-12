@@ -630,7 +630,10 @@ func speakerIdle(p xiaomi.PlayStatus) bool {
 
 func (s *Service) submitSpeech(ctx context.Context, d store.Device, text string, h *stream.Handle, clipID string, replaceNative bool, step func(string, string)) error {
 	wait := time.Now().Add(7 * time.Second)
-	var busy xiaomi.PlayStatus
+	var busy, last xiaomi.PlayStatus
+	var readErr error
+	steady, failures := 0, 0
+	toldBusy := false
 	for attempt := 0; ; attempt++ {
 		err := s.withIdle(d.DeviceID, func() error {
 			if ctx.Err() != nil {
@@ -640,13 +643,27 @@ func (s *Service) submitSpeech(ctx context.Context, d store.Device, text string,
 			p, err := s.speaker.PlayStatus(readCtx, d.DeviceID)
 			cancel()
 			if err != nil {
-				return errors.New("读取音箱播放状态失败")
+				readErr = err
+				return errStatusUnread
 			}
-			if !speakerIdle(p) && !(replaceNative && !p.HasMedia()) {
+			// Some firmware (L05C) stays "paused" with the last track's detail long after it went
+			// quiet. A pause that does not move is nothing playing: announce over it rather than
+			// wait for a change that never comes. Only a speaker that says it is playing is waited for.
+			if p.Status == xiaomi.PlayPaused && attempt > 0 && p == last {
+				steady++
+			} else {
+				steady = 0
+			}
+			last = p
+			stale := steady >= 2
+			if !speakerIdle(p) && !stale && !(replaceNative && !p.HasMedia()) {
 				busy = p
 				return errSpeakerBusy
 			}
-			if !speakerIdle(p) {
+			switch {
+			case stale:
+				step("接管播报", fmt.Sprintf("播放器一直停在暂停没变化（%s），按空闲处理，直接播报", describeStatus(p)))
+			case !speakerIdle(p):
 				step("接管播报", "已打断，没法确认音箱在放什么，直接播报回答")
 			}
 			if h != nil {
@@ -654,18 +671,25 @@ func (s *Service) submitSpeech(ctx context.Context, d store.Device, text string,
 			}
 			return s.speaker.Speak(ctx, d.DeviceID, text)
 		})
-		if !errors.Is(err, errSpeakerBusy) {
-			return err
-		}
-		if attempt == 0 {
-			info := "没法确认音箱在放哪首"
-			if busy.HasMedia() {
-				info = "有曲目信息"
+		switch {
+		case errors.Is(err, errStatusUnread):
+			failures++
+			if failures == 1 {
+				step("等待音箱", fmt.Sprintf("读取播放状态失败（%v），稍后重试", readErr))
 			}
-			step("等待音箱", fmt.Sprintf("播放器暂未空闲（状态 %d，%s），短暂等待回空闲", busy.Status, info))
-		}
-		if time.Now().After(wait) {
-			return errors.New("等待后播放器仍有音频任务，本轮已停止")
+			if time.Now().After(wait) {
+				return fmt.Errorf("读取音箱播放状态失败（连续 %d 次）：%v", failures, readErr)
+			}
+		case errors.Is(err, errSpeakerBusy):
+			if !toldBusy {
+				toldBusy = true
+				step("等待音箱", fmt.Sprintf("播放器暂未空闲（%s），短暂等待回空闲", describeStatus(busy)))
+			}
+			if time.Now().After(wait) {
+				return fmt.Errorf("等待后播放器仍有音频任务，本轮已停止（%s）", describeStatus(busy))
+			}
+		default:
+			return err
 		}
 		select {
 		case <-ctx.Done():
@@ -673,6 +697,29 @@ func (s *Service) submitSpeech(ctx context.Context, d store.Device, text string,
 		case <-time.After(450 * time.Millisecond):
 		}
 	}
+}
+
+var errStatusUnread = errors.New("status unread")
+
+// describeStatus spells out a player reading for the diagnostic record.
+func describeStatus(p xiaomi.PlayStatus) string {
+	name := map[int]string{0: "空闲", xiaomi.PlayPlaying: "播放中", xiaomi.PlayPaused: "暂停", xiaomi.PlayIdle3: "被打断"}[p.Status]
+	if name == "" {
+		name = "未知"
+	}
+	parts := []string{fmt.Sprintf("状态 %d %s", p.Status, name)}
+	if p.AudioID != "" {
+		parts = append(parts, "曲目 "+p.AudioID)
+	} else {
+		parts = append(parts, "无曲目编号")
+	}
+	if p.Position >= 0 {
+		parts = append(parts, fmt.Sprintf("进度 %.1f 秒", float64(p.Position)/1000))
+	}
+	if p.Duration > 0 {
+		parts = append(parts, fmt.Sprintf("时长 %.1f 秒", float64(p.Duration)/1000))
+	}
+	return strings.Join(parts, "，")
 }
 
 func (s *Service) Preview(ctx context.Context, id string, v Voice, text string) error {

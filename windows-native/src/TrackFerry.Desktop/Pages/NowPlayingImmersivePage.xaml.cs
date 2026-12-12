@@ -226,6 +226,11 @@ public sealed partial class NowPlayingImmersivePage : Page
     {
         var store = _services.PlaybackStore;
         var track = store.CurrentTrack;
+        if (track is not null)
+        {
+            var spec = store.CurrentQuality ?? track.AudioSpecLabel;
+            if (AudioSpecBadge.Text != spec) AudioSpecBadge.Text = spec;
+        }
 
         if (track is not null && (force || track.Id != _lastTrackId))
         {
@@ -234,7 +239,6 @@ public sealed partial class NowPlayingImmersivePage : Page
             SubtitleText.Text = $"{track.ArtistName} — {track.AlbumTitle}";
             PureTitleText.Text = track.Title;
             PureSubtitleText.Text = $"{track.ArtistName} — {track.AlbumTitle}";
-            AudioSpecBadge.Text = track.AudioSpecLabel;
 
             AlbumArtImage.Source = BrandAssets.CoverFor(track.CoverUri, track.AlbumTitle ?? track.Title);
             StageWaterCanvas.SetTrackPalette(track.PrimaryColorRgb, track.SecondaryColorRgb);

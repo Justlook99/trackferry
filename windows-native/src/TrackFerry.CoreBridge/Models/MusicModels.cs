@@ -422,3 +422,26 @@ public sealed record FixedListDetail(
     int ByName,
     int Missing,
     IReadOnlyList<FixedListEntry> Entries);
+
+/// <summary>
+/// 服务端 GET /api/tech 读到的真实音质（与网页 Quality.tsx、安卓 SongTech 同一份）。
+/// 在线歌开播前不知道格式，要等服务端取到音频后才有。
+/// </summary>
+public sealed record SongTech(string Format, int Kbps, int SampleRate, int Bits, string Tier, string Label, bool Known)
+{
+    /// <summary>窄处显示的简写：无损写成 FLAC 24/96，其余用服务端给的标签，如 MP3 320k。</summary>
+    public string ShortLabel
+    {
+        get
+        {
+            if (Tier is "hires" or "lossless" && Bits > 0 && SampleRate > 0 && Format.Length > 0)
+            {
+                var khz = SampleRate % 1000 == 0
+                    ? (SampleRate / 1000).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    : (SampleRate / 1000.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+                return $"{Format.ToUpperInvariant()} {Bits}/{khz}";
+            }
+            return Label;
+        }
+    }
+}

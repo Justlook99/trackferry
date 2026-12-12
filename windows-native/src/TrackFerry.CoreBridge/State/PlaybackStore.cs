@@ -124,6 +124,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         _audioEngine.SetVolume(_volume);
         _audioEngine.TrackEnded += OnAudioEngineTrackEnded;
         if (_apiClient is not null) _apiClient.LiveFlowReceived += OnLiveFlowReceived;
+        CurrentTrackChanged += (_, track) => RefreshQuality(track);
     }
 
     public PlaybackStore(

@@ -366,6 +366,8 @@ public sealed class SandboxTrackFerryApiClient : ITrackFerryApiClient
             Array.Empty<TrackItem>()));
     }
 
+    public Task<SongTech?> GetSongTechAsync(string trackId, CancellationToken ct = default) => Task.FromResult<SongTech?>(null);
+
     public Task<IReadOnlyList<CommandFlowRecord>> GetRecentFlowsAsync(CancellationToken ct = default)
         => Task.FromResult<IReadOnlyList<CommandFlowRecord>>(_flows.ToList());
 

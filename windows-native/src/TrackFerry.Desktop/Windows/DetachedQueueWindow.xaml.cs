@@ -91,13 +91,17 @@ public sealed partial class DetachedQueueWindow : Window
         var store = _services.PlaybackStore;
         var track = store.CurrentTrack;
         var trackId = track?.Id;
+        if (track is not null)
+        {
+            var artistLine = $"{track.ArtistName} · {store.CurrentQuality ?? track.AudioSpecLabel}";
+            if (NowArtistText.Text != artistLine) NowArtistText.Text = artistLine;
+        }
 
         if (track is not null && trackId != _lastTrackId)
         {
             _lastTrackId = trackId;
             NowCoverImage.Source = BrandAssets.CoverFor(track.CoverUri, track.AlbumTitle ?? track.Title);
             NowTitleText.Text = track.Title;
-            NowArtistText.Text = $"{track.ArtistName} · {track.AudioSpecLabel}";
             LyricListView.ItemsSource = store.CurrentLyrics?.Lines;
             _lastLyricIndex = -1;
             RenderQueueList();

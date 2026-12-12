@@ -152,3 +152,39 @@ func TestPausedWithTrackIsStillBusy(t *testing.T) {
 		}
 	}
 }
+
+// L05C keeps reporting "paused" with the last track long after it went quiet; a preview must
+// still be spoken instead of waiting for a change that never comes.
+type staleSpeaker struct {
+	fakeSpeaker
+	reads atomic.Int32
+}
+
+func (s *staleSpeaker) PlayStatus(context.Context, string) (xiaomi.PlayStatus, error) {
+	s.reads.Add(1)
+	return xiaomi.PlayStatus{Status: xiaomi.PlayPaused, AudioID: "8817", Position: 12000, Duration: 180000}, nil
+}
+
+func TestStaleQuietPauseStillGetsSpoken(t *testing.T) {
+	sp := &staleSpeaker{fakeSpeaker: fakeSpeaker{speak: make(chan string, 1), wake: make(chan struct{}, 1)}}
+	s, err := New(filepath.Join(t.TempDir(), "ai.json"), sp, nil, func(context.Context, string) (store.Device, error) {
+		return store.Device{DeviceID: "speaker", Hardware: "L05C", InAccount: true}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := s.Preview(t.Context(), "speaker", Voice{Provider: Provider{Kind: "xiaoai"}}, "测试播报"); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-sp.speak; got != "测试播报" || time.Since(start) > 3*time.Second || sp.reads.Load() < 3 {
+		t.Fatalf("stale pause handled badly: %q after %s, %d reads", got, time.Since(start), sp.reads.Load())
+	}
+}
+
+func TestDescribeStatusNamesEveryField(t *testing.T) {
+	got := describeStatus(xiaomi.PlayStatus{Status: xiaomi.PlayPaused, AudioID: "8817", Position: 12000, Duration: 180000})
+	if got != "状态 2 暂停，曲目 8817，进度 12.0 秒，时长 180.0 秒" {
+		t.Fatal(got)
+	}
+}

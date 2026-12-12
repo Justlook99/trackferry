@@ -155,7 +155,7 @@ public sealed partial class MiniPlayerWindow : Window
         }
         else if (track is not null)
         {
-            var spec = track.QualityBadge;
+            var spec = store.QualityFor(track);
             SublineText.Text = doc?.IsInstrumental == true
                 ? $"{track.ArtistName} · 纯音乐 · {spec}"
                 : $"{track.ArtistName} · {spec}";

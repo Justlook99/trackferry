@@ -513,7 +513,7 @@ func (s *Server) Handler() http.Handler {
 		admin("GET /api/library/servers", s.mediaList)
 		admin("POST /api/library/servers/{kind}", s.mediaLogin)
 		admin("DELETE /api/library/servers/{kind}", s.mediaLogout)
-		admin("GET /api/tech", s.tech)
+		member("GET /api/tech", s.tech)
 		member("GET /api/versions", s.versions)
 	}
 	if s.Stream != nil {

@@ -1168,6 +1168,22 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     // ==================== 5. 实时流转与点歌记录 ====================
 
+    public async Task<SongTech?> GetSongTechAsync(string trackId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(trackId)) return null;
+        var query = long.TryParse(trackId, out var id) && id > 0
+            ? $"track={id}"
+            : $"online={Uri.EscapeDataString(trackId.StartsWith("online:", StringComparison.OrdinalIgnoreCase) ? trackId[7..] : trackId)}";
+        using var doc = await GetJsonAsync($"/api/tech?{query}", ct).ConfigureAwait(false);
+        if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+        var r = doc.RootElement;
+        string Str(string name) => r.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        int Int(string name) => r.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : 0;
+        var known = r.TryGetProperty("known", out var k) && k.ValueKind == JsonValueKind.True;
+        var tech = new SongTech(Str("format"), Int("kbps"), Int("sample_rate"), Int("bits"), Str("tier"), Str("label"), known);
+        return tech.Label.Length == 0 && tech.Format.Length == 0 ? null : tech;
+    }
+
     public async Task<IReadOnlyList<CommandFlowRecord>> GetRecentFlowsAsync(CancellationToken ct = default)
     {
         try

@@ -494,12 +494,17 @@ public sealed partial class MainWindow : Window
         _services.DesktopLyricsWindow?.RenderFrame();
 
         var track = store.CurrentTrack;
+        if (track is not null)
+        {
+            // 在线歌的真实音质开播后才读到，所以每帧对一下
+            var quality = store.QualityFor(track);
+            if (BarQualityBadge.Text != quality) BarQualityBadge.Text = quality;
+        }
         if (track is not null && track.Id != _lastTrackId)
         {
             _lastTrackId = track.Id;
             BarTrackTitle.Text = track.Title;
             BarTrackSubtitle.Text = track.ArtistName;
-            BarQualityBadge.Text = track.QualityBadge;
             BarQualityBox.Visibility = Visibility.Visible;
             BarCoverImage.Source = BrandAssets.CoverFor(track.CoverUri, track.AlbumTitle ?? track.Title);
             _services.TrayIcon?.UpdateTooltip($"TrackFerry · {track.Title} — {track.ArtistName}");
