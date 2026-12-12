@@ -149,7 +149,7 @@
                             Width="30"
                             Height="30"
                             ToolTipService.ToolTip="播放 / 暂停">
-                            <controls:MorphIcon x:Name="PlayPauseIcon" Kind="Playback" Size="13" />
+                            <controls:PlayOrb x:Name="PlayPauseIcon" />
                         </Button>
 
                         <Button Style="{StaticResource TfIconButtonStyle}"

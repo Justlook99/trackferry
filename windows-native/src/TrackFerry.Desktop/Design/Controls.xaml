@@ -120,13 +120,27 @@
     </Style>
 
     <!-- 圆形播放主钮 -->
+    <!-- 圆盘、图标、水面、涟漪全由里面的 PlayOrb 画；Background 给圆盘取色，Foreground 给图标取色，模板本身不画底 -->
     <Style x:Key="TfPlayButtonStyle" TargetType="Button" BasedOn="{StaticResource TfButtonStyle}">
         <Setter Property="Background" Value="{ThemeResource TfStoneBrush}" />
         <Setter Property="Foreground" Value="{ThemeResource TfOnStoneBrush}" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="CornerRadius" Value="999" />
-        <Setter Property="HorizontalContentAlignment" Value="Center" />
-        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}">
+                        <ContentPresenter
+                            Content="{TemplateBinding Content}"
+                            HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch"
+                            AutomationProperties.AccessibilityView="Raw" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
     <!-- 滑块整套模板：由系统 DefaultSliderStyle 改出，只换了圆钮和配色 -->
     <Style x:Key="TfSliderStyle" TargetType="Slider">

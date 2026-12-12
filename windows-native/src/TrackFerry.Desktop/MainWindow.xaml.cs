@@ -978,21 +978,24 @@ public sealed partial class MainWindow : Window
         var speakers = await _services.ApiClient.GetSpeakersAsync();
 
         DeviceCardsPanel.Children.Clear();
+        // 分两组：正在输出的设备单独一组，其余设备一组；每台设备一行，不再是一张张大卡
+        var currentGroup = DeviceGroup(palette);
+        var otherGroup = DeviceGroup(palette);
         foreach (var target in targets)
         {
             var t = target;
             var isCurrent = t.Id == store.ActiveOutputTarget.Id;
             var spk = speakers.FirstOrDefault(s => s.DeviceId == t.Id);
 
-            string playingTitle;
-            string playingSub;
+            string? playingTitle;
+            string? playingArtist;
             string? coverKey;
             bool isPlayingNow;
 
             if (t.Kind == OutputTargetKind.LocalDesktop)
             {
-                playingTitle = store.CurrentTrack?.Title ?? "当前空闲";
-                playingSub = store.CurrentTrack is not null ? $"{store.CurrentTrack.ArtistName} · 本机高保真" : "点击任意曲目开始聆听";
+                playingTitle = store.CurrentTrack?.Title;
+                playingArtist = store.CurrentTrack?.ArtistName;
                 coverKey = store.CurrentTrack?.AlbumTitle ?? store.CurrentTrack?.Title;
                 isPlayingNow = store.IsPlaying;
             }
@@ -1000,90 +1003,81 @@ public sealed partial class MainWindow : Window
             {
                 // 当前查看的远端：用播放器里同步来的状态，音箱列表那边常常还没更新
                 playingTitle = remoteNow.Title;
-                playingSub = spk is not null ? $"{remoteNow.ArtistName} · 音量 {spk.Volume}%" : remoteNow.ArtistName;
+                playingArtist = remoteNow.ArtistName;
                 coverKey = remoteNow.AlbumTitle ?? remoteNow.Title;
                 isPlayingNow = store.IsPlaying;
             }
             else if (spk is not null && !string.IsNullOrWhiteSpace(spk.CurrentTrackTitle))
             {
                 playingTitle = spk.CurrentTrackTitle;
-                playingSub = $"{spk.CurrentTrackArtist ?? "正在播放"} · 音量 {spk.Volume}%";
+                playingArtist = spk.CurrentTrackArtist;
                 coverKey = spk.CurrentTrackTitle;
                 isPlayingNow = spk.IsPlaying;
             }
             else
             {
-                playingTitle = string.IsNullOrWhiteSpace(t.CurrentTrackTitle) ? "当前空闲" : t.CurrentTrackTitle;
-                playingSub = spk is not null ? $"{spk.Model} · 音量 {spk.Volume}%" : t.ModelLabel;
-                coverKey = t.CurrentTrackTitle ?? t.Name;
+                playingTitle = string.IsNullOrWhiteSpace(t.CurrentTrackTitle) ? null : t.CurrentTrackTitle;
+                playingArtist = null;
+                coverKey = t.CurrentTrackTitle;
                 isPlayingNow = false;
             }
 
-            var card = new Border
+            // 第二行：在放什么；没在放就写状态，音量放最后
+            var detail = playingTitle is null
+                ? (t.IsOnline || t.Kind == OutputTargetKind.LocalDesktop ? "空闲" : "离线")
+                : string.IsNullOrWhiteSpace(playingArtist) ? playingTitle : $"{playingTitle} — {playingArtist}";
+            if (spk is not null) detail += $" · 音量 {spk.Volume}%";
+
+            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(12, 10, 10, 10), Background = new SolidColorBrush(Colors.Transparent) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            // 左：封面；空闲时是设备图标。正在放时右下角一个小亮点
+            var art = new Grid { Width = 40, Height = 40 };
+            if (playingTitle is not null)
             {
-                CornerRadius = new CornerRadius(14),
-                Background = new SolidColorBrush(palette.Bg),
-                BorderBrush = new SolidColorBrush(isCurrent ? palette.Stone : palette.Line),
-                BorderThickness = new Thickness(isCurrent ? 1.5 : 1),
-                Padding = new Thickness(14, 12, 14, 12)
-            };
-
-            var root = new StackPanel { Spacing = 10 };
-
-            // 顶行：设备图标 + 名称 + 状态点
-            var head = new Grid { ColumnSpacing = 8 };
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var devIcon = new MorphIcon { Kind = MorphIcon.Output(t.Kind), Size = 15, Foreground = new SolidColorBrush(palette.Stone) };
-            head.Children.Add(devIcon);
-
-            var devTitle = new TextBlock { Text = t.Name, FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(palette.Ink), VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(devTitle, 1);
-            head.Children.Add(devTitle);
-
-            var badge = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-            badge.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 7, Height = 7, Fill = new SolidColorBrush(isPlayingNow ? palette.Stone : (t.IsOnline ? palette.Ok : palette.Ink3)) });
-            badge.Children.Add(new TextBlock { Text = isCurrent ? "当前输出" : (isPlayingNow ? "正在播放" : (t.IsOnline ? "在线" : "离线")), FontSize = 11, Foreground = new SolidColorBrush(isCurrent ? palette.Stone : palette.Ink3) });
-            Grid.SetColumn(badge, 2);
-            head.Children.Add(badge);
-            root.Children.Add(head);
-
-            // 中行：真实封面 + 正在播放的曲目信息 + 远程播控按钮
-            var mid = new Grid { ColumnSpacing = 10 };
-            mid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            mid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            mid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var miniCover = new Border
+                art.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Child = new Image { Source = BrandAssets.CoverFor(null, coverKey), Stretch = Stretch.UniformToFill }
+                });
+            }
+            else
             {
-                Width = 42,
-                Height = 42,
-                CornerRadius = new CornerRadius(9),
-                BorderBrush = new SolidColorBrush(palette.Line),
-                BorderThickness = new Thickness(1),
-                Child = new Image { Source = BrandAssets.CoverFor(null, coverKey), Stretch = Stretch.UniformToFill }
-            };
-            mid.Children.Add(miniCover);
+                art.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Background = new SolidColorBrush(WithAlpha(palette.Ink, 0.06)),
+                    Child = new MorphIcon { Kind = MorphIcon.Output(t.Kind), Size = 17, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(t.IsOnline || t.Kind == OutputTargetKind.LocalDesktop ? palette.Ink2 : palette.Ink3) }
+                });
+            }
+            if (isPlayingNow)
+            {
+                art.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
+                {
+                    Width = 10, Height = 10, Margin = new Thickness(0, 0, -3, -3),
+                    HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+                    Fill = new SolidColorBrush(palette.Stone), Stroke = new SolidColorBrush(palette.SheetSolid), StrokeThickness = 2
+                });
+            }
+            row.Children.Add(art);
 
-            var songInfo = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
-            songInfo.Children.Add(new TextBlock { Text = playingTitle, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(palette.Ink), TextTrimming = TextTrimming.CharacterEllipsis });
-            songInfo.Children.Add(new TextBlock { Text = playingSub, FontSize = 11.5, Foreground = new SolidColorBrush(palette.Ink2), TextTrimming = TextTrimming.CharacterEllipsis });
-            Grid.SetColumn(songInfo, 1);
-            mid.Children.Add(songInfo);
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
+            text.Children.Add(new TextBlock { Text = t.Name, FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(isCurrent ? palette.Stone : palette.Ink), TextTrimming = TextTrimming.CharacterEllipsis });
+            text.Children.Add(new TextBlock { Text = detail, FontSize = 11.5, Foreground = new SolidColorBrush(palette.Ink3), TextTrimming = TextTrimming.CharacterEllipsis });
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
 
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
             if (t.Kind == OutputTargetKind.XiaoAiSpeaker && spk is not null)
             {
                 var ctrlBtn = new Button
                 {
-                    Background = new SolidColorBrush(palette.Elevated),
-                    BorderBrush = new SolidColorBrush(palette.Line),
-                    BorderThickness = new Thickness(1),
-                    Padding = new Thickness(8, 6, 8, 6),
-                    CornerRadius = new CornerRadius(9),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Content = new MorphIcon { Kind = IconKind.Playback, Active = isPlayingNow, ActionSubject = t.Name, Size = 12, Foreground = new SolidColorBrush(palette.Ink) }
+                    Style = (Style)Application.Current.Resources["TfIconButtonStyle"],
+                    Padding = new Thickness(8),
+                    CornerRadius = new CornerRadius(999),
+                    Content = new MorphIcon { Kind = IconKind.Playback, Active = isPlayingNow, ActionSubject = t.Name, Size = 13, Foreground = new SolidColorBrush(palette.Ink2) }
                 };
                 ctrlBtn.Click += async (_, _) =>
                 {
@@ -1093,49 +1087,22 @@ public sealed partial class MainWindow : Window
                     ShowToast(!r.Ok ? $"{t.Name} 没照做{(string.IsNullOrWhiteSpace(r.Message) ? "" : "：" + r.Message)}" : isPlayingNow ? $"已暂停 {t.Name}" : $"已恢复 {t.Name} 播放");
                     await RenderDeviceSwitchDrawerAsync();
                 };
-                Grid.SetColumn(ctrlBtn, 2);
-                mid.Children.Add(ctrlBtn);
+                actions.Children.Add(ctrlBtn);
             }
-            root.Children.Add(mid);
-
-            // 底行：1:1 对齐 Web，严格区分「查看/遥控此设备」与「把当前曲目推过去」两个动作
             if (!isCurrent)
             {
-                var actionGrid = new Grid { ColumnSpacing = 8 };
-                actionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                actionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-                var lookAtBtn = new Button
-                {
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(8, 6, 8, 6),
-                    Background = new SolidColorBrush(palette.Elevated),
-                    Foreground = new SolidColorBrush(palette.Ink),
-                    BorderBrush = new SolidColorBrush(palette.Line),
-                    BorderThickness = new Thickness(1),
-                    Content = "查看此设备",
-                    FontSize = 12
-                };
-                lookAtBtn.Click += async (_, _) =>
-                {
-                    await _services.PlaybackStore.SelectOutputTargetAsync(t);
-                    ShowToast($"已切换到查看：{t.Name}（未推歌）");
-                    await RenderDeviceSwitchDrawerAsync();
-                };
-                actionGrid.Children.Add(lookAtBtn);
-
+                // 把当前这首接力过去：小号文字钮，石黄字、浅底，不再是整排大色块
                 var handoffBtn = new Button
                 {
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(8, 6, 8, 6),
-                    Background = new SolidColorBrush(palette.Stone),
-                    Foreground = new SolidColorBrush(palette.Bg),
-                    BorderThickness = new Thickness(0),
-                    Content = t.Kind == OutputTargetKind.LocalDesktop ? "切回本机播放" : "把这首歌推过去",
-                    FontSize = 12
+                    Padding = new Thickness(11, 5, 11, 5),
+                    CornerRadius = new CornerRadius(999),
+                    Background = new SolidColorBrush(WithAlpha(palette.Stone, 0.14)),
+                    Foreground = new SolidColorBrush(palette.Stone),
+                    FontSize = 12,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Content = t.Kind == OutputTargetKind.LocalDesktop ? "切回" : "接力"
                 };
+                ToolTipService.SetToolTip(handoffBtn, t.Kind == OutputTargetKind.LocalDesktop ? "切回本机播放" : $"把这首歌连同进度推到 {t.Name}");
                 handoffBtn.Click += async (_, _) =>
                 {
                     ShowToast($"正在将当前队列与进度推至 {t.Name}…");
@@ -1143,15 +1110,64 @@ public sealed partial class MainWindow : Window
                     ShowToast(ok ? $"已接力推送至 {t.Name}" : $"推送至 {t.Name} 失败");
                     await RenderDeviceSwitchDrawerAsync();
                 };
-                Grid.SetColumn(handoffBtn, 1);
-                actionGrid.Children.Add(handoffBtn);
-                root.Children.Add(actionGrid);
+                actions.Children.Add(handoffBtn);
+            }
+            Grid.SetColumn(actions, 2);
+            row.Children.Add(actions);
+
+            if (!isCurrent)
+            {
+                // 点这一行：切过去查看、遥控，不推歌
+                ToolTipService.SetToolTip(text, $"查看并遥控 {t.Name}（不推歌）");
+                var hover = new SolidColorBrush(WithAlpha(palette.Ink, 0.05));
+                row.PointerEntered += (_, _) => row.Background = hover;
+                row.PointerExited += (_, _) => row.Background = new SolidColorBrush(Colors.Transparent);
+                row.Tapped += async (_, e) =>
+                {
+                    if (InsideButton(e.OriginalSource as DependencyObject, row)) return;
+                    await _services.PlaybackStore.SelectOutputTargetAsync(t);
+                    ShowToast($"已切换到查看：{t.Name}（未推歌）");
+                    await RenderDeviceSwitchDrawerAsync();
+                };
             }
 
-            card.Child = root;
-            DeviceCardsPanel.Children.Add(card);
+            var group = isCurrent ? currentGroup : otherGroup;
+            var rows = (StackPanel)group.Child;
+            if (rows.Children.Count > 0)
+                rows.Children.Add(new Border { Height = 1, Margin = new Thickness(64, 0, 0, 0), Background = new SolidColorBrush(palette.Line) });
+            rows.Children.Add(row);
         }
+
+        AddDeviceSection("正在输出", currentGroup, palette);
+        AddDeviceSection("其他设备", otherGroup, palette);
     }
+
+    private static Border DeviceGroup(TrackFerryPalette palette) => new()
+    {
+        CornerRadius = new CornerRadius(12),
+        Background = new SolidColorBrush(palette.Elevated),
+        BorderBrush = new SolidColorBrush(palette.Line),
+        BorderThickness = new Thickness(1),
+        Child = new StackPanel()
+    };
+
+    private void AddDeviceSection(string title, Border group, TrackFerryPalette palette)
+    {
+        if (((StackPanel)group.Child).Children.Count == 0) return;
+        var section = new StackPanel { Spacing = 6 };
+        section.Children.Add(new TextBlock { Text = title, FontSize = 11.5, Margin = new Thickness(4, 0, 0, 0), Foreground = new SolidColorBrush(palette.Ink3) });
+        section.Children.Add(group);
+        DeviceCardsPanel.Children.Add(section);
+    }
+
+    private static bool InsideButton(DependencyObject? source, DependencyObject stop)
+    {
+        for (var node = source; node != null && node != stop; node = VisualTreeHelper.GetParent(node))
+            if (node is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase) return true;
+        return false;
+    }
+
+    private static Color WithAlpha(Color c, double alpha) => Color.FromArgb((byte)(255 * alpha), c.R, c.G, c.B);
 
     /// <summary>当前输出那张卡上的播放键：走播放器，状态、进度、歌词一起更新。</summary>
     private async Task<bool> TogglePlayFromDrawerAsync()

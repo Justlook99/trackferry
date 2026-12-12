@@ -269,7 +269,7 @@
                                     Width="38"
                                     Height="38"
                                     ToolTipService.ToolTip="播放 / 暂停 (Space)">
-                                    <controls:MorphIcon x:Name="BarPlayPauseIcon" Kind="Playback" Active="False" Size="16" />
+                                    <controls:PlayOrb x:Name="BarPlayPauseIcon" />
                                 </Button>
                                 <Button Style="{StaticResource TfIconButtonStyle}" Click="OnNextClick" Padding="7" ToolTipService.ToolTip="下一首">
                                     <controls:MorphIcon Kind="Next" Size="16" Foreground="{ThemeResource TfInkBrush}" />
@@ -509,7 +509,7 @@
 
                 <!-- 滚动条让出一条槽，不压卡片；卡片左右留 2 像素，描边不被裁 -->
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,0,-14,0" Padding="0,0,14,0">
-                    <StackPanel x:Name="DeviceCardsPanel" Spacing="10" Margin="2,2,2,2" />
+                    <StackPanel x:Name="DeviceCardsPanel" Spacing="16" Margin="2,2,2,2" />
                 </ScrollViewer>
 
                 <Grid Grid.Row="2" ColumnSpacing="8">

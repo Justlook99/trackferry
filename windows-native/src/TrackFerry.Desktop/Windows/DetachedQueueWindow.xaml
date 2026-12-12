@@ -84,7 +84,7 @@
                         <controls:MorphIcon Kind="Previous" Size="14" Foreground="{ThemeResource TfInkBrush}" />
                     </Button>
                     <Button Style="{StaticResource TfPlayButtonStyle}" Click="OnPlayPauseClick" Width="36" Height="36">
-                        <controls:MorphIcon x:Name="FooterPlayIcon" Kind="Playback" Active="False" Size="15" />
+                        <controls:PlayOrb x:Name="FooterPlayIcon" />
                     </Button>
                     <Button Style="{StaticResource TfIconButtonStyle}" Click="OnNextClick" ToolTipService.ToolTip="下一首" Padding="7">
                         <controls:MorphIcon Kind="Next" Size="14" Foreground="{ThemeResource TfInkBrush}" />
