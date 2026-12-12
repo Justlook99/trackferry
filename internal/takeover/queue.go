@@ -1102,8 +1102,19 @@ func (d *Dispatcher) SnapshotContinuation(dev string, current Item) ([]Item, int
 		it, ok := q.outside[id]
 		return it, ok
 	}
+	// 切歌时位置先挪到下一首，新歌找到能放的地址才开播；这段时间响着的还是原来那首。
+	// 按响着的那首在列表里的位置取，不能把它塞到新位置上，否则列表和当前歌都会错一下。
+	pos := q.pos
+	if !q.aside && !sameItem(item, q.ids[pos], current) {
+		for i, id := range q.ids {
+			if sameItem(item, id, current) {
+				pos = i
+				break
+			}
+		}
+	}
 	var items []Item
-	for _, id := range q.ids[:q.pos] {
+	for _, id := range q.ids[:pos] {
 		if it, ok := item(id); ok {
 			items = append(items, it)
 		}
@@ -1115,12 +1126,25 @@ func (d *Dispatcher) SnapshotContinuation(dev string, current Item) ([]Item, int
 			items = append(items, Item{ID: w.Track})
 		}
 	}
-	for _, id := range q.ids[q.pos+1:] {
+	for _, id := range q.ids[pos+1:] {
 		if it, ok := item(id); ok {
 			items = append(items, it)
 		}
 	}
 	return items, at, Continuation{List: q.list, Mode: q.mode, Drift: q.drift, PlaylistID: q.playlistID, SessionMS: q.sessionMS}
+}
+
+// sameItem says whether slot id of a queue holds the song current.
+func sameItem(item func(int64) (Item, bool), id int64, current Item) bool {
+	it, ok := item(id)
+	switch {
+	case !ok:
+		return false
+	case it.ID > 0 || current.ID > 0:
+		return it.ID == current.ID
+	default:
+		return it.Online != "" && it.Online == current.Online
+	}
 }
 
 // Item is one song handed over: a song of the library (ID) or an online one (Online, its key).
@@ -1247,6 +1271,10 @@ func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list 
 		}
 		q.pos = k
 		run, err := d.pushAt(ctx, dev, rt, func() func(End) { return d.follow(q) }, offset, false, d.progressOf(q, rt))
+		if errors.Is(err, ErrCannotSeek) && offset > 0 {
+			// The remembered song cannot start midway (an M4A, say): it starts from its top rather than the list from its first song.
+			run, err = d.pushAt(ctx, dev, rt, func() func(End) { return d.follow(q) }, 0, false, d.progressOf(q, rt))
+		}
 		if err == nil {
 			d.warm(q)
 		}

@@ -152,6 +152,44 @@ class PlaybackStore(
         syncClockAnchor(0L, 0L, false)
     }
 
+    private var savedLocal: Pair<List<Track>, Int>? = null
+
+    /** 从本机切去查看音箱/电视前记下本机的列表，切回来时放回去，不被远端的歌顶掉。 */
+    fun saveLocalSession() = synchronized(queueLock) {
+        val s = _state.value
+        savedLocal = if (s.queue.isEmpty()) null else s.queue to s.currentIndex
+    }
+
+    /** 切回本机查看：放回切走前的本机列表。返回是否放回了。 */
+    fun restoreLocalSession(): Boolean = synchronized(queueLock) {
+        val (tracks, idx) = savedLocal ?: return@synchronized false
+        savedLocal = null
+        val safeIdx = resetNativeQueue(tracks, idx.coerceAtLeast(0)).coerceIn(0, tracks.lastIndex)
+        _state.update { it.copy(queue = tracks, currentIndex = safeIdx, durationMs = tracks[safeIdx].durationMs, pendingSeekTargetMs = null, isScrubbing = false) }
+        true
+    }
+
+    /** 已经从远端接回本机在放：不再放回旧的本机列表。 */
+    fun dropLocalSession() = synchronized(queueLock) { savedLocal = null }
+
+    /** 查看的音箱/电视没在放：歌、进度、列表都清掉，显示「没在放」，不留上一台的残影。 */
+    fun showRemoteIdle() = synchronized(queueLock) {
+        resetNativeQueue(emptyList(), -1)
+        _state.update { s ->
+            s.copy(
+                queue = emptyList(),
+                currentIndex = 0,
+                isPlaying = false,
+                isBuffering = false,
+                positionMs = 0L,
+                durationMs = 0L,
+                pendingSeekTargetMs = null,
+                isScrubbing = false,
+            )
+        }
+        syncClockAnchor(0L, 0L, false)
+    }
+
     fun selectTrackAt(index: Int, autoPlay: Boolean = true) = synchronized(queueLock) {
         val selected = queueCommand("select") { put("index", index) }?.position
             ?: index.takeIf { it in _state.value.queue.indices } ?: -1
@@ -467,6 +505,10 @@ class PlaybackStore(
     }
 
     fun setErrorMessage(message: String?) {
+        // 所有弹给用户的报错都进诊断日志
+        if (!message.isNullOrBlank() && message != _state.value.errorMessage) {
+            com.trackferry.nativeapp.core.DiagLog.w("提示", message)
+        }
         _state.update { it.copy(errorMessage = message) }
     }
 
@@ -489,6 +531,13 @@ class PlaybackStore(
 
     fun toggleCommentBubbles() {
         _state.update { it.copy(showCommentBubbles = !it.showCommentBubbles) }
+    }
+
+    /** 收藏状态立刻反映到播放页和队列里，不等曲库刷新。 */
+    fun setFavorite(trackId: String, favorite: Boolean) = synchronized(queueLock) {
+        _state.update { s ->
+            s.copy(queue = s.queue.map { q -> if (q.id == trackId) q.copy(isFavorite = favorite) else q })
+        }
     }
 
     fun syncTrackMetadata(updatedTracks: List<Track>) = synchronized(queueLock) {

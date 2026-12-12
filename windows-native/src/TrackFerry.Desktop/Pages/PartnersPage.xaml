@@ -18,7 +18,7 @@
 
                     <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnOpenClaimClick" HorizontalAlignment="Right">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE70F;" FontSize="11.5" Foreground="{ThemeResource TfStoneBrush}" />
+                            <FontIcon Glyph="&#xE70F;" FontSize="12" Foreground="{ThemeResource TfStoneBrush}" />
                             <TextBlock Text="凭单号修改我的名片" FontSize="12" Foreground="{ThemeResource TfInkBrush}" />
                         </StackPanel>
                     </Button>
@@ -134,7 +134,7 @@
                             </StackPanel>
                             <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="JoinToggleBtn" Click="OnToggleJoinClick" HorizontalAlignment="Right" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xEB52;" FontSize="12.5" />
+                                    <FontIcon Glyph="&#xEB52;" FontSize="13" />
                                     <TextBlock x:Name="JoinToggleText" Text="上船" FontSize="13" FontWeight="SemiBold" />
                                 </StackPanel>
                             </Button>

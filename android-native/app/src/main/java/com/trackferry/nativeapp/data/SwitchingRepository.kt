@@ -99,6 +99,7 @@ class SwitchingRepository(
     override fun getOnlineSearchResults(query: String): List<Track> = currentDelegate().getOnlineSearchResults(query)
 
     override fun toggleFavorite(trackId: String) = currentDelegate().toggleFavorite(trackId)
+    override fun setFavorite(track: Track, enabled: Boolean) = currentDelegate().setFavorite(track, enabled)
 
     override fun addTrackToPlaylist(playlistId: String, trackId: String) =
         currentDelegate().addTrackToPlaylist(playlistId, trackId)

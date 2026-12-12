@@ -167,7 +167,7 @@ public sealed partial class MiniPlayerWindow : Window
         {
             var cur = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DisplayedPositionSeconds));
             var dur = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DurationSeconds));
-            TimeOrVolText.Text = $"{cur} / {dur}";
+            TimeOrVolText.Text = store.IsSwitchingTrack ? "正在换歌…" : $"{cur} / {dur}";
             TimeOrVolText.Foreground = new SolidColorBrush(p.Ink3);
         }
 
@@ -190,6 +190,7 @@ public sealed partial class MiniPlayerWindow : Window
         }
 
         MiniProgressBar.ThemePreset = _services.ThemeManager.CurrentPreset;
+        MiniProgressBar.IsWaiting = store.IsSwitchingTrack;
         MiniProgressBar.UpdateProgress(
             store.DisplayedPositionSeconds,
             store.BufferedSeconds,
@@ -240,7 +241,11 @@ public sealed partial class MiniPlayerWindow : Window
     private async void OnPrevClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.PreviousAsync();
     private async void OnPlayPauseClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.TogglePlayPauseAsync();
     private async void OnNextClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.NextAsync();
-    private async void OnFavClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.ToggleCurrentFavoriteAsync();
+    private async void OnFavClick(object sender, RoutedEventArgs e)
+    {
+        if (_services.MainWindow is { } main) await main.ToggleFavoriteWithToastAsync();
+        else await _services.PlaybackStore.ToggleCurrentFavoriteAsync();
+    }
     private void OnToggleLyricsClick(object sender, RoutedEventArgs e) => _services.ToggleDesktopLyrics();
 
     private void OnPinToggleClick(object sender, RoutedEventArgs e)

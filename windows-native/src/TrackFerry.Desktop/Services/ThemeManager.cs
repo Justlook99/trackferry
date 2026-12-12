@@ -376,6 +376,12 @@ public sealed class ThemeManager
         SetBrush(res, "ToggleSwitchStrokeOff", A(p.Ink, 0x59));
         SetBrush(res, "ToggleSwitchStrokeOffPointerOver", A(p.Ink, 0x80));
         SetBrush(res, "ToggleSwitchKnobFillOff", p.Ink2);
+        // 自绘滑块（Design/Controls.xaml 的 TfSliderStyle）
+        SetBrush(res, "TfSliderTrackBrush", A(p.Ink, p.IsDark ? (byte)0x24 : (byte)0x1C));
+        SetBrush(res, "TfSliderValueBrush", p.Stone);
+        SetBrush(res, "TfSliderThumbBrush", p.IsDark ? p.Ink : Color.FromArgb(255, 255, 255, 255));
+        SetBrush(res, "TfSliderThumbStrokeBrush", p.IsDark ? Color.FromArgb(0x40, 0, 0, 0) : A(p.Ink, 0x2E));
+        SetBrush(res, "TfSliderShadowBrush", Color.FromArgb(p.IsDark ? (byte)0x59 : (byte)0x1F, 0, 0, 0));
     }
 
     private static void SetBrush(ResourceDictionary res, string key, Color color)

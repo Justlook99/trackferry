@@ -21,6 +21,7 @@ public sealed class TrayIconManager : IDisposable
     private const uint CmdDesktopLyrics = 40006;
     private const uint CmdDesktopLyricsLock = 40007;
     private const uint CmdExit = 40009;
+    private const int WM_LBUTTONUP = 0x0202;
 
     private readonly IntPtr _hwnd;
     private readonly PlaybackStore _store;
@@ -29,6 +30,7 @@ public sealed class TrayIconManager : IDisposable
     private readonly Action _toggleDesktopLyrics;
     private readonly Action _toggleDesktopLyricsLock;
     private readonly Action _exitApplication;
+    private readonly Action? _openSettings;
     private readonly Win32Interop.SubclassProc _subclassProc;
     private IntPtr _trayIconHandle;
     private bool _ownsTrayIconHandle;
@@ -45,8 +47,10 @@ public sealed class TrayIconManager : IDisposable
         Action toggleMiniPlayer,
         Action toggleDesktopLyrics,
         Action toggleDesktopLyricsLock,
-        Action exitApplication)
+        Action exitApplication,
+        Action? openSettings = null)
     {
+        _openSettings = openSettings;
         _hwnd = hwnd;
         _store = store;
         _showMainWindow = showMainWindow;
@@ -82,7 +86,7 @@ public sealed class TrayIconManager : IDisposable
 
     private void AddTrayIcon()
     {
-        var data = CreateIconData("TrackFerry · 发烧级桌面音乐客户端");
+        var data = CreateIconData("TrackFerry");
         _iconAdded = Win32Interop.Shell_NotifyIconW(Win32Interop.NIM_ADD, ref data);
     }
 
@@ -130,7 +134,7 @@ public sealed class TrayIconManager : IDisposable
         if (uMsg == Win32Interop.WM_TRAYICON)
         {
             var mouseMsg = lParam.ToInt32() & 0xFFFF;
-            if (mouseMsg == Win32Interop.WM_LBUTTONDBLCLK)
+            if (mouseMsg == Win32Interop.WM_LBUTTONDBLCLK || mouseMsg == WM_LBUTTONUP)
             {
                 _showMainWindow();
                 return IntPtr.Zero;
@@ -144,41 +148,51 @@ public sealed class TrayIconManager : IDisposable
         return Win32Interop.DefSubclassProc(hWnd, uMsg, wParam, lParam);
     }
 
+    private TrayMenuWindow? _menu;
+
     private void ShowContextMenu()
+    {
+        Win32Interop.GetCursorPos(out var pt);
+        var items = new List<TrayMenuWindow.Item?>
+        {
+            new("\uE80F", "打开主窗口", null, false, () => DispatchTrayCommand(CmdShowMain)),
+            new("\uE8A7", "迷你播放器", null, false, () => DispatchTrayCommand(CmdMiniPlayer)),
+            null,
+            new("\uE8D2", "桌面歌词", "Ctrl+Alt+L", IsDesktopLyricsVisible, () => DispatchTrayCommand(CmdDesktopLyrics)),
+            new(IsDesktopLyricsLocked ? "\uE72E" : "\uE785", "锁定桌面歌词", "Ctrl+Alt+Shift+L", IsDesktopLyricsLocked, () => DispatchTrayCommand(CmdDesktopLyricsLock)),
+            null,
+            new("\uE713", "设置", null, false, () => _openSettings?.Invoke()),
+            new("\uE7E8", "退出 TrackFerry", null, false, () => DispatchTrayCommand(CmdExit)),
+        };
+        try
+        {
+            _menu ??= new TrayMenuWindow();
+            _menu.ShowAt(pt.X, pt.Y, items);
+        }
+        catch (Exception ex)
+        {
+            TrackFerry.CoreBridge.Diagnostics.DiagLog.E("托盘", "托盘菜单打不开，改用系统菜单", ex);
+            _menu = null;
+            ShowNativeMenu(pt);
+        }
+    }
+
+    /// <summary>自绘菜单出问题时的退路：系统菜单。</summary>
+    private void ShowNativeMenu(Win32Interop.POINT pt)
     {
         var hMenu = Win32Interop.CreatePopupMenu();
         if (hMenu == IntPtr.Zero) return;
-
         try
         {
-            var playLabel = _store.IsPlaying ? "暂停播放" : "继续播放";
-            Win32Interop.AppendMenuW(hMenu, Win32Interop.MF_STRING, new UIntPtr(CmdShowMain), "打开 TrackFerry 主窗口");
+            Win32Interop.AppendMenuW(hMenu, Win32Interop.MF_STRING, new UIntPtr(CmdShowMain), "打开主窗口");
             Win32Interop.AppendMenuW(hMenu, Win32Interop.MF_SEPARATOR, UIntPtr.Zero, null);
-            Win32Interop.AppendMenuW(hMenu, Win32Interop.MF_STRING, new UIntPtr(CmdPlayPause), playLabel);
+            Win32Interop.AppendMenuW(hMenu, Win32Interop.MF_STRING, new UIntPtr(CmdPlayPause), _store.IsPlaying ? "暂停" : "播放");
             Win32Interop.AppendMenuW(hMenu, Win32Interop.MF_STRING, new UIntPtr(CmdPrev), "上一首");
             Win32Interop.AppendMenuW(hMenu, Win32Interop.MF_STRING, new UIntPtr(CmdNext), "下一首");
             Win32Interop.AppendMenuW(hMenu, Win32Interop.MF_SEPARATOR, UIntPtr.Zero, null);
-            Win32Interop.AppendMenuW(hMenu, Win32Interop.MF_STRING, new UIntPtr(CmdMiniPlayer), "迷你播放器");
-            Win32Interop.AppendMenuW(
-                hMenu,
-                Win32Interop.MF_STRING | (IsDesktopLyricsVisible ? Win32Interop.MF_CHECKED : 0),
-                new UIntPtr(CmdDesktopLyrics),
-                "桌面歌词浮窗");
-            Win32Interop.AppendMenuW(
-                hMenu,
-                Win32Interop.MF_STRING,
-                new UIntPtr(CmdDesktopLyricsLock),
-                IsDesktopLyricsLocked ? "解锁桌面歌词 (Ctrl+Alt+Shift+L)" : "锁定桌面歌词穿透");
-            Win32Interop.AppendMenuW(hMenu, Win32Interop.MF_SEPARATOR, UIntPtr.Zero, null);
             Win32Interop.AppendMenuW(hMenu, Win32Interop.MF_STRING, new UIntPtr(CmdExit), "退出 TrackFerry");
-
-            Win32Interop.GetCursorPos(out var pt);
             Win32Interop.SetForegroundWindow(_hwnd);
-            var cmd = Win32Interop.TrackPopupMenuEx(
-                hMenu,
-                Win32Interop.TPM_RIGHTBUTTON | Win32Interop.TPM_RETURNCMD,
-                pt.X, pt.Y, _hwnd, IntPtr.Zero);
-
+            var cmd = Win32Interop.TrackPopupMenuEx(hMenu, Win32Interop.TPM_RIGHTBUTTON | Win32Interop.TPM_RETURNCMD, pt.X, pt.Y, _hwnd, IntPtr.Zero);
             DispatchTrayCommand(cmd);
         }
         finally
@@ -186,6 +200,20 @@ public sealed class TrayIconManager : IDisposable
             Win32Interop.DestroyMenu(hMenu);
         }
     }
+
+    /// <summary>第一次关到托盘时冒个气泡，告诉用户程序还在。</summary>
+    public void ShowBalloon(string title, string text)
+    {
+        if (!_iconAdded || _disposed) return;
+        var data = CreateIconData("TrackFerry");
+        data.uFlags |= NIF_INFO;
+        data.szInfoTitle = title;
+        data.szInfo = text;
+        data.dwInfoFlags = 0x00000004 | 0x00000020; // NIIF_USER | NIIF_LARGE_ICON：用程序自己的图标
+        Win32Interop.Shell_NotifyIconW(Win32Interop.NIM_MODIFY, ref data);
+    }
+
+    private const uint NIF_INFO = 0x00000010;
 
     private void DispatchTrayCommand(uint cmd)
     {
@@ -245,6 +273,7 @@ public sealed class TrayIconManager : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        try { _menu?.Close(); } catch { }
         if (_iconAdded)
         {
             var data = CreateIconData(string.Empty);

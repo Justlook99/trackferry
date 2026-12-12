@@ -875,6 +875,14 @@ func (s *Service) Enqueue(ctx context.Context, songs []SongReq, favTargets, play
 			out = append(out, snap)
 			continue
 		}
+		// 同一首之前没下成：把那条重新排队，不再新添一行（否则自动收藏、补缺歌会把同一首堆成几十条失败记录）
+		if failed := s.requeueFailedLocked(req, favTargets, playlistIDs); failed != nil {
+			snap := cloneTask(failed)
+			s.mu.Unlock()
+			toWake = append(toWake, failed.ID)
+			out = append(out, snap)
+			continue
+		}
 
 		now := time.Now().UnixMilli()
 		title := strings.TrimSpace(req.Title)
@@ -949,9 +957,44 @@ func (s *Service) enrichReq(ctx context.Context, req SongReq) SongReq {
 }
 
 func (s *Service) findActiveLocked(req SongReq) *Task {
+	return s.findLocked(req, (*Task).active)
+}
+
+// requeueFailedLocked 把同一首没下成的旧记录重新排队并合并回写目标，顺手删掉它的重复失败记录；没有就返回 nil。
+func (s *Service) requeueFailedLocked(req SongReq, favTargets, playlistIDs []string) *Task {
+	failed := s.findLocked(req, func(t *Task) bool { return t.Status == StatusFailed })
+	if failed == nil {
+		return nil
+	}
+	failed.Status = StatusQueued
+	failed.Message = "已重新加入转存队列"
+	failed.WantFavorites = compactStrings(append(failed.WantFavorites, favTargets...))
+	failed.WantPlaylists = compactStrings(append(failed.WantPlaylists, playlistIDs...))
+	failed.UpdatedMS = time.Now().UnixMilli()
+	s.dropFailedTwinsLocked(failed)
+	return failed
+}
+
+// dropFailedTwinsLocked 删掉和 keep 同一首、也没下成的旧记录（老版本会重复添加）。
+func (s *Service) dropFailedTwinsLocked(keep *Task) {
+	normT, normA := names.Norm(keep.Title), names.Norm(keep.Artist)
+	s.tasks = slices.DeleteFunc(s.tasks, func(t *Task) bool {
+		if t == keep || t.Status != StatusFailed {
+			return false
+		}
+		same := (keep.Key != "" && t.Key == keep.Key) || (normT != "" && names.Norm(t.Title) == normT && names.Norm(t.Artist) == normA)
+		if same {
+			delete(s.byID, t.ID)
+		}
+		return same
+	})
+}
+
+// findLocked 找同一首歌（同一个在线键，或歌名歌手相同）且满足 keep 的任务。
+func (s *Service) findLocked(req SongReq, keep func(*Task) bool) *Task {
 	normT, normA := names.Norm(req.Title), names.Norm(req.Artist)
 	for _, t := range s.tasks {
-		if !t.active() {
+		if !keep(t) {
 			continue
 		}
 		if req.Key != "" && t.Key == req.Key {

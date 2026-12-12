@@ -39,16 +39,44 @@ public sealed class GlobalHotkeyManager : IDisposable
         RegisterAll();
     }
 
+    private bool _enabled = true;
+
+    /// <summary>设置里关掉全局快捷键时注销，让给别的程序用。</summary>
+    public void SetEnabled(bool enabled)
+    {
+        if (_disposed || _enabled == enabled) return;
+        _enabled = enabled;
+        if (enabled) RegisterAll();
+        else UnregisterAll();
+    }
+
+    /// <summary>被别的程序占掉、没注册上的组合；设置页据此提示。</summary>
+    public IReadOnlyList<string> Conflicts => _conflicts;
+    private readonly List<string> _conflicts = new();
+
     private void RegisterAll()
     {
         const uint mod = Win32Interop.MOD_CONTROL | Win32Interop.MOD_ALT | Win32Interop.MOD_NOREPEAT;
-        Win32Interop.RegisterHotKey(_hwnd, HotkeyPlayPause, mod, Win32Interop.VK_SPACE);
-        Win32Interop.RegisterHotKey(_hwnd, HotkeyPrev, mod, Win32Interop.VK_LEFT);
-        Win32Interop.RegisterHotKey(_hwnd, HotkeyNext, mod, Win32Interop.VK_RIGHT);
-        Win32Interop.RegisterHotKey(_hwnd, HotkeyVolUp, mod, Win32Interop.VK_UP);
-        Win32Interop.RegisterHotKey(_hwnd, HotkeyVolDown, mod, Win32Interop.VK_DOWN);
-        Win32Interop.RegisterHotKey(_hwnd, HotkeyDesktopLyrics, mod, Win32Interop.VK_L);
-        Win32Interop.RegisterHotKey(_hwnd, HotkeyToggleLyricsLock, mod | Win32Interop.MOD_SHIFT, Win32Interop.VK_L);
+        _conflicts.Clear();
+        void Reg(int id, uint m, uint vk, string name)
+        {
+            if (!Win32Interop.RegisterHotKey(_hwnd, id, m, vk)) _conflicts.Add(name);
+        }
+        Reg(HotkeyPlayPause, mod, Win32Interop.VK_SPACE, "Ctrl+Alt+空格");
+        Reg(HotkeyPrev, mod, Win32Interop.VK_LEFT, "Ctrl+Alt+←");
+        Reg(HotkeyNext, mod, Win32Interop.VK_RIGHT, "Ctrl+Alt+→");
+        Reg(HotkeyVolUp, mod, Win32Interop.VK_UP, "Ctrl+Alt+↑");
+        Reg(HotkeyVolDown, mod, Win32Interop.VK_DOWN, "Ctrl+Alt+↓");
+        Reg(HotkeyDesktopLyrics, mod, Win32Interop.VK_L, "Ctrl+Alt+L");
+        Reg(HotkeyToggleLyricsLock, mod | Win32Interop.MOD_SHIFT, Win32Interop.VK_L, "Ctrl+Alt+Shift+L");
+        if (_conflicts.Count > 0)
+            TrackFerry.CoreBridge.Diagnostics.DiagLog.W("快捷键", $"被别的程序占用：{string.Join("、", _conflicts)}");
+    }
+
+    private void UnregisterAll()
+    {
+        foreach (var id in new[] { HotkeyPlayPause, HotkeyPrev, HotkeyNext, HotkeyVolUp, HotkeyVolDown, HotkeyDesktopLyrics, HotkeyToggleLyricsLock })
+            Win32Interop.UnregisterHotKey(_hwnd, id);
     }
 
     private IntPtr WindowSubclassProc(
@@ -102,13 +130,7 @@ public sealed class GlobalHotkeyManager : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        Win32Interop.UnregisterHotKey(_hwnd, HotkeyPlayPause);
-        Win32Interop.UnregisterHotKey(_hwnd, HotkeyPrev);
-        Win32Interop.UnregisterHotKey(_hwnd, HotkeyNext);
-        Win32Interop.UnregisterHotKey(_hwnd, HotkeyVolUp);
-        Win32Interop.UnregisterHotKey(_hwnd, HotkeyVolDown);
-        Win32Interop.UnregisterHotKey(_hwnd, HotkeyDesktopLyrics);
-        Win32Interop.UnregisterHotKey(_hwnd, HotkeyToggleLyricsLock);
+        UnregisterAll();
         Win32Interop.RemoveWindowSubclass(_hwnd, _subclassProc, SubclassId);
     }
 }

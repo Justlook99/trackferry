@@ -109,19 +109,73 @@ public sealed partial class MainWindow : Window
     }
 
     private CancellationTokenSource? _toastCts;
-    public void ShowToast(string message)
+
+    public enum ToastKind { Info, Success, Error }
+
+    /// <summary>顶部提示。没指明类型时按文字猜：带「失败」之类的算出错，「已…」开头算成功。</summary>
+    public void ShowToast(string message) => ShowToast(message, GuessToastKind(message));
+
+    public void ShowToast(string message, ToastKind kind)
     {
+        if (string.IsNullOrWhiteSpace(message)) return;
         _toastCts?.Cancel();
         _toastCts = new CancellationTokenSource();
         var token = _toastCts.Token;
 
+        var p = _services.ThemeManager.CurrentPalette;
+        (FloatingToastIcon.Glyph, FloatingToastIcon.Foreground) = kind switch
+        {
+            ToastKind.Success => ("\uE73E", new SolidColorBrush(p.Ok)),
+            ToastKind.Error => ("\uE7BA", new SolidColorBrush(p.Bad)),
+            _ => ("\uE946", new SolidColorBrush(p.Stone)),
+        };
         FloatingToastText.Text = message;
-        FloatingToastBanner.Visibility = Visibility.Visible;
-        _ = Task.Delay(3200, token).ContinueWith(t =>
+
+        var wasHidden = FloatingToastBanner.Visibility != Visibility.Visible || FloatingToastBanner.Opacity < 0.5;
+        if (wasHidden)
+        {
+            // 先放到上方一点再滑下来
+            FloatingToastBanner.OpacityTransition = null;
+            FloatingToastBanner.TranslationTransition = null;
+            FloatingToastBanner.Opacity = 0;
+            FloatingToastBanner.Translation = new System.Numerics.Vector3(0, -10, 0);
+            FloatingToastBanner.Visibility = Visibility.Visible;
+            FloatingToastBanner.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(180) };
+            FloatingToastBanner.TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(240) };
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (token.IsCancellationRequested) return;
+                FloatingToastBanner.Opacity = 1;
+                FloatingToastBanner.Translation = System.Numerics.Vector3.Zero;
+            });
+        }
+
+        var stay = kind == ToastKind.Error ? 4200 : 2600;
+        _ = Task.Delay(stay, token).ContinueWith(t =>
         {
             if (t.IsCanceled) return;
-            DispatcherQueue.TryEnqueue(() => FloatingToastBanner.Visibility = Visibility.Collapsed);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (token.IsCancellationRequested) return;
+                FloatingToastBanner.Opacity = 0;
+                FloatingToastBanner.Translation = new System.Numerics.Vector3(0, -8, 0);
+                _ = Task.Delay(260, token).ContinueWith(t2 =>
+                {
+                    if (t2.IsCanceled) return;
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!token.IsCancellationRequested) FloatingToastBanner.Visibility = Visibility.Collapsed;
+                    });
+                });
+            });
         });
+    }
+
+    private static ToastKind GuessToastKind(string message)
+    {
+        if (message.Contains("失败") || message.Contains("没照做") || message.Contains("不了") || message.Contains("不可达") || message.Contains("没改成"))
+            return ToastKind.Error;
+        return message.StartsWith("已") ? ToastKind.Success : ToastKind.Info;
     }
 
     private void ConfigureWindowChrome()
@@ -342,6 +396,7 @@ public sealed partial class MainWindow : Window
     {
         if (NativeUpdateGate.Visibility == Visibility.Visible) return;
         _currentSection = tag;
+        TrackFerry.CoreBridge.Diagnostics.DiagLog.I("页面", parameter is string p && p != tag ? $"{tag} / {p}" : tag);
         RefreshNativeUpdateSurfaces();
         EndLoading();
         CloseImmersiveOverlay();
@@ -444,6 +499,11 @@ public sealed partial class MainWindow : Window
 
     private void OnClockSyncTick(object? sender, object e)
     {
+        if (_services.IsExiting)
+        {
+            _clockSyncTimer.Stop(); // 正在退出，音频引擎随时会释放
+            return;
+        }
         var store = _services.PlaybackStore;
         store.SyncFromClock();
         _services.Smtc?.SyncTimeline();
@@ -468,7 +528,7 @@ public sealed partial class MainWindow : Window
         BarPlayPauseIcon.IsPlaying = store.IsPlaying;
         var cur = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DisplayedPositionSeconds));
         var dur = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DurationSeconds));
-        BarTimeText.Text = $"{cur} / {dur}";
+        BarTimeText.Text = store.IsSwitchingTrack ? "正在换歌…" : $"{cur} / {dur}";
         if (!_isUserSeekingBar)
         {
             _isSyncingSeek = true;
@@ -497,6 +557,7 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        OutputTargetChipIcon.Glyph = OutputGlyph(store.ActiveOutputTarget.Kind);
         OutputTargetChipLabel.Text = store.ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop
             ? "本机"
             : store.ActiveOutputTarget.Name;
@@ -526,12 +587,90 @@ public sealed partial class MainWindow : Window
         _immersiveOverlayPage?.SetRenderPaused(paused);
     }
 
+    public void OpenSettings() => NavigateToSection("settings");
+
+    private bool _closePromptOpen;
+
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_services.MinimizeToTrayOnClose)
+        if (_services.IsExiting) return;
+        switch (_services.CloseAction)
         {
-            args.Cancel = true;
-            _services.TrayIcon?.MinimizeToTray();
+            case "exit":
+                _services.ExitApplication();
+                return;
+            case "tray":
+                args.Cancel = true;
+                HideToTray();
+                return;
+            default:
+                args.Cancel = true;
+                if (!_closePromptOpen) _ = AskCloseActionAsync();
+                return;
+        }
+    }
+
+    private void HideToTray()
+    {
+        _services.TrayIcon?.MinimizeToTray();
+        if (_services.ConsumeTrayHint())
+            _services.TrayIcon?.ShowBalloon("TrackFerry 还在后台", "音乐会接着放。点托盘图标打开窗口，右键可以切歌或退出。");
+    }
+
+    /// <summary>第一次关窗口时问一句：收到托盘还是退出，可以记住选择（设置里能再改）。</summary>
+    private async Task AskCloseActionAsync()
+    {
+        if (Content?.XamlRoot is null)
+        {
+            HideToTray();
+            return;
+        }
+        _closePromptOpen = true;
+        try
+        {
+            var p = _services.ThemeManager.CurrentPalette;
+            var remember = new CheckBox { Content = "记住我的选择，不再询问", IsChecked = true, Margin = new Thickness(0, 6, 0, 0) };
+            var body = new StackPanel { Spacing = 8, MaxWidth = 380 };
+            body.Children.Add(new TextBlock
+            {
+                Text = "收到托盘后音乐继续放，可以用托盘图标或全局快捷键控制；退出会停止播放。",
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 13,
+                Foreground = new SolidColorBrush(p.Ink2)
+            });
+            body.Children.Add(remember);
+            body.Children.Add(new TextBlock
+            {
+                Text = "之后可在 设置 › 这台设备 里修改",
+                FontSize = 11.5,
+                Foreground = new SolidColorBrush(p.Ink3)
+            });
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Content.XamlRoot,
+                RequestedTheme = p.IsDark ? ElementTheme.Dark : ElementTheme.Light,
+                Title = "关闭主窗口",
+                Content = body,
+                PrimaryButtonText = "收到托盘",
+                SecondaryButtonText = "退出 TrackFerry",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Primary
+            };
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.None) return;
+            var choice = result == ContentDialogResult.Primary ? "tray" : "exit";
+            if (remember.IsChecked == true) _services.CloseAction = choice;
+            if (choice == "tray") HideToTray();
+            else _services.ExitApplication();
+        }
+        catch (Exception ex)
+        {
+            TrackFerry.CoreBridge.Diagnostics.DiagLog.E("窗口", "关闭询问出错，收到托盘", ex);
+            HideToTray();
+        }
+        finally
+        {
+            _closePromptOpen = false;
         }
     }
 
@@ -745,13 +884,16 @@ public sealed partial class MainWindow : Window
     private async void OnPlayPauseClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.TogglePlayPauseAsync();
     private async void OnPrevClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.PreviousAsync();
     private async void OnNextClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.NextAsync();
-    private async void OnToggleFavoriteClick(object sender, RoutedEventArgs e)
+    private async void OnToggleFavoriteClick(object sender, RoutedEventArgs e) => await ToggleFavoriteWithToastAsync();
+
+    /// <summary>收藏 / 取消收藏当前这首，并提示结果；播放条、全屏页、迷你播放器共用。</summary>
+    public async Task ToggleFavoriteWithToastAsync()
     {
         var track = _services.PlaybackStore.CurrentTrack;
         if (track is null) return;
-        var wasFav = track.IsFavorite;
-        await _services.PlaybackStore.ToggleCurrentFavoriteAsync();
-        ShowToast(wasFav ? $"已取消收藏：《{track.Title}》" : $"已收藏到曲库与本地：《{track.Title}》");
+        var want = !track.IsFavorite;
+        var error = await _services.PlaybackStore.ToggleCurrentFavoriteAsync();
+        ShowToast(error ?? (want ? $"已收藏《{track.Title}》" : $"已取消收藏《{track.Title}》"), error is null ? ToastKind.Success : ToastKind.Error);
     }
     private void OnToggleMuteClick(object sender, RoutedEventArgs e) => _services.PlaybackStore.ToggleMute();
 
@@ -837,6 +979,14 @@ public sealed partial class MainWindow : Window
                 coverKey = store.CurrentTrack?.AlbumTitle ?? store.CurrentTrack?.Title;
                 isPlayingNow = store.IsPlaying;
             }
+            else if (isCurrent && store.CurrentTrack is { } remoteNow)
+            {
+                // 当前查看的远端：用播放器里同步来的状态，音箱列表那边常常还没更新
+                playingTitle = remoteNow.Title;
+                playingSub = spk is not null ? $"{remoteNow.ArtistName} · 音量 {spk.Volume}%" : remoteNow.ArtistName;
+                coverKey = remoteNow.AlbumTitle ?? remoteNow.Title;
+                isPlayingNow = store.IsPlaying;
+            }
             else if (spk is not null && !string.IsNullOrWhiteSpace(spk.CurrentTrackTitle))
             {
                 playingTitle = spk.CurrentTrackTitle;
@@ -869,9 +1019,7 @@ public sealed partial class MainWindow : Window
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var devIcon = t.Kind == OutputTargetKind.XiaoAiSpeaker
-                ? (UIElement)new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(6), Child = new Image { Source = BrandAssets.SourceIcon("xiaomi"), Stretch = Stretch.UniformToFill } }
-                : new FontIcon { Glyph = t.Kind == OutputTargetKind.AndroidTv ? "\uE7F4" : "\uE7F8", FontSize = 15, Foreground = new SolidColorBrush(palette.Stone) };
+            var devIcon = new FontIcon { Glyph = OutputGlyph(t.Kind), FontSize = 15, Foreground = new SolidColorBrush(palette.Stone) };
             head.Children.Add(devIcon);
 
             var devTitle = new TextBlock { Text = t.Name, FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(palette.Ink), VerticalAlignment = VerticalAlignment.Center };
@@ -922,8 +1070,10 @@ public sealed partial class MainWindow : Window
                 };
                 ctrlBtn.Click += async (_, _) =>
                 {
-                    await _services.ApiClient.SendSpeakerControlAsync(spk.DeviceId, isPlayingNow ? "pause" : "play");
-                    ShowToast(isPlayingNow ? $"已暂停 {t.Name}" : $"已恢复 {t.Name} 播放");
+                    var r = isCurrent
+                        ? new ApiActionResult(await TogglePlayFromDrawerAsync(), "")
+                        : await _services.ApiClient.SendSpeakerControlAsync(spk.DeviceId, isPlayingNow ? "pause" : "play");
+                    ShowToast(!r.Ok ? $"{t.Name} 没照做{(string.IsNullOrWhiteSpace(r.Message) ? "" : "：" + r.Message)}" : isPlayingNow ? $"已暂停 {t.Name}" : $"已恢复 {t.Name} 播放");
                     await RenderDeviceSwitchDrawerAsync();
                 };
                 Grid.SetColumn(ctrlBtn, 2);
@@ -984,6 +1134,15 @@ public sealed partial class MainWindow : Window
             card.Child = root;
             DeviceCardsPanel.Children.Add(card);
         }
+    }
+
+    /// <summary>当前输出那张卡上的播放键：走播放器，状态、进度、歌词一起更新。</summary>
+    private async Task<bool> TogglePlayFromDrawerAsync()
+    {
+        var store = _services.PlaybackStore;
+        var want = !store.IsPlaying;
+        await store.TogglePlayPauseAsync();
+        return store.IsPlaying == want;
     }
 
     private void OnToggleQueueDrawerClick(object sender, RoutedEventArgs e)
@@ -1069,8 +1228,12 @@ public sealed partial class MainWindow : Window
         if (store.Queue.Count > (curIdx >= 0 ? 1 : 0))
         {
             QueueItemsPanel.Children.Add(new TextBlock { Text = "接下来", FontSize = 11.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(palette.Ink3), Margin = new Thickness(4, 12, 0, 4) });
-            for (var i = 0; i < store.Queue.Count; i++)
+            // 按放的顺序：当前之后的先列，放到头再从第一首接上（循环）；不把已经放过的排在前面
+            var n = store.Queue.Count;
+            var from = curIdx >= 0 ? curIdx + 1 : 0;
+            for (var k = 0; k < n; k++)
             {
+                var i = (from + k) % n;
                 if (i == curIdx) continue;
                 QueueItemsPanel.Children.Add(BuildQueueRow(store.Queue[i], i, isCurrent: false));
             }
@@ -1142,7 +1305,7 @@ public sealed partial class MainWindow : Window
             BorderThickness = new Thickness(0),
             Padding = new Thickness(6, 4, 6, 4),
             CornerRadius = new CornerRadius(7),
-            Content = new FontIcon { Glyph = "\uE711", FontSize = 10.5, Foreground = new SolidColorBrush(palette.Ink3) }
+            Content = new FontIcon { Glyph = "\uE711", FontSize = 11, Foreground = new SolidColorBrush(palette.Ink3) }
         };
         rm.Click += (_, _) =>
         {
@@ -1247,6 +1410,31 @@ public sealed partial class MainWindow : Window
         await _services.PlaybackStore.NextAsync();
     }
 
+    private void OnVolumeUpAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        _services.PlaybackStore.SetVolume(_services.PlaybackStore.Volume + 0.05f);
+        ShowToast($"音量 {Math.Round(_services.PlaybackStore.Volume * 100)}%");
+    }
+
+    private void OnVolumeDownAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        _services.PlaybackStore.SetVolume(_services.PlaybackStore.Volume - 0.05f);
+        ShowToast($"音量 {Math.Round(_services.PlaybackStore.Volume * 100)}%");
+    }
+
+    /// <summary>空格播放 / 暂停；在输入框里打字、焦点在按钮或列表上时让给它们自己。</summary>
+    private async void OnPlayPauseAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (Content?.XamlRoot is { } root
+            && Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) is TextBox or PasswordBox or AutoSuggestBox
+                or RichEditBox or Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or ComboBox or ListViewItem or Slider)
+            return;
+        args.Handled = true;
+        await _services.PlaybackStore.TogglePlayPauseAsync();
+    }
+
     private void OnToggleFullScreenAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         ToggleImmersiveFullScreen();
@@ -1296,4 +1484,12 @@ public sealed partial class MainWindow : Window
             args.Handled = true;
         }
     }
+
+    /// <summary>输出设备图标：本机是电脑，小爱音箱和投放设备是音箱，电视是电视；不用品牌图。</summary>
+    private static string OutputGlyph(OutputTargetKind kind) => kind switch
+    {
+        OutputTargetKind.XiaoAiSpeaker or OutputTargetKind.DlnaRenderer => "\uE7F5",
+        OutputTargetKind.AndroidTv => "\uE7F4",
+        _ => "\uE7F8",
+    };
 }

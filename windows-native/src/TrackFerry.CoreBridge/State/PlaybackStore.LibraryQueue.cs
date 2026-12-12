@@ -125,6 +125,7 @@ public sealed partial class PlaybackStore
 
     private void ApplyExplicitQueue(IReadOnlyList<TrackItem> tracks, int current)
     {
+        _remotePicks = null; // 换了列表，旧的音箱格子对不上了；读远端状态时再按新列表配
         var selected = _clientQueue?.Reset(tracks, current, _shuffleSeed) ?? current;
         _queue.Clear();
         foreach (var track in tracks) _queue.Add(track);

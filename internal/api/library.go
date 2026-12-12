@@ -102,6 +102,11 @@ func (s *Server) libraryCatalog(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	page, _ := strconv.Atoi(query.Get("page"))
 	sort := query.Get("sort")
+	if strings.HasSuffix(r.URL.Path, "/tracks") {
+		size, _ := strconv.Atoi(query.Get("size"))
+		writeJSON(w, http.StatusOK, s.Library.CatalogTracks(page, size, sort))
+		return
+	}
 	if r.URL.Path == "/api/library/artists" {
 		writeJSON(w, http.StatusOK, s.Library.CatalogArtists(page, sort))
 		return

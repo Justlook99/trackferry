@@ -32,6 +32,13 @@ public interface IMusicRepository
 
     Task<bool> ToggleFavoriteAsync(string trackId, CancellationToken ct = default);
 
+    /// <summary>把这首歌的收藏设成指定状态。成功返回 null，失败返回能直接给人看的原因。</summary>
+    async Task<string?> SetFavoriteAsync(TrackItem track, bool favorite, CancellationToken ct = default)
+    {
+        var now = await ToggleFavoriteAsync(track.Id, ct).ConfigureAwait(false);
+        return now == favorite ? null : "收藏没改成，再试一次";
+    }
+
     Task<IReadOnlyList<ChartItem>> GetChartsAsync(CancellationToken ct = default);
     Task<SearchResultBundle> SearchAsync(string query, CancellationToken ct = default);
 

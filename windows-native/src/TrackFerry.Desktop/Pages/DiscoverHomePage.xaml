@@ -253,8 +253,12 @@
                             <FontIcon Glyph="&#xE76C;" FontSize="10" />
                         </StackPanel>
                     </Button>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="4">
+                        <Button Style="{StaticResource GhostButton}" Tag="-1" Click="OnAlbumsRailStep" Width="30" Height="30" Padding="0" ToolTipService.ToolTip="往前"><FontIcon Glyph="&#xE76B;" FontSize="12" /></Button>
+                        <Button Style="{StaticResource GhostButton}" Tag="1" Click="OnAlbumsRailStep" Width="30" Height="30" Padding="0" ToolTipService.ToolTip="往后"><FontIcon Glyph="&#xE76C;" FontSize="12" /></Button>
+                    </StackPanel>
                 </Grid>
-                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="-12,0" Padding="12,4,12,18">
+                <ScrollViewer x:Name="AlbumsScroll" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled" Margin="-12,0" Padding="12,4,12,18">
                     <StackPanel x:Name="AlbumsRail" Orientation="Horizontal" Spacing="22" />
                 </ScrollViewer>
             </StackPanel>
@@ -274,8 +278,12 @@
                             <FontIcon Glyph="&#xE76C;" FontSize="10" />
                         </StackPanel>
                     </Button>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="4">
+                        <Button Style="{StaticResource GhostButton}" Tag="-1" Click="OnPlaylistsRailStep" Width="30" Height="30" Padding="0" ToolTipService.ToolTip="往前"><FontIcon Glyph="&#xE76B;" FontSize="12" /></Button>
+                        <Button Style="{StaticResource GhostButton}" Tag="1" Click="OnPlaylistsRailStep" Width="30" Height="30" Padding="0" ToolTipService.ToolTip="往后"><FontIcon Glyph="&#xE76C;" FontSize="12" /></Button>
+                    </StackPanel>
                 </Grid>
-                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="-12,0" Padding="12,4,12,18">
+                <ScrollViewer x:Name="PlaylistsScroll" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled" Margin="-12,0" Padding="12,4,12,18">
                     <StackPanel x:Name="PlaylistsRail" Orientation="Horizontal" Spacing="22" />
                 </ScrollViewer>
             </StackPanel>

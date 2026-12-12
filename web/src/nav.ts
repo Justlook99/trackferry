@@ -1,7 +1,7 @@
 import { flushSync } from 'react-dom';
 
 export type Page = 'welcome' | 'home' | 'search' | 'flow' | 'say' | 'library' | 'speakers' | 'account' | 'more' | 'tv' | 'charts' | 'partners';
-export type CatalogKind = 'artists' | 'albums';
+export type CatalogKind = 'artists' | 'albums' | 'tracks';
 export type CatalogSort = 'name' | 'tracks' | 'added';
 export interface Place {
   page: Page;
@@ -12,18 +12,19 @@ export interface Place {
 }
 
 export function catalogSort(kind: CatalogKind, sort?: string): CatalogSort {
+  if (kind === 'tracks') return sort === 'name' ? 'name' : 'added';
   return sort === 'name' || sort === 'tracks' ? sort : kind === 'artists' ? 'tracks' : 'added';
 }
 
 export function isLibraryCatalog(place: Place | null) {
-  return place?.page === 'library' && (place.kind === 'artists' || place.kind === 'albums');
+  return place?.page === 'library' && (place.kind === 'artists' || place.kind === 'albums' || place.kind === 'tracks');
 }
 
 const pages: Page[] = ['welcome', 'home', 'search', 'flow', 'say', 'library', 'speakers', 'account', 'more', 'tv', 'charts', 'partners'];
 
 export function readPlace(): Place | null {
   const hash = location.hash.replace(/^#\/?/, '');
-  const catalog = /^library\/(artists|albums)(?:\?(.*))?$/.exec(hash);
+  const catalog = /^library\/(artists|albums|tracks)(?:\?(.*))?$/.exec(hash);
   if (catalog) {
     const kind = catalog[1] as CatalogKind;
     const query = new URLSearchParams(catalog[2]);
@@ -52,7 +53,7 @@ export function readPlace(): Place | null {
 export function href(p: Place) {
   if (p.page === 'flow' && p.id) return `#/flow/${p.id}`;
   if (p.page === 'charts' && p.id) return `#/charts/${p.id}`; // 平台/榜单，都是小写字母
-  if (p.page === 'library' && (p.kind === 'artists' || p.kind === 'albums')) {
+  if (p.page === 'library' && (p.kind === 'artists' || p.kind === 'albums' || p.kind === 'tracks')) {
     const query = new URLSearchParams();
     const sort = catalogSort(p.kind, p.sort);
     if (sort !== catalogSort(p.kind)) query.set('sort', sort);

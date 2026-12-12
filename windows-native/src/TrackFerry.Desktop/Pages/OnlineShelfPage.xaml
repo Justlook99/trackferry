@@ -76,11 +76,17 @@
             <ProgressRing x:Name="LoadingRing" IsActive="False" Width="28" Height="28" HorizontalAlignment="Left" />
             <InfoBar x:Name="ErrorBar" Severity="Error" IsClosable="False" IsOpen="False" />
             <StackPanel x:Name="AlbumsSection" Spacing="10" Visibility="Collapsed">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock Text="专辑" FontSize="18" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
-                    <TextBlock x:Name="AlbumsCountText" FontSize="13" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Bottom" Margin="0,0,0,2" />
-                </StackPanel>
-                <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                <Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="专辑" FontSize="18" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                        <TextBlock x:Name="AlbumsCountText" FontSize="13" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Bottom" Margin="0,0,0,2" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Style="{StaticResource TfIconButtonStyle}" Tag="-1" Click="OnAlbumsRailStep" Width="30" Height="30" Padding="0" ToolTipService.ToolTip="往前"><FontIcon Glyph="&#xE76B;" FontSize="12" /></Button>
+                        <Button Style="{StaticResource TfIconButtonStyle}" Tag="1" Click="OnAlbumsRailStep" Width="30" Height="30" Padding="0" ToolTipService.ToolTip="往后"><FontIcon Glyph="&#xE76C;" FontSize="12" /></Button>
+                    </StackPanel>
+                </Grid>
+                <ScrollViewer x:Name="AlbumsScroll" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
                     <StackPanel x:Name="AlbumsRail" Orientation="Horizontal" Spacing="14" Padding="0,0,0,10" />
                 </ScrollViewer>
             </StackPanel>

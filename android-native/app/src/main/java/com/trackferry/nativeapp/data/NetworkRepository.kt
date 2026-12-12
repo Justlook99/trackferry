@@ -172,6 +172,10 @@ class NetworkRepository(
             ClientApiService.parseMirrorArtist(it, mirrorBaseUrl()).also { artist -> openedArtists[artist.id] = artist }
         }
 
+    /** 本地镜像里的歌曲，按收录时间从新到旧，游标分页（「全部歌曲」离线时用）。 */
+    internal fun trackPage(after: JSONObject?, limit: Int = 50): CatalogPage<Track>? =
+        mirrorPage("tracks", after, limit, convert = ::mirrorTrack)
+
     internal fun findArtist(id: String): Artist? = openedArtists[id]
 
     internal fun findArtistByName(name: String): Artist? =
@@ -536,7 +540,14 @@ class NetworkRepository(
 
     override fun toggleFavorite(trackId: String) {
         val targetTrack = getTrack(trackId)
-        val nextFav = targetTrack?.isFavorite != true
+        writeFavorite(trackId, targetTrack, targetTrack?.isFavorite != true)
+    }
+
+    override fun setFavorite(track: Track, enabled: Boolean) {
+        writeFavorite(track.id, getTrack(track.id) ?: track, enabled)
+    }
+
+    private fun writeFavorite(trackId: String, targetTrack: Track?, nextFav: Boolean) {
         _library.update { snap ->
             snap.copy(
                 tracks = snap.tracks.map { t ->
@@ -1593,7 +1604,8 @@ class NetworkRepository(
             OutputKind.XiaoAi -> "/api/devices/${encodePathSegment(target.id)}/control"
             OutputKind.Local -> return Result.success(JSONObject())
         }
-        return postAdminJson(baseUrl, token, "POST", path, body)
+        // 调用方（播放控制）在主线程协程里，这里必须切到 IO，否则抛 NetworkOnMainThreadException（无消息）
+        return withContext(Dispatchers.IO) { postAdminJson(baseUrl, token, "POST", path, body) }
     }
 
     private fun applyAuthCredentials(

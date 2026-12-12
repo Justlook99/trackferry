@@ -1,7 +1,7 @@
 using System.Numerics;
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
@@ -12,344 +12,354 @@ using Windows.UI;
 
 namespace TrackFerry.Desktop.Controls;
 
+/// <summary>
+/// 均衡器面板：功能、预设和文案与安卓端「均衡器」一致。
+/// 所有改动立即写进 AppServices（原声对比除外，它只是临时直通）。
+/// </summary>
 public sealed partial class EqualizerPanelControl : UserControl
 {
+    private const int PresetColumns = 7;
+
     private readonly AppServices _services = AppServices.Instance;
-    private readonly float[] _gains = new float[EqPresets.BandCount];
-    private readonly Slider[] _sliders = new Slider[EqPresets.BandCount];
-    private readonly TextBlock[] _gainLabels = new TextBlock[EqPresets.BandCount];
-    private readonly TextBlock[] _bandNameLabels = new TextBlock[EqPresets.BandCount];
-    private string _activePresetId = "flat";
-    private string _activePresetName = "原声";
-    private float _activeWidth = 1.0f;
-    private bool _isSyncing;
-    private bool _isInitialized;
+    private readonly Slider[] _faders = new Slider[EqPresets.BandCount];
+    private readonly TextBlock[] _faderValues = new TextBlock[EqPresets.BandCount];
+    private readonly TextBlock[] _faderLabels = new TextBlock[EqPresets.BandCount];
+    private readonly List<(string Id, Button Button)> _presetButtons = [];
+    private EqSettings _eq = EqSettings.Flat;
+    private bool _syncing;
 
     public bool IsOpen => Visibility == Visibility.Visible;
-    public event EventHandler<string>? EqChanged;
 
     public EqualizerPanelControl()
     {
         InitializeComponent();
-        var shadow = new ThemeShadow();
-        PanelCard.Shadow = shadow;
-        PanelCard.Translation = new Vector3(0, 0, 56);
+        PanelCard.Shadow = new ThemeShadow();
+        PanelCard.Translation = new Vector3(0, 0, 48);
 
+        BuildPresetButtons();
         BuildFaders();
-        SyncFromSharedState();
-        _services.EqualizerChanged += (_, _) => DispatcherQueue.TryEnqueue(SyncFromSharedState);
-        EqCurveCanvas.SizeChanged += (_, _) => DrawFrequencyCurve();
-        _isInitialized = true;
-    }
-
-    private void SyncFromSharedState()
-    {
-        _isSyncing = true;
-        EqEnableSwitch.IsOn = _services.EqEnabled;
-        _activePresetId = _services.EqPresetId;
-        var matched = EqPresets.BuiltIn.FirstOrDefault(x => x.Id == _activePresetId);
-        _activePresetName = matched?.Name ?? "自定义";
-        _activeWidth = _services.EqStereoWidth;
-        for (var i = 0; i < EqPresets.BandCount; i++)
+        _services.EqualizerChanged += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
-            _gains[i] = _services.EqGains[i];
-            if (_sliders[i] is not null) _sliders[i].Value = _gains[i];
-            if (_gainLabels[i] is not null) _gainLabels[i].Text = _gains[i] > 0 ? $"+{_gains[i]:0.0}" : $"{_gains[i]:0.0}";
-        }
-        _isSyncing = false;
-        BuildPresetChips();
-        UpdateEqSubtitle();
-        DrawFrequencyCurve();
-    }
-
-    private void UpdateEqSubtitle()
-    {
-        if (EqSubtitleText is null || EqEnableSwitch is null) return;
-        var enabled = EqEnableSwitch.IsOn;
-        var widthNote = _activeWidth > 1.01f ? $" · 声场展宽 {_activeWidth:0.0}x" : string.Empty;
-        EqSubtitleText.Text = enabled
-            ? $"5 段实时参量均衡（60–14k Hz，与网页/电视对齐）· 当前：{_activePresetName}{widthNote}"
-            : "均衡器已旁路（原声直通输出）";
+            // 自己发出的改动已经同步过，只处理别处（设置页、旧配置迁移）的变化
+            if (!ReferenceEquals(_eq, _services.Eq)) SyncFromShared();
+        });
+        RootGrid.SizeChanged += (_, e) => PanelCard.MaxHeight = Math.Max(320, e.NewSize.Height - 48);
+        SyncFromShared();
     }
 
     public void Open()
     {
+        SyncFromShared();
         Visibility = Visibility.Visible;
-        BuildPresetChips();
-        DrawFrequencyCurve();
     }
 
-    public void Close() => Visibility = Visibility.Collapsed;
+    public void Close()
+    {
+        if (!IsOpen) return;
+        Visibility = Visibility.Collapsed;
+        // 关掉面板时结束原声对比，免得忘了切回来
+        if (_eq.Bypassed) Commit(_eq with { Bypassed = false });
+    }
 
     public void RefreshTheme()
     {
-        var p = _services.ThemeManager.CurrentPalette;
-        for (var i = 0; i < EqPresets.BandCount; i++)
-        {
-            if (_gainLabels[i] is not null) _gainLabels[i].Foreground = new SolidColorBrush(p.Stone);
-            if (_bandNameLabels[i] is not null) _bandNameLabels[i].Foreground = new SolidColorBrush(p.Ink3);
-        }
-        BuildPresetChips();
-        DrawFrequencyCurve();
+        RenderAll();
     }
+
+    // ---------- 同步 ----------
+
+    private void SyncFromShared()
+    {
+        _eq = _services.Eq;
+        _syncing = true;
+        try
+        {
+            EnableSwitch.IsOn = _eq.Enabled;
+            AutoPreampSwitch.IsOn = _eq.AutoPreamp;
+            for (var i = 0; i < EqPresets.BandCount; i++) _faders[i].Value = _eq.GainsDb[i];
+            PreampSlider.Value = _eq.PreampDb;
+            BassSlider.Value = Math.Round(_eq.BassBoost * 100);
+            WidthSlider.Value = Math.Round(_eq.StereoWidth * 100);
+            BalanceSlider.Value = Math.Round(_eq.Balance * 100);
+        }
+        finally { _syncing = false; }
+        RenderAll();
+    }
+
+    private void Commit(EqSettings next)
+    {
+        _services.UpdateEqualizer(next);
+        _eq = _services.Eq;
+        RenderAll();
+    }
+
+    private void RenderAll()
+    {
+        var p = _services.ThemeManager.CurrentPalette;
+        RenderStatus();
+        RenderPresetButtons(p);
+        RenderFaderLabels(p);
+        RenderAdvancedValues();
+        RenderCompareButton(p);
+        DrawCurve();
+        FadersGrid.Opacity = _eq.Enabled ? 1 : 0.45;
+        FadersGrid.IsHitTestVisible = _eq.Enabled;
+        PresetGrid.Opacity = _eq.Enabled ? 1 : 0.45;
+        PresetGrid.IsHitTestVisible = _eq.Enabled;
+        CompareButton.IsEnabled = _eq.Enabled;
+    }
+
+    private void RenderStatus()
+    {
+        if (!_eq.Enabled)
+        {
+            StatusText.Text = "均衡器已关闭（纯直通）";
+            return;
+        }
+        if (_eq.Bypassed)
+        {
+            StatusText.Text = "原声对比中：当前为未调音原声";
+            return;
+        }
+        var name = EqPresets.FindById(_eq.PresetId)?.Name ?? "自定义";
+        var db = _eq.EffectivePreampDb;
+        var auto = _eq.AutoPreamp && db < _eq.PreampDb - 0.05f;
+        StatusText.Text = auto
+            ? $"{name} · 防削波 {FormatDb(db)}"
+            : $"{name} · 前级 {FormatDb(db)}";
+    }
+
+    // ---------- 预设 ----------
+
+    private void BuildPresetButtons()
+    {
+        var items = EqPresets.BuiltIn.Select(x => (x.Id, x.Name)).Append((EqPresets.CustomId, "自定义")).ToList();
+        var rows = (items.Count + PresetColumns - 1) / PresetColumns;
+        for (var c = 0; c < PresetColumns; c++) PresetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (var r = 0; r < rows; r++) PresetGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            var (id, name) = items[i];
+            var btn = new Button
+            {
+                Content = name,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(0, 6, 0, 6),
+                FontSize = 12.5,
+            };
+            if (id == EqPresets.CustomId)
+            {
+                // 「自定义」只表示当前状态：拖动任意推子就会选中它
+                ToolTipService.SetToolTip(btn, "拖动下方推子即为自定义");
+            }
+            else
+            {
+                var preset = EqPresets.GetById(id);
+                btn.Click += (_, _) => Commit(_eq.WithPreset(preset));
+            }
+            Grid.SetRow(btn, i / PresetColumns);
+            Grid.SetColumn(btn, i % PresetColumns);
+            PresetGrid.Children.Add(btn);
+            _presetButtons.Add((id, btn));
+        }
+    }
+
+    private void RenderPresetButtons(TrackFerry.Desktop.Design.TrackFerryPalette p)
+    {
+        var activeId = EqPresets.FindById(_eq.PresetId)?.Id ?? EqPresets.CustomId;
+        foreach (var (id, btn) in _presetButtons)
+        {
+            var active = id == activeId;
+            btn.Background = new SolidColorBrush(active ? WithAlpha(p.Stone, 36) : Color.FromArgb(0, 0, 0, 0));
+            btn.BorderBrush = new SolidColorBrush(active ? p.Stone : p.Line);
+            btn.Foreground = new SolidColorBrush(active ? p.Stone : p.Ink2);
+            btn.FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+            if (id == EqPresets.CustomId) btn.IsHitTestVisible = false;
+        }
+    }
+
+    // ---------- 推子 ----------
 
     private void BuildFaders()
     {
-        var p = _services.ThemeManager.CurrentPalette;
-        FadersGrid.ColumnDefinitions.Clear();
-        FadersGrid.Children.Clear();
-
         for (var i = 0; i < EqPresets.BandCount; i++)
         {
             var idx = i;
             FadersGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            var col = new StackPanel
-            {
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Spacing = 6
-            };
+            var col = new Grid { RowSpacing = 6 };
+            col.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            col.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            col.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var valTb = new TextBlock
-            {
-                Text = "0.0",
-                FontSize = 11,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Foreground = new SolidColorBrush(p.Stone)
-            };
-            _gainLabels[idx] = valTb;
-            col.Children.Add(valTb);
-
+            var value = new TextBlock { FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center };
             var slider = new Slider
             {
                 Orientation = Orientation.Vertical,
-                Height = 136,
                 Minimum = EqPresets.MinGainDb,
                 Maximum = EqPresets.MaxGainDb,
                 StepFrequency = 0.5,
-                Value = 0,
+                IsThumbToolTipEnabled = false,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                IsThumbToolTipEnabled = false
             };
-            slider.Resources["SliderTrackValueFill"] = new SolidColorBrush(Color.FromArgb(255, 47, 127, 138));
-            slider.Resources["SliderTrackValueFillPointerOver"] = new SolidColorBrush(Color.FromArgb(255, 47, 127, 138));
-            slider.Resources["SliderTrackValueFillPressed"] = new SolidColorBrush(Color.FromArgb(255, 47, 127, 138));
-            slider.Resources["SliderThumbBackground"] = new SolidColorBrush(Color.FromArgb(255, 47, 127, 138));
-            slider.Resources["SliderThumbBackgroundPointerOver"] = new SolidColorBrush(Color.FromArgb(255, 224, 140, 104));
-            slider.Resources["SliderThumbBackgroundPressed"] = new SolidColorBrush(Color.FromArgb(255, 224, 140, 104));
-
+            SliderWheel.SetStep(slider, 0.5);
+            ToolTipService.SetToolTip(slider, $"{EqPresets.FrequencyLabels[idx]} Hz · 双击归零");
             slider.ValueChanged += (_, e) =>
             {
-                if (_isSyncing) return;
-                _gains[idx] = (float)e.NewValue;
-                _gainLabels[idx].Text = e.NewValue > 0 ? $"+{e.NewValue:0.0}" : $"{e.NewValue:0.0}";
-                _activePresetId = "custom";
-                _activePresetName = "自定义";
-                _activeWidth = 1.0f;
-                BuildPresetChips();
-                ApplyAudioEq();
-                DrawFrequencyCurve();
+                if (_syncing) return;
+                Commit(_eq.WithBand(idx, (float)e.NewValue));
             };
-            _sliders[idx] = slider;
+            slider.DoubleTapped += (_, _) => slider.Value = 0;
+            var label = new TextBlock { Text = EqPresets.FrequencyLabels[idx], FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center };
+
+            Grid.SetRow(slider, 1);
+            Grid.SetRow(label, 2);
+            col.Children.Add(value);
             col.Children.Add(slider);
-
-            var bandTb = new TextBlock
-            {
-                Text = EqPresets.FrequencyLabels[idx],
-                FontSize = 11,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Foreground = new SolidColorBrush(p.Ink3)
-            };
-            _bandNameLabels[idx] = bandTb;
-            col.Children.Add(bandTb);
-
+            col.Children.Add(label);
             Grid.SetColumn(col, idx);
             FadersGrid.Children.Add(col);
+
+            _faders[idx] = slider;
+            _faderValues[idx] = value;
+            _faderLabels[idx] = label;
         }
     }
 
-    private void BuildPresetChips()
+    private void RenderFaderLabels(TrackFerry.Desktop.Design.TrackFerryPalette p)
     {
-        var p = _services.ThemeManager.CurrentPalette;
-        PresetsWrapRow1.Children.Clear();
-        PresetsWrapRow2.Children.Clear();
-
-        for (var i = 0; i < EqPresets.BuiltIn.Count; i++)
-        {
-            var spec = EqPresets.BuiltIn[i];
-            var active = _activePresetId == spec.Id;
-            var btn = new Button
-            {
-                Content = spec.Name,
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(13, 5, 13, 5),
-                FontSize = 12,
-                Background = active
-                    ? new SolidColorBrush(Color.FromArgb(44, p.Stone.R, p.Stone.G, p.Stone.B))
-                    : new SolidColorBrush(Colors.Transparent),
-                Foreground = new SolidColorBrush(active ? p.Stone : p.Ink2),
-                BorderBrush = new SolidColorBrush(active ? p.Stone : p.Line),
-                BorderThickness = new Thickness(1)
-            };
-            btn.Click += (_, _) => ApplyPreset(spec);
-
-            if (i < 4) PresetsWrapRow1.Children.Add(btn);
-            else PresetsWrapRow2.Children.Add(btn);
-        }
-    }
-
-    private void ApplyPreset(EqPreset spec)
-    {
-        _isSyncing = true;
-        _activePresetId = spec.Id;
-        _activePresetName = spec.Name;
-        _activeWidth = spec.StereoWidth;
         for (var i = 0; i < EqPresets.BandCount; i++)
         {
-            _gains[i] = spec.GainsDb[i];
-            _sliders[i].Value = _gains[i];
-            _gainLabels[i].Text = _gains[i] > 0 ? $"+{_gains[i]:0.0}" : $"{_gains[i]:0.0}";
+            var g = _eq.GainsDb[i];
+            _faderValues[i].Text = Math.Abs(g) < 0.05f ? "0" : g.ToString("+0.#;-0.#");
+            _faderValues[i].Foreground = new SolidColorBrush(Math.Abs(g) < 0.05f ? p.Ink3 : p.Ink);
+            _faderLabels[i].Foreground = new SolidColorBrush(p.Ink3);
         }
-        _isSyncing = false;
-
-        BuildPresetChips();
-        ApplyAudioEq();
-        DrawFrequencyCurve();
     }
 
-    private void ApplyAudioEq()
+    // ---------- 专业音频调校 ----------
+
+    private void RenderAdvancedValues()
     {
-        if (!_isInitialized || EqEnableSwitch is null || EqSubtitleText is null) return;
-        var enabled = EqEnableSwitch.IsOn;
-        _services.UpdateEqualizer(enabled, _activePresetId, _gains, _activeWidth);
-        UpdateEqSubtitle();
-        EqChanged?.Invoke(this, enabled ? _activePresetName : "直通");
+        PreampValue.Text = FormatDb(_eq.PreampDb);
+        BassValue.Text = _eq.BassBoost < 0.005f ? "关" : $"{_eq.BassBoost * 100:0}%";
+        WidthValue.Text = _eq.StereoWidth < 0.005f ? "原样" : $"{_eq.StereoWidth * 100:0}%";
+        var bal = (int)Math.Round(_eq.Balance * 100);
+        BalanceValue.Text = bal == 0 ? "居中" : bal < 0 ? $"左 {-bal}%" : $"右 {bal}%";
     }
 
-    private void DrawFrequencyCurve()
+    private void OnAdvancedSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
-        if (!_isInitialized || EqCurveCanvas is null || EqEnableSwitch is null) return;
-        var w = EqCurveCanvas.ActualWidth;
-        var h = EqCurveCanvas.ActualHeight;
-        if (w < 40 || h < 40) return;
-
-        var p = _services.ThemeManager.CurrentPalette;
-        EqCurveCanvas.Children.Clear();
-
-        var padLeft = 42.0;
-        var padRight = 14.0;
-        var plotW = w - padLeft - padRight;
-        var midY = h * 0.5;
-        var count = EqPresets.BandCount;
-
-        foreach (var ratio in new[] { 0.25, 0.5, 0.75 })
+        if (_syncing || !IsLoaded) return;
+        Commit(_eq with
         {
-            var y = h * ratio;
-            EqCurveCanvas.Children.Add(new Line
-            {
-                X1 = padLeft,
-                Y1 = y,
-                X2 = w - padRight,
-                Y2 = y,
-                Stroke = new SolidColorBrush(ratio == 0.5 ? p.Line : Color.FromArgb(45, p.Ink3.R, p.Ink3.G, p.Ink3.B)),
-                StrokeThickness = ratio == 0.5 ? 1.2 : 0.8
-            });
-        }
+            PreampDb = (float)PreampSlider.Value,
+            BassBoost = (float)(BassSlider.Value / 100.0),
+            StereoWidth = (float)(WidthSlider.Value / 100.0),
+            Balance = (float)(BalanceSlider.Value / 100.0),
+            Bypassed = false,
+        });
+    }
 
+    private void OnAutoPreampToggled(object sender, RoutedEventArgs e)
+    {
+        if (_syncing || !IsLoaded) return;
+        Commit(_eq with { AutoPreamp = AutoPreampSwitch.IsOn });
+    }
+
+    private void OnAdvancedToggleClick(object sender, RoutedEventArgs e)
+    {
+        var show = AdvancedPanel.Visibility != Visibility.Visible;
+        AdvancedPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        AdvancedToggleText.Text = show ? "收起" : "展开";
+    }
+
+    // ---------- 标题行 ----------
+
+    private void OnEnableToggled(object sender, RoutedEventArgs e)
+    {
+        if (_syncing || !IsLoaded) return;
+        Commit(_eq with { Enabled = EnableSwitch.IsOn, Bypassed = false });
+    }
+
+    private void OnCompareClick(object sender, RoutedEventArgs e) =>
+        Commit(_eq with { Bypassed = !_eq.Bypassed });
+
+    private void RenderCompareButton(TrackFerry.Desktop.Design.TrackFerryPalette p)
+    {
+        var on = _eq.Bypassed;
+        CompareButton.Content = on ? "听调音效果" : "原声对比";
+        CompareButton.Background = new SolidColorBrush(on ? WithAlpha(p.Stone, 36) : Color.FromArgb(0, 0, 0, 0));
+        CompareButton.BorderBrush = new SolidColorBrush(on ? p.Stone : p.Line);
+        CompareButton.Foreground = new SolidColorBrush(on ? p.Stone : p.Ink2);
+    }
+
+    private void OnResetClick(object sender, RoutedEventArgs e) =>
+        Commit(EqSettings.Flat with { Enabled = _eq.Enabled });
+
+    private void OnBackdropTapped(object sender, TappedRoutedEventArgs e) => Close();
+    private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
+
+    // ---------- 频响曲线 ----------
+
+    private void OnCurveSizeChanged(object sender, SizeChangedEventArgs e) => DrawCurve();
+
+    private void DrawCurve()
+    {
+        var w = CurveCanvas.ActualWidth;
+        var h = CurveCanvas.ActualHeight;
+        if (w < 40 || h < 40) return;
+        var p = _services.ThemeManager.CurrentPalette;
+        CurveCanvas.Children.Clear();
+
+        var mid = Math.Round(h / 2) + 0.5;
+        CurveCanvas.Children.Add(new Line { X1 = 0, X2 = w, Y1 = mid, Y2 = mid, Stroke = new SolidColorBrush(p.Line), StrokeThickness = 1 });
+
+        var active = _eq.IsActive;
+        var count = EqPresets.BandCount;
+        // 推子列等宽，曲线的点对准每列中线，和下面的推子上下对齐
+        var colW = w / count;
         var pts = new Point[count];
         for (var i = 0; i < count; i++)
         {
-            var x = padLeft + i / (double)(count - 1) * plotW;
-            var g = EqEnableSwitch.IsOn ? _gains[i] : 0f;
-            var y = midY - (g / 12.0) * (h * 0.42);
-            pts[i] = new Point(x, y);
-
-            EqCurveCanvas.Children.Add(new Line
-            {
-                X1 = x,
-                Y1 = 4,
-                X2 = x,
-                Y2 = h - 4,
-                Stroke = new SolidColorBrush(Color.FromArgb(26, p.Ink3.R, p.Ink3.G, p.Ink3.B)),
-                StrokeThickness = 0.8
-            });
+            var g = active ? _eq.GainsDb[i] : 0f;
+            var y = mid - g / EqPresets.MaxGainDb * (h / 2 - 4);
+            pts[i] = new Point(colW * (i + 0.5), y);
         }
 
-        var teal = p.IsDark ? Color.FromArgb(255, 88, 198, 208) : Color.FromArgb(255, 47, 127, 138);
-        var peach = p.IsDark ? Color.FromArgb(255, 255, 186, 152) : Color.FromArgb(255, 224, 140, 104);
-
-        var strokeFig = new PathFigure { StartPoint = pts[0], IsClosed = false };
-        var fillFig = new PathFigure { StartPoint = new Point(pts[0].X, midY), IsClosed = true };
-        fillFig.Segments.Add(new LineSegment { Point = pts[0] });
-
+        var line = new PathFigure { StartPoint = pts[0] };
+        var fill = new PathFigure { StartPoint = new Point(pts[0].X, mid), IsClosed = true };
+        fill.Segments.Add(new LineSegment { Point = pts[0] });
         for (var i = 0; i < count - 1; i++)
         {
             var p0 = i > 0 ? pts[i - 1] : pts[i];
             var p1 = pts[i];
             var p2 = pts[i + 1];
             var p3 = i + 2 < count ? pts[i + 2] : p2;
-
-            var cp1 = new Point(p1.X + (p2.X - p0.X) / 6.0, p1.Y + (p2.Y - p0.Y) / 6.0);
-            var cp2 = new Point(p2.X - (p3.X - p1.X) / 6.0, p2.Y - (p3.Y - p1.Y) / 6.0);
-            strokeFig.Segments.Add(new BezierSegment { Point1 = cp1, Point2 = cp2, Point3 = p2 });
-            fillFig.Segments.Add(new BezierSegment { Point1 = cp1, Point2 = cp2, Point3 = p2 });
+            var c1 = new Point(p1.X + (p2.X - p0.X) / 6, p1.Y + (p2.Y - p0.Y) / 6);
+            var c2 = new Point(p2.X - (p3.X - p1.X) / 6, p2.Y - (p3.Y - p1.Y) / 6);
+            line.Segments.Add(new BezierSegment { Point1 = c1, Point2 = c2, Point3 = p2 });
+            fill.Segments.Add(new BezierSegment { Point1 = c1, Point2 = c2, Point3 = p2 });
         }
-        fillFig.Segments.Add(new LineSegment { Point = new Point(pts[count - 1].X, midY) });
+        fill.Segments.Add(new LineSegment { Point = new Point(pts[^1].X, mid) });
 
+        var color = active ? p.Stone : p.Ink3;
         var fillGeom = new PathGeometry();
-        fillGeom.Figures.Add(fillFig);
-        var fillGrad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
-        fillGrad.GradientStops.Add(new GradientStop { Color = Color.FromArgb(72, teal.R, teal.G, teal.B), Offset = 0.0 });
-        fillGrad.GradientStops.Add(new GradientStop { Color = Color.FromArgb(72, peach.R, peach.G, peach.B), Offset = 1.0 });
-        EqCurveCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path { Data = fillGeom, Fill = fillGrad });
-
-        var strokeGeom = new PathGeometry();
-        strokeGeom.Figures.Add(strokeFig);
-        var strokeGrad = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
-        strokeGrad.GradientStops.Add(new GradientStop { Color = teal, Offset = 0.0 });
-        strokeGrad.GradientStops.Add(new GradientStop { Color = peach, Offset = 1.0 });
-        EqCurveCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+        fillGeom.Figures.Add(fill);
+        CurveCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path { Data = fillGeom, Fill = new SolidColorBrush(WithAlpha(color, 28)) });
+        var lineGeom = new PathGeometry();
+        lineGeom.Figures.Add(line);
+        CurveCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
         {
-            Data = strokeGeom,
-            Stroke = strokeGrad,
-            StrokeThickness = 2.6,
-            StrokeLineJoin = PenLineJoin.Round
+            Data = lineGeom,
+            Stroke = new SolidColorBrush(color),
+            StrokeThickness = 2,
+            StrokeLineJoin = PenLineJoin.Round,
         });
-
-        for (var i = 0; i < count; i++)
-        {
-            var pt = pts[i];
-            var outer = new Ellipse
-            {
-                Width = 10,
-                Height = 10,
-                Fill = new SolidColorBrush(Color.FromArgb(70, peach.R, peach.G, peach.B))
-            };
-            Canvas.SetLeft(outer, pt.X - 5);
-            Canvas.SetTop(outer, pt.Y - 5);
-            EqCurveCanvas.Children.Add(outer);
-
-            var dot = new Ellipse
-            {
-                Width = 6,
-                Height = 6,
-                Fill = new SolidColorBrush(EqEnableSwitch.IsOn ? peach : p.Ink3)
-            };
-            Canvas.SetLeft(dot, pt.X - 3);
-            Canvas.SetTop(dot, pt.Y - 3);
-            EqCurveCanvas.Children.Add(dot);
-        }
     }
 
-    private void OnEqEnableToggled(object sender, RoutedEventArgs e)
-    {
-        if (!_isInitialized) return;
-        ApplyAudioEq();
-        DrawFrequencyCurve();
-    }
+    private static Color WithAlpha(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
 
-    private void OnResetFlatClick(object sender, RoutedEventArgs e) => ApplyPreset(EqPresets.BuiltIn[0]);
-    private void OnBackdropTapped(object sender, TappedRoutedEventArgs e) => Close();
-    private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
+    private static string FormatDb(float db) => Math.Abs(db) < 0.05f ? "0 dB" : $"{db:+0.0;-0.0} dB";
 }

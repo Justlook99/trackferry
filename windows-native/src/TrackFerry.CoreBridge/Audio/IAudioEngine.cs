@@ -77,9 +77,9 @@ public interface IAudioEngine : IDisposable
     IReadOnlyList<AudioDeviceInfo> EnumerateDevices();
 
     /// <summary>
-    /// 更新 5 段参量 EQ 开关、各频段增益（dB，范围 -12 ~ +12）及立体声声场宽度倍率（默认 1.0）。
+    /// 下发整套音效设置（10 段 EQ、前级 / 防削波、低音增强、声场、平衡；关闭或对比原声时直通）。
     /// </summary>
-    void ApplyEqualizer(bool enabled, ReadOnlySpan<float> gainsDb5, float stereoWidth = 1.0f);
+    void ApplyDsp(EqSettings settings);
 
     /// <summary>
     /// 无锁读取底层播放时钟快照。

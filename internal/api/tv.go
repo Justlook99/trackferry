@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"trackferry/internal/library"
 	"trackferry/internal/lists"
 	"trackferry/internal/online"
 	"trackferry/internal/store"
@@ -44,6 +45,7 @@ func (s *Server) TVHandler() http.Handler {
 	mux.Handle("POST "+tvAPI+"/sync", s.tvAuth(http.HandlerFunc(s.tvSync)))
 	mux.Handle("POST "+tvAPI+"/resolve", s.tvAuth(http.HandlerFunc(s.tvResolve)))
 	read("/playlists", s.libraryPlaylists)
+	read("/tracks", s.tvAllTracks) // 全部歌曲，与网页同一份分页
 	read("/tracks/{id}/favorite", s.isFavorite)
 	mux.Handle("PUT "+tvAPI+"/tracks/{id}/favorite", s.tvAuth(http.HandlerFunc(s.favorite)))
 	mux.Handle("POST "+tvAPI+"/playlists/{guid}/tracks", s.tvAuth(http.HandlerFunc(s.libraryPlaylistAdd)))
@@ -232,6 +234,14 @@ func tvTracks(rows []store.TrackRow) []tvTrack {
 		out = append(out, tvTrackFrom(t))
 	}
 	return out
+}
+
+// tvAllTracks pages through every song like the web's 「全部歌曲」, fifty at a time,
+// in the TV's own track shape: no file paths leave for the television.
+func (s *Server) tvAllTracks(w http.ResponseWriter, r *http.Request) {
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	got := s.Library.CatalogTracks(page, 0, r.URL.Query().Get("sort"))
+	writeJSON(w, http.StatusOK, library.CatalogPage[tvTrack]{Items: tvTracks(got.Items), Page: got.Page, Pages: got.Pages, Total: got.Total})
 }
 
 func (s *Server) tvShelf(w http.ResponseWriter, r *http.Request) {

@@ -163,6 +163,18 @@ func TestTVPairingScopeAndRevocation(t *testing.T) {
 		t.Fatal(queue.Body.String())
 	}
 	check(television, "GET", tvAPI+"/queue?source=favorites", admin, "", 401)
+	// 全部歌曲：与网页同一份分页，电视拿到的是电视的歌曲形状，不带文件路径。
+	all := check(television, "GET", tvAPI+"/tracks?page=1&sort=name", token, "", 200)
+	var catalog struct {
+		Items       []tvTrack
+		Page, Pages int
+		Total       int
+	}
+	if err := json.Unmarshal(all.Body.Bytes(), &catalog); err != nil || catalog.Total != 1 || catalog.Pages != 1 ||
+		len(catalog.Items) != 1 || catalog.Items[0].Title != "测试曲目" || strings.Contains(all.Body.String(), "demo.wav") {
+		t.Fatal(all.Body.String())
+	}
+	check(television, "GET", tvAPI+"/tracks", admin, "", 401)
 	// A song put on alone goes on with random ones, as in the browser.
 	drift := check(television, "GET", tvAPI+"/queue?source=random", token, "", 200)
 	if !strings.Contains(drift.Body.String(), "接着随机放") || !strings.Contains(drift.Body.String(), "测试曲目") {

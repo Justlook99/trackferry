@@ -24,7 +24,7 @@
                 <Grid>
                     <TextBlock Text="外观" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" Foreground="{ThemeResource TfInkBrush}" />
                     <Button Click="OnCloseClick" HorizontalAlignment="Right" Width="32" Height="32" Padding="0" CornerRadius="16" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" ToolTipService.ToolTip="关闭 (Esc)">
-                        <FontIcon Glyph="&#xE711;" FontSize="11.5" Foreground="{ThemeResource TfInkBrush}" />
+                        <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="{ThemeResource TfInkBrush}" />
                     </Button>
                 </Grid>
 

@@ -109,3 +109,39 @@ func TestPressedPauseStaysPaused(t *testing.T) {
 	e.Woke("d1") // and waking it does not bring the song back
 	time.Sleep(300 * time.Millisecond)
 }
+
+// 有的音箱暂停后还说自己在放：进度停住就算暂停了，不能当成没照做再把歌停掉。
+func TestPauseThatStillSaysPlayingCountsWhenPositionStands(t *testing.T) {
+	e, sp, _ := setup(t)
+	e.timing.Look, e.timing.LookClose = 10*time.Millisecond, 10*time.Millisecond
+	r := req(sp)
+	r.Track.Length = time.Hour
+	start := time.Now()
+	var pausedAt int64 = -1
+	pressedFrom := -1 // 按下暂停时 calls 的长度；之前的 pause 是推歌自己发的
+	sp.mu.Lock()
+	sp.pos = func() int64 { // 在 sp.mu 里调用
+		if pausedAt >= 0 {
+			return pausedAt
+		}
+		at := time.Since(start).Milliseconds()
+		if pressedFrom >= 0 && slices.Contains(sp.calls[pressedFrom:], "pause") {
+			pausedAt = at
+		}
+		return at
+	}
+	sp.mu.Unlock()
+	e.Start(context.Background(), r)
+	time.Sleep(500 * time.Millisecond)
+	sp.mu.Lock()
+	pressedFrom = len(sp.calls)
+	sp.mu.Unlock()
+	if err := e.Press(context.Background(), "d1", ControlPause); err != nil {
+		t.Fatal(err)
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if slices.Contains(sp.calls[pressedFrom:], "stop") {
+		t.Fatalf("暂停已生效却又停掉了：%v", sp.calls[pressedFrom:])
+	}
+}

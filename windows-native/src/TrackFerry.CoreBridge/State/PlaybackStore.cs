@@ -45,6 +45,17 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     private bool _savedLocalPlaying;
     private double _savedLocalDuration;
     private DateTimeOffset _remoteSnapshotSyncedUtc;
+    private DateTimeOffset _remoteRefreshAskedUtc;
+    // 刚让远端换歌（推歌、点队列里某首）：等它真换过来之前，读到的旧状态不往界面上放，免得先闪一下别的歌
+    private string? _remoteExpectTitle;
+    // 让远端切了上一首/下一首：歌名还是这首就说明还没换过来
+    private string? _remoteLeavingTitle;
+    // 与 _queue 一一对应的音箱队列格子（远端音箱时才有）：点列表里某首就让音箱跳过去，不重推整张列表
+    private IReadOnlyList<RemoteQueuePick?>? _remotePicks;
+    private DateTimeOffset _remoteExpectUntilUtc;
+    private string? _lastRemoteError;
+    private string? _remoteUnseekableTrackId;
+    private const string UnseekableHint = "这首歌在音箱上不能拖进度：服务端拿到的音频格式不支持从中间开始放（MP3、FLAC、WAV 才能拖）";
     private double _remoteSnapshotBaseSeconds;
     private int _remoteRefreshBusy;
     private long _playRequestGeneration;
@@ -53,6 +64,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     [ObservableProperty] private TrackItem? _currentTrack;
     [ObservableProperty] private bool _isPlaying;
     [ObservableProperty] private bool _isBuffering;
+    /// <summary>正在换歌（本机装新歌、远端切歌或推歌还没响）：界面放过场动画。</summary>
+    [ObservableProperty] private bool _isSwitchingTrack;
     [ObservableProperty] private double _positionSeconds;
     [ObservableProperty] private double _durationSeconds;
     [ObservableProperty] private double _bufferedSeconds;
@@ -65,6 +78,12 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     [ObservableProperty] private int _activeLyricLineIndex = -1;
     [ObservableProperty] private double _activeLyricLineProgress;
     [ObservableProperty] private string _statusBanner = string.Empty;
+
+    partial void OnStatusBannerChanged(string value)
+    {
+        if (!string.IsNullOrEmpty(value) && value.Contains("失败"))
+            TrackFerry.CoreBridge.Diagnostics.DiagLog.W("提示", value);
+    }
     [ObservableProperty] private string? _activePlaylistId;
 
     public ReadOnlyObservableCollection<TrackItem> Queue { get; }
@@ -321,6 +340,25 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             return;
         }
 
+        // 音箱自己的队列：让它跳到那一格（随机、点歌、续播都还在），不把剩下的歌重推一遍
+        var target = ActiveOutputTarget;
+        if (target.Kind != OutputTargetKind.LocalDesktop && !IsTvOrCast(target.Kind) && _apiClient is not null &&
+            _remotePicks is { } picks && index >= 0 && index < picks.Count && index < _queue.Count && picks[index] is { } pick)
+        {
+            ExpectRemoteTitle(_queue[index].Title);
+            ApiActionResult jumped;
+            try { jumped = await _apiClient.JumpSpeakerQueueAsync(target.Id, pick, ct).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { jumped = new ApiActionResult(false, ex.Message); }
+            if (!jumped.Ok)
+            {
+                EndRemoteSwitch();
+                TrackFerry.CoreBridge.Diagnostics.DiagLog.W("控制", $"跳到队列里的歌 → {target.Name} 没照做：{jumped.Message}");
+                RunOnUi(() => StatusBanner = $"「{target.Name}」没照做：{jumped.Message}");
+            }
+            RefreshRemoteSoon(800);
+            return;
+        }
+
         TrackItem? track = null;
         IReadOnlyList<TrackItem>? queueSnapshot = null;
         await RunOnUiAsync(() =>
@@ -349,6 +387,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             PositionSeconds = startPosition?.TotalSeconds ?? 0.0;
             BufferedSeconds = 0.0;
             IsBuffering = true;
+            IsSwitchingTrack = true;
             IsPlaying = true;
             _engineStopped = false;
             _hasPendingSeek = false;
@@ -366,13 +405,33 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var streamTask = _repository.ResolveStreamUriAsync(track, quality, ct);
         var lyricsTask = _repository.GetLyricsAsync(track.Id, ct);
 
-        var streamUri = await streamTask.ConfigureAwait(false);
+        string streamUri;
+        try
+        {
+            streamUri = await streamTask.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            TrackFerry.CoreBridge.Diagnostics.DiagLog.E("播放", $"「{track.Title}」取播放地址失败", ex);
+            RunOnUi(() => IsSwitchingTrack = false);
+            throw;
+        }
         if (myGen != Volatile.Read(ref _playRequestGeneration)) return;
 
         var target = ActiveOutputTarget;
+        TrackFerry.CoreBridge.Diagnostics.DiagLog.I("播放", $"「{track.Title}」→ {target.Name}");
         if (target.Kind == OutputTargetKind.LocalDesktop)
         {
-            await _audioEngine.LoadTrackAsync(track, streamUri, gaplessPreload: false, ct).ConfigureAwait(false);
+            try
+            {
+                await _audioEngine.LoadTrackAsync(track, streamUri, gaplessPreload: false, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                TrackFerry.CoreBridge.Diagnostics.DiagLog.E("播放", $"「{track.Title}」加载音频失败", ex);
+                RunOnUi(() => IsSwitchingTrack = false);
+                throw;
+            }
             if (myGen != Volatile.Read(ref _playRequestGeneration)) return;
             if (startPosition is { TotalSeconds: > 0.1 } pos)
             {
@@ -384,7 +443,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
         else
         {
-            await _repository.HandoffToRemoteAsync(
+            ExpectRemoteTitle(track.Title);
+            var pushed = await _repository.HandoffToRemoteAsync(
                 target.Kind,
                 target.Id,
                 queueSnapshot ?? new[] { track },
@@ -395,7 +455,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 ActivePlaylistId,
                 ct).ConfigureAwait(false);
             if (myGen != Volatile.Read(ref _playRequestGeneration)) return;
-            RunOnUi(() => StatusBanner = $"已在「{target.Name}」接力播放");
+            AfterRemotePush(target, pushed, track.Title, startPosition?.TotalSeconds ?? 0);
         }
 
         LyricDocument? lyrics = null;
@@ -403,8 +463,9 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         {
             lyrics = await lyricsTask.ConfigureAwait(false);
         }
-        catch
+        catch (Exception ex)
         {
+            TrackFerry.CoreBridge.Diagnostics.DiagLog.W("歌词", $"「{track.Title}」歌词加载失败", ex);
             lyrics = new LyricDocument(track.Id, true, false, 0, Array.Empty<LyricLine>());
         }
 
@@ -414,6 +475,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         {
             if (myGen != Volatile.Read(ref _playRequestGeneration)) return;
             IsBuffering = false;
+            if (ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop || _remoteExpectTitle is null) IsSwitchingTrack = false;
             CurrentLyrics = lyrics;
             UpdateLyricTracking(TimeSpan.FromSeconds(DisplayedPositionSeconds));
         });
@@ -516,15 +578,25 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             }
             else if (_apiClient is not null)
             {
-                var action = targetState ? "play" : "pause";
-                if (IsTvOrCast(ActiveOutputTarget.Kind))
-                    await _apiClient.SendTvCommandAsync(ActiveOutputTarget.Id, action, null, null, ct).ConfigureAwait(false);
-                else
-                    await _apiClient.SendSpeakerControlAsync(ActiveOutputTarget.Id, action, null, ct).ConfigureAwait(false);
+                if (!await SendRemoteAsync(targetState ? "play" : "pause", null, ct).ConfigureAwait(false))
+                {
+                    RunOnUi(() =>
+                    {
+                        IsPlaying = !targetState;
+                        PlaybackStateChanged?.Invoke(this, IsPlaying);
+                    });
+                }
+                else if (targetState)
+                {
+                    // 从暂停处接着走，进度不要把暂停那段也算进去
+                    _remoteSnapshotBaseSeconds = PositionSeconds;
+                    _remoteSnapshotSyncedUtc = _utcNowProvider();
+                }
             }
         }
-        catch
+        catch (Exception ex)
         {
+            TrackFerry.CoreBridge.Diagnostics.DiagLog.E("控制", $"{(targetState ? "播放" : "暂停")} → {ActiveOutputTarget.Name}", ex);
             if (ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop)
             {
                 var snap = _audioEngine.ReadClockSnapshot();
@@ -549,10 +621,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     {
         if (ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop && _apiClient is not null)
         {
-            if (IsTvOrCast(ActiveOutputTarget.Kind))
-                await _apiClient.SendTvCommandAsync(ActiveOutputTarget.Id, "next", null, null, ct).ConfigureAwait(false);
-            else
-                await _apiClient.SendSpeakerControlAsync(ActiveOutputTarget.Id, "next", null, ct).ConfigureAwait(false);
+            BeginRemoteSkip();
+            if (!await SendRemoteAsync("next", null, ct).ConfigureAwait(false)) EndRemoteSwitch();
             return;
         }
 
@@ -572,10 +642,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     {
         if (ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop && _apiClient is not null)
         {
-            if (IsTvOrCast(ActiveOutputTarget.Kind))
-                await _apiClient.SendTvCommandAsync(ActiveOutputTarget.Id, "previous", null, null, ct).ConfigureAwait(false);
-            else
-                await _apiClient.SendSpeakerControlAsync(ActiveOutputTarget.Id, "previous", null, ct).ConfigureAwait(false);
+            BeginRemoteSkip();
+            if (!await SendRemoteAsync("previous", null, ct).ConfigureAwait(false)) EndRemoteSwitch();
             return;
         }
 
@@ -592,6 +660,45 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             : QueueRules.Previous(QueueTotalCount, _libraryQueue is null ? CurrentQueueIndex : _libraryIndex);
         if (_libraryQueue is not null) await PlayLibraryIndexAsync(prevIndex, null, ct, -1, true).ConfigureAwait(false);
         else await PlayQueueIndexAsync(prevIndex, null, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 给当前远端输出（音箱 / 电视）发一个操作；没照做就记诊断日志、提示原因，并很快重读一次真实状态。
+    /// </summary>
+    private async Task<bool> SendRemoteAsync(string action, long? positionMs, CancellationToken ct)
+    {
+        var target = ActiveOutputTarget;
+        if (_apiClient is null || target.Kind == OutputTargetKind.LocalDesktop) return false;
+        ApiActionResult result;
+        try
+        {
+            result = IsTvOrCast(target.Kind)
+                ? await _apiClient.SendTvCommandAsync(target.Id, action, null, positionMs, ct).ConfigureAwait(false)
+                : await _apiClient.SendSpeakerControlAsync(target.Id, action, null, ct, positionMs).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            result = new ApiActionResult(false, ex.Message);
+        }
+        _lastRemoteError = result.Ok ? null : result.Message;
+        if (!result.Ok)
+        {
+            TrackFerry.CoreBridge.Diagnostics.DiagLog.W("控制", $"{action} → {target.Name} 没照做：{result.Message}");
+            var why = string.IsNullOrWhiteSpace(result.Message) ? "没有响应" : result.Message;
+            RunOnUi(() => StatusBanner = $"「{target.Name}」没照做：{why}");
+        }
+        RefreshRemoteSoon();
+        return result.Ok;
+    }
+
+    /// <summary>远端刚收到操作：稍等它动起来再读一次状态，进度、歌名、播放状态跟上。</summary>
+    private void RefreshRemoteSoon(int delayMs = 1500)
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(delayMs).ConfigureAwait(false);
+            await RefreshActiveRemoteSnapshotAsync(CancellationToken.None).ConfigureAwait(false);
+        });
     }
 
     public void CyclePlaybackMode()
@@ -639,23 +746,41 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         {
             if (ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop && _apiClient is not null)
             {
-                if (IsTvOrCast(ActiveOutputTarget.Kind))
+                // 音箱和电视都能拖：服务端从那个位置重新放（小爱是重推这首）；做不到时回到它真实的位置
+                var before = _remoteSnapshotBaseSeconds + Math.Max(0, (_utcNowProvider() - _remoteSnapshotSyncedUtc).TotalSeconds);
+                var seekTrack = CurrentTrack?.Id;
+                bool sought;
+                if (seekTrack is not null && seekTrack == _remoteUnseekableTrackId)
                 {
-                    await _apiClient.SendTvCommandAsync(ActiveOutputTarget.Id, "seek", null, (long)(clampedSec * 1000), ct).ConfigureAwait(false);
+                    // 已经知道这首拖不了：不再白发请求，直接说明
+                    sought = false;
+                    RunOnUi(() => StatusBanner = UnseekableHint);
+                }
+                else
+                {
+                    sought = await SendRemoteAsync("seek", (long)(clampedSec * 1000), ct).ConfigureAwait(false);
+                    if (!sought && _lastRemoteError?.Contains("不能拖动") == true)
+                    {
+                        _remoteUnseekableTrackId = seekTrack;
+                        RunOnUi(() => StatusBanner = UnseekableHint);
+                    }
+                }
+                if (sought)
+                {
                     _remoteSnapshotBaseSeconds = clampedSec;
                     _remoteSnapshotSyncedUtc = _utcNowProvider();
                 }
                 else
                 {
-                    // 小爱音箱不支持进度拖拽，立即回退到远端真实位置并提示
-                    var fallbackPos = ActiveRemoteSnapshot is not null
-                        ? Math.Clamp(ActiveRemoteSnapshot.PositionMs / 1000.0, 0, Math.Max(0, DurationSeconds))
-                        : _remoteSnapshotBaseSeconds;
-                    PositionSeconds = fallbackPos;
-                    StatusBanner = $"「{ActiveOutputTarget.Name}」不支持拖拽进度条";
+                    var back = Math.Clamp(before, 0, Math.Max(0, DurationSeconds));
+                    RunOnUi(() =>
+                    {
+                        PositionSeconds = back;
+                        UpdateLyricTracking(TimeSpan.FromSeconds(back));
+                    });
                 }
                 _hasPendingSeek = false;
-                OnPropertyChanged(nameof(DisplayedPositionSeconds));
+                RunOnUi(() => OnPropertyChanged(nameof(DisplayedPositionSeconds)));
                 return;
             }
 
@@ -765,7 +890,90 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
 
         StatusBanner = $"正在查看「{target.Name}」（未推歌）";
+        // 先清掉上一台设备的歌、进度和列表，读到这台的真实状态再显示；不然页面一直停在上一台
+        EndRemoteSwitch();
+        ShowRemoteIdle(target);
         await RefreshActiveRemoteSnapshotAsync(ct).ConfigureAwait(false);
+    }
+
+    private int _lyricsLoadGeneration;
+
+    /// <summary>在 UI 线程调用：清掉旧歌词，后台拉这首的歌词，拉回来时还是这首才用。</summary>
+    private void ReloadLyricsFor(TrackItem track)
+    {
+        var gen = Interlocked.Increment(ref _lyricsLoadGeneration);
+        CurrentLyrics = null;
+        ActiveLyricLineIndex = -1;
+        ActiveLyricLineProgress = 0;
+        if (track.Id.StartsWith("remote:", StringComparison.Ordinal)) return;
+        _ = Task.Run(async () =>
+        {
+            LyricDocument? lyrics = null;
+            try { lyrics = await _repository.GetLyricsAsync(track.Id, CancellationToken.None).ConfigureAwait(false); }
+            catch { }
+            RunOnUi(() =>
+            {
+                if (gen != Volatile.Read(ref _lyricsLoadGeneration) || CurrentTrack?.Id != track.Id) return;
+                CurrentLyrics = lyrics;
+                UpdateLyricTracking(TimeSpan.FromSeconds(DisplayedPositionSeconds));
+            });
+        });
+    }
+
+    /// <summary>在 UI 线程调用：远端设备没在放。歌、进度、歌词、列表都清掉，显示成「没在放」。</summary>
+    private void ShowRemoteIdle(OutputTarget target)
+    {
+        _remotePicks = null;
+        var idleId = $"remote:{target.Id}:idle";
+        IsPlaying = false;
+        PlaybackStateChanged?.Invoke(this, false);
+        PositionSeconds = 0;
+        BufferedSeconds = 0;
+        IsBuffering = false;
+        _hasPendingSeek = false;
+        _remoteSnapshotBaseSeconds = 0;
+        _remoteSnapshotSyncedUtc = _utcNowProvider();
+        OnPropertyChanged(nameof(DisplayedPositionSeconds));
+        if (_queue.Count > 0 || _libraryQueue is not null)
+        {
+            CloseLibraryQueue();
+            ApplyExplicitQueue(Array.Empty<TrackItem>(), -1);
+            NotifyQueueChanged();
+        }
+        if (CurrentTrack?.Id == idleId) return;
+        Interlocked.Increment(ref _lyricsLoadGeneration);
+        CurrentLyrics = null;
+        ActiveLyricLineIndex = -1;
+        ActiveLyricLineProgress = 0;
+        DurationSeconds = 1;
+        CurrentTrack = new TrackItem(idleId, "没在放", "remote", target.Name, "remote", target.Name,
+            TimeSpan.Zero, "", 0, 0, 0, null, 0, 0, false, false, false, "远端", "");
+        CurrentTrackChanged?.Invoke(this, CurrentTrack);
+    }
+
+    /// <summary>让远端换成这首了：读到它真的换过来（或等太久）之前，旧状态不往界面上放。</summary>
+    private void ExpectRemoteTitle(string title)
+    {
+        _remoteLeavingTitle = null;
+        _remoteExpectTitle = string.IsNullOrWhiteSpace(title) ? null : title;
+        _remoteExpectUntilUtc = _utcNowProvider().AddSeconds(25);
+        RunOnUi(() => IsSwitchingTrack = true);
+    }
+
+    /// <summary>让远端切上一首/下一首：歌名变了才算换过来，这之前放过场。</summary>
+    private void BeginRemoteSkip()
+    {
+        _remoteExpectTitle = null;
+        _remoteLeavingTitle = CurrentTrack?.Title;
+        _remoteExpectUntilUtc = _utcNowProvider().AddSeconds(15);
+        RunOnUi(() => IsSwitchingTrack = true);
+    }
+
+    private void EndRemoteSwitch()
+    {
+        _remoteExpectTitle = null;
+        _remoteLeavingTitle = null;
+        RunOnUi(() => IsSwitchingTrack = false);
     }
 
     public async Task RefreshActiveRemoteSnapshotAsync(CancellationToken ct = default)
@@ -782,30 +990,70 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             RunOnUi(() =>
             {
                 if (ActiveOutputTarget.Id != target.Id || ActiveOutputTarget.Kind != target.Kind) return;
+                if (snap is null) return; // 读失败：保留现在显示的，下一轮再读
+                var waitingFor = _utcNowProvider() < _remoteExpectUntilUtc && (
+                    _remoteExpectTitle is { } expect && !string.Equals(snap.Title, expect, StringComparison.OrdinalIgnoreCase) ||
+                    _remoteLeavingTitle is { } leaving && (string.IsNullOrWhiteSpace(snap.Title) || string.Equals(snap.Title, leaving, StringComparison.OrdinalIgnoreCase)));
+                if (waitingFor)
+                {
+                    // 还没换过来：旧状态不往界面上放，过场动画接着放，很快再读
+                    Volume = Math.Clamp(snap.Volume / 100f, 0f, 1f);
+                    RefreshRemoteSoon(800);
+                    return;
+                }
+                EndRemoteSwitch();
                 ActiveRemoteSnapshot = snap;
-                if (snap is null) return;
+                if (!snap.Active)
+                {
+                    Volume = Math.Clamp(snap.Volume / 100f, 0f, 1f);
+                    ShowRemoteIdle(target);
+                    StatusBanner = $"正在查看「{target.Name}」· 当前空闲";
+                    return;
+                }
+                var prevTrackId = CurrentTrack?.Id;
+                // 读状态前一直在按本地时钟往前推的位置；读回来的位置是服务端几秒前算的，比它落后一点是正常的
+                var wasRunning = IsPlaying && _remoteSnapshotSyncedUtc != default;
+                var ours = _remoteSnapshotBaseSeconds + Math.Max(0, (_utcNowProvider() - _remoteSnapshotSyncedUtc).TotalSeconds);
+                var sameSong = !string.IsNullOrWhiteSpace(snap.Title) && CurrentTrack is { } was
+                    && string.Equals(was.Title, snap.Title, StringComparison.OrdinalIgnoreCase);
 
                 Volume = Math.Clamp(snap.Volume / 100f, 0f, 1f);
                 IsPlaying = snap.IsPlaying;
                 PlaybackStateChanged?.Invoke(this, snap.IsPlaying);
 
                 var durSec = snap.DurationMs > 0 ? snap.DurationMs / 1000.0 : 0;
-                var posSec = snap.PositionMs > 0 ? snap.PositionMs / 1000.0 : 0;
                 if (durSec > 0) DurationSeconds = durSec;
-                PositionSeconds = posSec;
-                _remoteSnapshotBaseSeconds = posSec;
+                if (snap.PositionMs >= 0)
+                {
+                    var posSec = snap.PositionMs / 1000.0;
+                    // 同一首、一直在放、只差几秒：沿用本地推算的位置，不往回拉——往回拉一次进度条就像停住几秒
+                    if (wasRunning && snap.IsPlaying && sameSong && !_hasPendingSeek && Math.Abs(ours - posSec) < 8)
+                        posSec = ours;
+                    PositionSeconds = posSec;
+                    _remoteSnapshotBaseSeconds = posSec;
+                }
+                else
+                {
+                    // 这次读不到进度：从刚才算出来的位置接着走，不跳回 0
+                    _remoteSnapshotBaseSeconds = PositionSeconds;
+                }
                 _remoteSnapshotSyncedUtc = _utcNowProvider();
                 OnPropertyChanged(nameof(DisplayedPositionSeconds));
 
-                if (snap.Queue.Count > 0)
-                {
-                    var matchIdx = snap.Queue.ToList().FindIndex(t =>
+                var matchIdx = snap.CurrentIndex >= 0 && snap.CurrentIndex < snap.Queue.Count
+                    ? snap.CurrentIndex
+                    : snap.Queue.ToList().FindIndex(t =>
                         !string.IsNullOrWhiteSpace(snap.Title) &&
                         string.Equals(t.Title, snap.Title, StringComparison.OrdinalIgnoreCase));
+                // 队列里找不到正在放的歌（/queue 只给接下来的歌）：不拿第一首冒充，下面按歌名显示
+                if (snap.Queue.Count > 0 && (matchIdx >= 0 || string.IsNullOrWhiteSpace(snap.Title)))
+                {
                     CloseLibraryQueue();
                     ApplyExplicitQueue(snap.Queue, matchIdx >= 0 ? matchIdx : 0);
+                    _remotePicks = snap.Picks is { } pk && pk.Count == _queue.Count ? pk : null;
                     CurrentTrack = _queue[CurrentQueueIndex];
                     CurrentTrackChanged?.Invoke(this, CurrentTrack);
+                    NotifyQueueChanged();
                 }
                 else if (!string.IsNullOrWhiteSpace(snap.Title))
                 {
@@ -819,9 +1067,22 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                         TimeSpan.FromMilliseconds(Math.Max(0, snap.DurationMs)),
                         "STREAM",
                         44100, 16, 0, null, 0, 0, false, false, false, "远端", "");
-                    CurrentTrack = remoteTrack;
-                    CurrentTrackChanged?.Invoke(this, CurrentTrack);
+                    if (snap.Queue.Count == 0 && _queue.Count > 0)
+                    {
+                        CloseLibraryQueue();
+                        ApplyExplicitQueue(Array.Empty<TrackItem>(), -1);
+                        NotifyQueueChanged();
+                    }
+                    if (CurrentTrack?.Id != remoteTrack.Id)
+                    {
+                        CurrentTrack = remoteTrack;
+                        CurrentTrackChanged?.Invoke(this, CurrentTrack);
+                    }
                 }
+
+                // 音箱自己切了歌（下一首、放完、语音点歌）：歌词跟着换，不然一直停在上一首
+                if (CurrentTrack is { } nowTrack && nowTrack.Id != prevTrackId) ReloadLyricsFor(nowTrack);
+                UpdateLyricTracking(TimeSpan.FromSeconds(DisplayedPositionSeconds));
 
                 if (snap.Active)
                 {
@@ -847,6 +1108,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     public async Task<bool> HandoffCurrentToTargetAsync(OutputTarget target, CancellationToken ct = default)
     {
         var previous = ActiveOutputTarget;
+        if (target.Kind == OutputTargetKind.LocalDesktop && previous.Kind != OutputTargetKind.LocalDesktop)
+            return await HandoffBackToLocalAsync(previous, target, ct).ConfigureAwait(false);
         ActiveOutputTarget = target;
         if (CurrentTrack is null) return false;
 
@@ -889,10 +1152,12 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             queue = page.Rows.OfType<TrackItem>().ToArray();
             idx = 0;
         }
+        var from = DisplayedPositionSeconds;
+        ExpectRemoteTitle(CurrentTrack?.Title ?? "");
         var ok = await _repository.HandoffToRemoteAsync(
-            target.Kind, target.Id, queue, idx, TimeSpan.FromSeconds(DisplayedPositionSeconds),
+            target.Kind, target.Id, queue, idx, TimeSpan.FromSeconds(from),
             MapModeToApi(PlaybackMode), null, ActivePlaylistId, ct).ConfigureAwait(false);
-        StatusBanner = ok ? $"已接力推送至「{target.Name}」" : $"推送至「{target.Name}」失败";
+        AfterRemotePush(target, ok, CurrentTrack?.Title ?? "", from);
         return ok;
     }
 
@@ -908,11 +1173,111 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             await PlayQueueAsync(tracks, startIndex, playlistId, null, ct).ConfigureAwait(false);
             return true;
         }
+        if (ActiveOutputTarget.Id == target.Id && ActiveOutputTarget.Kind == target.Kind)
+            ExpectRemoteTitle(tracks[Math.Clamp(startIndex, 0, tracks.Count - 1)].Title);
         var ok = await _repository.HandoffToRemoteAsync(
             target.Kind, target.Id, tracks, Math.Clamp(startIndex, 0, tracks.Count - 1),
             TimeSpan.Zero, MapModeToApi(PlaybackMode), listName, playlistId, ct).ConfigureAwait(false);
-        StatusBanner = ok ? $"已推送到「{target.Name}」" : $"推送到「{target.Name}」失败";
+        if (ActiveOutputTarget.Id == target.Id && ActiveOutputTarget.Kind == target.Kind)
+            AfterRemotePush(target, ok, tracks[Math.Clamp(startIndex, 0, tracks.Count - 1)].Title, 0);
+        else
+            StatusBanner = ok ? $"已推送到「{target.Name}」" : $"推送到「{target.Name}」失败";
         return ok;
+    }
+
+    /// <summary>
+    /// 从音箱 / 电视切回本机：从远端放到的那首、那个位置接着放。
+    /// 先在本机装好、跳到位置、开始放，最后才把输出切成本机——中间界面仍按远端进度走，
+    /// 不会读到本机播放器停着的旧位置（原来就是这样被当成从 0 开始）。
+    /// </summary>
+    private async Task<bool> HandoffBackToLocalAsync(OutputTarget previous, OutputTarget local, CancellationToken ct)
+    {
+        var track = CurrentTrack;
+        if (track is null)
+        {
+            ActiveOutputTarget = local;
+            return false;
+        }
+        var from = DisplayedPositionSeconds;
+        var resume = IsPlaying;
+        if (_apiClient is not null)
+        {
+            // 先停远端，免得电脑和音箱同时出声
+            try
+            {
+                if (IsTvOrCast(previous.Kind))
+                    await _apiClient.SendTvCommandAsync(previous.Id, "pause", null, null, ct).ConfigureAwait(false);
+                else
+                    await _apiClient.SendSpeakerControlAsync(previous.Id, "pause", null, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                TrackFerry.CoreBridge.Diagnostics.DiagLog.W("播放", $"切回本机时暂停 {previous.Name} 失败：{ex.Message}");
+            }
+            // 暂停那一下花的时间里远端也在走，按停下时的位置接
+            from = DisplayedPositionSeconds;
+        }
+        var at = TimeSpan.FromSeconds(Math.Max(0, from));
+        try
+        {
+            var uri = await _repository.ResolveStreamUriAsync(track, _routeManager.ResolveEffectiveQuality(), ct).ConfigureAwait(false);
+            await _audioEngine.LoadTrackAsync(track, uri, false, ct).ConfigureAwait(false);
+            if (at.TotalSeconds > 0.1) await _audioEngine.SeekAsync(at, ct).ConfigureAwait(false);
+            if (resume) await _audioEngine.PlayAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            TrackFerry.CoreBridge.Diagnostics.DiagLog.E("播放", $"切回本机加载「{track.Title}」失败", ex);
+            RunOnUi(() => StatusBanner = "切回本机失败");
+            return false;
+        }
+        TrackFerry.CoreBridge.Diagnostics.DiagLog.I("播放", $"从 {previous.Name} 切回本机：「{track.Title}」{at:m\\:ss} 起");
+        RunOnUi(() =>
+        {
+            // 切回后就是本机在放这首：不再恢复切出去之前的本机队列
+            _savedLocalQueue = null;
+            _savedLocalTrack = null;
+            ActiveOutputTarget = local;
+            ActiveRemoteSnapshot = null;
+            PositionSeconds = at.TotalSeconds;
+            IsPlaying = resume;
+            PlaybackStateChanged?.Invoke(this, resume);
+            StatusBanner = "已切回本机，接着放";
+            OnPropertyChanged(nameof(DisplayedPositionSeconds));
+        });
+        return true;
+    }
+
+    /// <summary>
+    /// 推到当前查看的远端之后：进度从推的位置起算、标成在放，几秒后按远端真实状态校正；失败记日志并提示。
+    /// </summary>
+    private void AfterRemotePush(OutputTarget target, bool ok, string title, double fromSeconds)
+    {
+        if (ok)
+        {
+            TrackFerry.CoreBridge.Diagnostics.DiagLog.I("播放", $"「{title}」推到 {target.Name}，从 {TimeSpan.FromSeconds(fromSeconds):m\\:ss} 起");
+            _remoteSnapshotBaseSeconds = fromSeconds;
+            _remoteSnapshotSyncedUtc = _utcNowProvider();
+            // 服务端已确认响起来了：再给几秒让状态赶上，歌名对不上（各平台写法不同）也不一直挡着
+            if (_remoteExpectTitle is not null)
+                _remoteExpectUntilUtc = _utcNowProvider().AddSeconds(6);
+            RunOnUi(() =>
+            {
+                StatusBanner = $"已推到「{target.Name}」";
+                IsPlaying = true;
+                PlaybackStateChanged?.Invoke(this, true);
+                PositionSeconds = fromSeconds;
+                OnPropertyChanged(nameof(DisplayedPositionSeconds));
+                UpdateLyricTracking(TimeSpan.FromSeconds(fromSeconds));
+            });
+            RefreshRemoteSoon(2500);
+        }
+        else
+        {
+            EndRemoteSwitch();
+            TrackFerry.CoreBridge.Diagnostics.DiagLog.W("播放", $"「{title}」推到 {target.Name} 失败");
+            RunOnUi(() => StatusBanner = $"推到「{target.Name}」失败");
+        }
     }
 
     private static string MapModeToApi(PlaybackMode mode) => mode switch
@@ -923,20 +1288,44 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         _ => "order"
     };
 
-    public async Task ToggleCurrentFavoriteAsync(CancellationToken ct = default)
+    /// <summary>
+    /// 收藏 / 取消收藏当前这首：按界面上看到的状态翻转，心形立刻变，失败了再变回来。
+    /// 成功返回 null，失败返回原因。
+    /// </summary>
+    public async Task<string?> ToggleCurrentFavoriteAsync(CancellationToken ct = default)
     {
         var track = CurrentTrack;
-        if (track is null) return;
-        var next = await _repository.ToggleFavoriteAsync(track.Id, ct).ConfigureAwait(false);
-        RunOnUi(() =>
+        if (track is null) return "现在没有在放的歌";
+        if (track.Id.StartsWith("remote:", StringComparison.Ordinal)) return "这首是音箱自己在放的，不在曲库里，收藏不了";
+        var want = !track.IsFavorite;
+        RunOnUi(() => ApplyFavorite(track.Id, want));
+        string? error;
+        try
         {
-            if (CurrentTrack is null || CurrentTrack.Id != track.Id) return;
-            CurrentTrack = CurrentTrack with { IsFavorite = next };
-            if (CurrentQueueIndex >= 0 && CurrentQueueIndex < _queue.Count && _queue[CurrentQueueIndex].Id == CurrentTrack.Id)
-            {
-                _queue[CurrentQueueIndex] = CurrentTrack;
-            }
-        });
+            error = await _repository.SetFavoriteAsync(track, want, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            error = "收藏没改成，再试一次";
+        }
+        catch
+        {
+            error = "连不上服务器，收藏没改成";
+        }
+        if (error is not null) RunOnUi(() => ApplyFavorite(track.Id, !want));
+        return error;
+    }
+
+    private void ApplyFavorite(string trackId, bool favorite)
+    {
+        if (CurrentTrack is { } cur && cur.Id == trackId && cur.IsFavorite != favorite)
+        {
+            CurrentTrack = cur with { IsFavorite = favorite };
+        }
+        for (var i = 0; i < _queue.Count; i++)
+        {
+            if (_queue[i].Id == trackId) _queue[i] = _queue[i] with { IsFavorite = favorite };
+        }
     }
 
     public async Task AdjustLyricOffsetAsync(int deltaMs, CancellationToken ct = default)
@@ -972,10 +1361,13 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 PositionSeconds = nextPos;
                 OnPropertyChanged(nameof(DisplayedPositionSeconds));
             }
-            if (elapsed >= 6.0 && _remoteSnapshotSyncedUtc != default)
+            // 还没读到过远端状态（刚推过去）也要去读，不然进度、歌词一直停着
+            if (elapsed >= 6.0 && (_utcNowProvider() - _remoteRefreshAskedUtc).TotalSeconds >= 3.0)
             {
+                _remoteRefreshAskedUtc = _utcNowProvider();
                 _ = RefreshActiveRemoteSnapshotAsync(CancellationToken.None);
             }
+            UpdateLyricTracking(TimeSpan.FromSeconds(DisplayedPositionSeconds));
             return;
         }
 

@@ -136,12 +136,14 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        com.trackferry.nativeapp.core.DiagLog.init(this)
         preferences = AppPreferences(this)
         haptics = TfHaptics(this)
         apiService = ClientApiService(
             OkHttpClient.Builder()
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
+                .addInterceptor(com.trackferry.nativeapp.network.DiagNetInterceptor)
                 .addInterceptor(
                     ServerGate(
                         config = { _serverConfig.value },
@@ -203,6 +205,24 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
                 stereoWidth = preferences.loadEqStereoWidth(),
                 balance = preferences.loadEqBalance(),
             )
+        }
+
+        // 输出设备变化后重建均衡器，按新输出的声道数配置
+        runCatching {
+            val am = getSystemService(android.media.AudioManager::class.java)
+            am.registerAudioDeviceCallback(object : android.media.AudioDeviceCallback() {
+                private var primed = false
+                override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>?) {
+                    // 注册时系统会把现有设备回调一遍，这次不算变化
+                    if (!primed) { primed = true; return }
+                    com.trackferry.nativeapp.core.DiagLog.i("输出", "接入：" + added.orEmpty().joinToString { "${it.productName}(类型 ${it.type})" })
+                    audioDsp.onOutputDeviceChanged()
+                }
+                override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>?) {
+                    com.trackferry.nativeapp.core.DiagLog.i("输出", "移除：" + removed.orEmpty().joinToString { "${it.productName}(类型 ${it.type})" })
+                    audioDsp.onOutputDeviceChanged()
+                }
+            }, android.os.Handler(android.os.Looper.getMainLooper()))
         }
 
         // 仅沙盒演示模式注入演示曲库；正式模式严格使用真实曲库镜像，不拿假歌污染正式播放队列

@@ -198,7 +198,12 @@ public sealed partial class TrackTableView : UserControl
                 }
                 else
                 {
-                    var ok = await _services.PlaybackStore.PushQueueToTargetAsync(t, new[] { track }, 0);
+                    // 和网页一样：从这首开始，把整个列表推过去，放完接着放下一首
+                    var list = ViewModel.DisplayedTracks.ToList();
+                    var at = list.IndexOf(track);
+                    var ok = at >= 0
+                        ? await _services.PlaybackStore.PushQueueToTargetAsync(t, list, at, null, SourcePlaylistId)
+                        : await _services.PlaybackStore.PushQueueToTargetAsync(t, new[] { track }, 0);
                     _services.MainWindow?.ShowToast(ok ? $"已将《{track.Title}》推送至 {t.Name}" : $"推送至 {t.Name} 失败");
                 }
             };

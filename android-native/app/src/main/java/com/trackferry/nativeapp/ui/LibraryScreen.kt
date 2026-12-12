@@ -547,7 +547,15 @@ private fun LibraryHomeContent(
     }
     val tracksById = remember(library.tracks) { library.tracks.associateBy(Track::id) }
 
+    val allSongs = remember(mirrorRepository) { AllSongsState() }
+    val homeListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(allSongs, allSongs.request, library.catalogRevision, isLive) {
+        allSongs.load(app, mirrorRepository, library, isLive)
+    }
+    val allSongsScope = rememberCoroutineScope()
+
     LazyColumn(
+        state = homeListState,
         flingBehavior = fling,
         contentPadding = PaddingValues(top = DesignTokens.Layout.controlSecondaryIconDp, bottom = bottomClearance),
         modifier = Modifier
@@ -1068,6 +1076,278 @@ private fun LibraryHomeContent(
                 }
             }
         }
+
+        allSongsSection(
+            state = allSongs,
+            currentTrackId = currentTrackId,
+            onPlayQueue = onPlayQueue,
+            onToggleFavorite = onToggleFavorite,
+            onOpenTrackMenu = onOpenTrackMenu,
+            onTurnPage = { page ->
+                // 全部歌曲是最后一块：翻页时把标题行滚回顶部，再换这一页
+                val head = homeListState.layoutInfo.totalItemsCount - allSongs.items.size - 2
+                allSongsScope.launch { if (head >= 0) homeListState.scrollToItem(head) }
+                allSongs.go(page)
+            },
+        )
+    }
+}
+
+/**
+ * 曲库最下方「全部歌曲」：与网页同一份服务端分页，手机一页 20 首，翻页只换这一页。
+ * 几万首的曲库也只有一页在内存里；连不上服务器时退回本地已同步的曲库。
+ */
+internal class AllSongsState {
+    var sort by mutableStateOf("added")
+    var page by mutableStateOf(1)
+    var pages by mutableStateOf(1)
+    var total by mutableStateOf(0)
+    var items by mutableStateOf<List<Track>>(emptyList())
+    var loading by mutableStateOf(true)
+    var error by mutableStateOf<String?>(null)
+    var request by mutableStateOf(0)
+    private var wanted = 1
+    private val mirrorCursors = HashMap<Int, org.json.JSONObject?>()
+
+    fun go(target: Int) {
+        wanted = target.coerceIn(1, pages.coerceAtLeast(1))
+        request += 1
+    }
+
+    fun sortBy(next: String) {
+        if (next == sort) return
+        sort = next
+        wanted = 1
+        request += 1
+    }
+
+    suspend fun load(app: TrackFerryApp?, mirror: NetworkRepository?, library: LibrarySnapshot, live: Boolean) {
+        loading = true
+        val target = wanted
+        val sortKey = sort
+        if (live && app != null) {
+            val result = AdminApiHelper.requestJson(app, "GET", "/api/library/tracks?page=$target&size=$PAGE_SIZE&sort=$sortKey")
+            val root = result.getOrNull()
+            if (root != null && root.has("items")) {
+                val baseUrl = app.activeBaseUrl()
+                val quality = app.playbackStore.state.value.qualityTier.key
+                show(
+                    ClientApiService.parseSearchJson(root.toString(), baseUrl = baseUrl, qualityKey = quality),
+                    root.optInt("page", target), root.optInt("pages", 1), root.optInt("total", 0),
+                )
+                return
+            }
+        }
+        if (mirror != null && library.trackCount != null) {
+            // 本地镜像只有按收录时间的游标：记下每页起点，跳页从最近一个已知页往后走
+            val size = PAGE_SIZE
+            val total = library.trackCount ?: 0
+            val pageCount = ((total + size - 1) / size).coerceAtLeast(1)
+            val goal = target.coerceIn(1, pageCount)
+            if (cursorRevision != library.catalogRevision) {
+                mirrorCursors.clear()
+                cursorRevision = library.catalogRevision
+            }
+            val walked = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { walkMirror(mirror, goal, size) }
+            val rows = walked?.second
+            val at = walked?.first ?: 1
+            if (rows != null) {
+                show(rows, at, pageCount, total)
+                return
+            }
+        }
+        if (library.tracks.isNotEmpty()) {
+            val all = if (sortKey == "name") {
+                val collator = java.text.Collator.getInstance(java.util.Locale.CHINA)
+                library.tracks.sortedWith { a, b -> collator.compare(a.title, b.title) }
+            } else {
+                library.tracks
+            }
+            val chunks = all.chunked(PAGE_SIZE)
+            val goal = target.coerceIn(1, chunks.size)
+            show(chunks[goal - 1], goal, chunks.size, all.size)
+            return
+        }
+        loading = false
+        error = if (live) "没取到歌曲列表，稍后再试。" else null
+    }
+
+    private var cursorRevision: Any? = null
+
+    private companion object {
+        /** 手机一屏放不下 50 首，一页 20 首，翻页按钮离得近。 */
+        const val PAGE_SIZE = 20
+    }
+
+    /** 从最近一个已知页往后走到 goal；返回实际到达的页和这一页的歌。 */
+    private fun walkMirror(mirror: NetworkRepository, goal: Int, size: Int): Pair<Int, List<Track>>? {
+        var at = mirrorCursors.keys.filter { it <= goal }.maxOrNull() ?: 1
+        var after = if (at == 1) null else mirrorCursors[at]
+        while (true) {
+            val got = mirror.trackPage(after, size) ?: return null
+            if (at == goal || got.next == null) return at to got.rows
+            after = got.next
+            at += 1
+            mirrorCursors[at] = after
+        }
+    }
+
+    private fun show(rows: List<Track>, at: Int, pageCount: Int, count: Int) {
+        items = rows
+        page = at
+        wanted = at
+        pages = pageCount.coerceAtLeast(1)
+        total = count
+        error = null
+        loading = false
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.allSongsSection(
+    state: AllSongsState,
+    currentTrackId: String?,
+    onPlayQueue: (List<Track>, Int) -> Unit,
+    onToggleFavorite: (String) -> Unit,
+    onOpenTrackMenu: (Track) -> Unit,
+    onTurnPage: (Int) -> Unit,
+) {
+    if (state.total == 0 && state.items.isEmpty() && state.error == null) return
+    item(key = "all_songs_head") {
+        val palette = LocalPalette.current
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = DesignTokens.Layout.gutterDp)) {
+            Spacer(Modifier.height(DesignTokens.Layout.space3xlDp * 2))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "全部歌曲",
+                    color = palette.inkBright,
+                    fontSize = DesignTokens.TypeSize.titleHero,
+                    fontWeight = FontWeight(520),
+                )
+                Spacer(Modifier.width(DesignTokens.Layout.spaceSmDp))
+                Text(
+                    text = "%,d".format(state.total),
+                    color = palette.ink3,
+                    fontSize = DesignTokens.TypeSize.dockLabelLineHeight,
+                )
+                Spacer(Modifier.weight(1f))
+                if (state.items.isNotEmpty()) {
+                    Text(
+                        text = "播放本页",
+                        color = palette.ink2,
+                        fontSize = DesignTokens.TypeSize.caption,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(DesignTokens.Layout.spaceMdDp))
+                            .clickable { onPlayQueue(state.items, 0) }
+                            .padding(horizontal = DesignTokens.Layout.spaceMdDp, vertical = DesignTokens.Layout.spaceSmDp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(DesignTokens.Layout.spaceLgDp))
+            // 排序：分段选择，选中项墨色实底
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(DesignTokens.Layout.spaceLgDp))
+                    .background(palette.ink.copy(alpha = if (palette.isDark) 0.10f else 0.055f))
+                    .padding(DesignTokens.Layout.spaceXsDp),
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.space2xsDp),
+            ) {
+                listOf("added" to "最近收录", "name" to "歌名").forEach { (key, label) ->
+                    val on = state.sort == key
+                    Text(
+                        text = label,
+                        color = if (on) palette.bg else palette.ink2,
+                        fontSize = DesignTokens.TypeSize.caption,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(DesignTokens.Layout.spaceSmDp))
+                            .background(if (on) palette.ink else Color.Transparent)
+                            .clickable { state.sortBy(key) }
+                            .padding(horizontal = DesignTokens.Layout.space2xlDp, vertical = DesignTokens.Layout.spaceSmDp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(DesignTokens.Layout.spaceSmDp))
+            state.error?.let {
+                Text(text = it, color = palette.ink2, fontSize = DesignTokens.TypeSize.caption, modifier = Modifier.padding(vertical = DesignTokens.Layout.spaceLgDp))
+            }
+            if (state.items.isEmpty() && state.error == null) {
+                Text(text = "正在加载歌曲…", color = palette.ink3, fontSize = DesignTokens.TypeSize.caption, modifier = Modifier.padding(vertical = DesignTokens.Layout.spaceLgDp))
+            }
+        }
+    }
+    val rows = state.items
+    keyedItemsIndexed(rows, key = { _, it -> "all_songs_" + it.id }) { idx, track ->
+        Box(
+            modifier = Modifier
+                .padding(horizontal = DesignTokens.Layout.gutterDp)
+                .graphicsLayer { alpha = if (state.loading) 0.55f else 1f },
+        ) {
+            LibraryPagedTrackRow(
+                track = track,
+                isPlayingCurrent = track.id == currentTrackId,
+                showDivider = idx < rows.lastIndex,
+                onClick = { onPlayQueue(rows, idx) },
+                onToggleFavorite = { onToggleFavorite(track.id) },
+                onOpenMenu = { onOpenTrackMenu(track) },
+            )
+        }
+    }
+    item(key = "all_songs_pager") {
+        if (state.pages > 1) AllSongsPager(state, onTurnPage)
+    }
+}
+
+@Composable
+private fun AllSongsPager(state: AllSongsState, onTurnPage: (Int) -> Unit) {
+    val palette = LocalPalette.current
+    var draft by remember(state.page) { mutableStateOf(state.page.toString()) }
+    val well = palette.ink.copy(alpha = if (palette.isDark) 0.10f else 0.055f)
+    @Composable
+    fun PagerButton(label: String, enabled: Boolean, target: Int) {
+        Text(
+            text = label,
+            color = if (enabled) palette.ink else palette.ink3.copy(alpha = 0.5f),
+            fontSize = DesignTokens.TypeSize.caption,
+            fontWeight = FontWeight(520),
+            modifier = Modifier
+                .clip(RoundedCornerShape(DesignTokens.Layout.spaceLgDp))
+                .background(well)
+                .clickable(enabled = enabled) { onTurnPage(target) }
+                .padding(horizontal = DesignTokens.Layout.space2xlDp, vertical = DesignTokens.Layout.spaceMdDp),
+        )
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.space3xlDp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceLgDp, Alignment.CenterHorizontally),
+    ) {
+        PagerButton("上一页", state.page > 1, state.page - 1)
+        // 页码框：输入页码后按键盘上的「前往」跳页
+        BasicTextField(
+            value = draft,
+            onValueChange = { v -> draft = v.filter(Char::isDigit).take(6) },
+            singleLine = true,
+            textStyle = TextStyle(color = palette.ink, fontSize = DesignTokens.TypeSize.caption, textAlign = TextAlign.Center),
+            cursorBrush = SolidColor(palette.ink),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                imeAction = androidx.compose.ui.text.input.ImeAction.Go,
+            ),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = {
+                val target = draft.toIntOrNull()
+                if (target != null && target in 1..state.pages && target != state.page) onTurnPage(target)
+                else draft = state.page.toString()
+            }),
+            modifier = Modifier
+                .width(DesignTokens.Layout.nowBarHeightDp)
+                .clip(RoundedCornerShape(DesignTokens.Layout.spaceMdDp))
+                .background(well)
+                .padding(vertical = DesignTokens.Layout.spaceMdDp),
+        )
+        Text(text = "/ ${state.pages}", color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
+        PagerButton("下一页", state.page < state.pages, state.page + 1)
     }
 }
 

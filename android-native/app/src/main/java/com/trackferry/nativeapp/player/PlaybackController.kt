@@ -40,6 +40,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import kotlin.math.abs
+
+/** 音箱进度和本机推算差多少以内算「同一处」，不跟着服务端的估算来回拉。 */
+private const val REMOTE_SWITCH_WAIT_MS = 15_000L
+private const val REMOTE_PUSH_WAIT_MS = 25_000L
+private const val REMOTE_DRIFT_TOLERANCE_MS = 3_000L
 
 /**
  * 统一播放控制器：
@@ -123,6 +129,11 @@ class PlaybackController(
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            com.trackferry.nativeapp.core.DiagLog.e(
+                "播放",
+                "${error.errorCodeName}（输出 ${store.state.value.outputTargetId}）：${store.state.value.currentTrack?.title.orEmpty()}",
+                error,
+            )
             if (store.state.value.outputTargetId != "local") return
             store.setBuffering(false)
             store.reconcileClock(currentScaledPositionMs(), isPlaying = false)
@@ -178,13 +189,22 @@ class PlaybackController(
             launch {
                 netRepo.liveState.collect { snap ->
                     if (store.state.value.outputTargetId != targetId) return@collect
-                    val flow = snap.onDeck(targetId) ?: return@collect
+                    val flow = snap.onDeck(targetId)
+                    if (flow == null) {
+                        // 换歌的空档里旧的一轮已结束、新的还没起来：不当成停了
+                        if (!remoteSwitchPending()) store.showRemoteIdle()
+                        return@collect
+                    }
                     applyRemoteLiveFlow(netRepo, snap, flow)
                 }
             }
             // 2. 定期拉取 /api/devices/{id}/control，同步音箱真实音量、播放方式与服务器队列总数（如 501 首）
             while (true) {
                 if (store.state.value.outputTargetId != targetId) break
+                if (!remoteSwitchPending() && (remoteLeavingTitle != null || remoteExpectTitle != null)) {
+                    endRemoteSwitch() // 等太久没换过来：撤掉过场，按实际状态显示
+                    store.setBuffering(false)
+                }
                 val target = repository.outputTargets.value.firstOrNull { it.id == targetId }
                 if (target?.kind == OutputKind.XiaoAi) {
                     netRepo.fetchSpeakerControlState(targetId).onSuccess { ctl ->
@@ -223,6 +243,14 @@ class PlaybackController(
         val remotePlaying = phase == "playing"
         val remoteBuffering = phase == "resuming" || (phase.isBlank() && flow.outcome == "running")
         flow.volume?.let { v -> store.setVolume(v.coerceIn(0, 100) / 100f) }
+        // 刚让它切上一首/下一首：还是原来那首就说明没换过来，旧状态不往界面上放，过场接着放
+        if (remoteSwitchPending()) {
+            val leaving = remoteLeavingTitle
+            val expect = remoteExpectTitle
+            if (leaving != null && (flow.title.isBlank() || flow.title == leaving)) return
+            if (expect != null && !flow.title.equals(expect, ignoreCase = true)) return
+            endRemoteSwitch()
+        }
         store.updateRemotePlaybackMeta(phase = phase)
         store.setBuffering(remoteBuffering)
 
@@ -265,12 +293,37 @@ class PlaybackController(
         if (phase.isNotBlank()) {
             val estPos = snap.estimatedPositionMs(flow)
             val dur = flow.durationMs.takeIf { it > 0L }
+            val now = store.state.value
+            val ours = store.currentPositionMs()
+            // 同一首、两边都在放、只差一点：沿用本机推算的位置。服务端每次推来的估算前后差几百毫秒，
+            // 照单全收会让进度和歌词来回跳（歌词「反复横跳」）
+            val steady = remotePlaying && now.isPlaying && now.pendingSeekTargetMs == null &&
+                now.currentTrack?.title == flow.title && abs(ours - estPos) < REMOTE_DRIFT_TOLERANCE_MS
             store.reconcileClock(
-                actualPositionMs = estPos,
+                actualPositionMs = if (steady) ours else estPos,
                 actualDurationMs = dur,
                 isPlaying = remotePlaying,
             )
         }
+    }
+
+    // 让远端切上一首/下一首后，等它真换过来前的那首歌名与期限
+    @Volatile private var remoteLeavingTitle: String? = null
+    @Volatile private var remoteExpectTitle: String? = null
+    @Volatile private var remoteSwitchUntilMs = 0L
+
+    private fun remoteSwitchPending(): Boolean = System.currentTimeMillis() < remoteSwitchUntilMs
+
+    private fun beginRemoteSkip() {
+        remoteLeavingTitle = store.state.value.currentTrack?.title
+        remoteSwitchUntilMs = System.currentTimeMillis() + REMOTE_SWITCH_WAIT_MS
+        store.setBuffering(true)
+    }
+
+    private fun endRemoteSwitch() {
+        remoteExpectTitle = null
+        remoteLeavingTitle = null
+        remoteSwitchUntilMs = 0L
     }
 
     fun wakeRemoteSpeaker() {
@@ -386,8 +439,10 @@ class PlaybackController(
                 it.release()
             }
         }
+        oldPlayer?.removeAnalyticsListener(AudioDiag.analytics)
         player = exoPlayer
         exoPlayer.addListener(playerListener)
+        exoPlayer.addAnalyticsListener(AudioDiag.analytics)
         applyEffectiveVolume()
         dsp.attachToSession(exoPlayer.audioSessionId)
     }
@@ -416,11 +471,15 @@ class PlaybackController(
 
         val exo = builder.build()
         exo.addListener(playerListener)
+        exo.addAnalyticsListener(AudioDiag.analytics)
         player = exo
         applyEffectiveVolume()
         dsp.attachToSession(exo.audioSessionId)
         return exo
     }
+
+    /** 诊断用：音频链路完整快照（输出设备、AudioTrack、均衡器真实参数、系统音效）。 */
+    fun audioDebugReport(): String = AudioDiag.report(context, player, dsp)
 
     fun setForeground(foreground: Boolean) {
         isForeground = foreground
@@ -502,8 +561,13 @@ class PlaybackController(
         mode: String? = null,
         positionMs: Long? = null,
     ) {
-        val target = activeRemoteTarget() ?: return
+        val target = activeRemoteTarget() ?: run {
+            com.trackferry.nativeapp.core.DiagLog.w("控制", "$action 没发出去：找不到当前输出 ${store.state.value.outputTargetId}")
+            return
+        }
         val netRepo = activeNetworkRepository() ?: return
+        val shown = store.state.value
+        val started = android.os.SystemClock.elapsedRealtime()
         scope.launch {
             netRepo.sendRemoteControl(
                 target = target,
@@ -511,7 +575,18 @@ class PlaybackController(
                 volume = volume,
                 mode = mode,
                 positionMs = positionMs,
-            ).onFailure { err ->
+            ).onSuccess {
+                // 「暂停不了」时看这一行：发的是不是 pause、按下时界面以为它在不在放
+                com.trackferry.nativeapp.core.DiagLog.i(
+                    "控制",
+                    "$action → ${target.name} 成功 ${android.os.SystemClock.elapsedRealtime() - started}ms（按下时界面显示${if (shown.isPlaying) "在放" else "停着"} · ${shown.currentTrack?.title ?: "无歌"}）",
+                )
+            }.onFailure { err ->
+                com.trackferry.nativeapp.core.DiagLog.e("控制", "$action → ${target.name}（按下时界面显示${if (shown.isPlaying) "在放" else "停着"}）", err)
+                if (action == "next" || action == "previous") {
+                    endRemoteSwitch()
+                    store.setBuffering(false)
+                }
                 store.setErrorMessage(err.message ?: "控制 ${target.name} 失败")
             }
         }
@@ -522,9 +597,12 @@ class PlaybackController(
         store.setOutputTarget(targetId)
         store.setErrorMessage(null)
         store.setBuffering(false)
+        endRemoteSwitch()
         if (targetId == "local") {
             // 切回本机观看时，彻底清除远端音箱元数据，并严格以本机真实 ExoPlayer 状态校准（推走暂停后必显示「停着」而非「仍在播放」）
             store.clearRemotePlaybackMeta()
+            // 放回切走前的本机列表，不留远端那台的歌
+            if (prevTargetId != "local") store.restoreLocalSession()
             val localPlaying = player?.let { it.isPlaying || it.playWhenReady } == true
             val localPosMs = if (player != null && activeTrackId != null) {
                 currentScaledPositionMs()
@@ -539,6 +617,7 @@ class PlaybackController(
             return
         }
         if (prevTargetId == "local") {
+            store.saveLocalSession()
             loadJob?.cancel()
             player?.let {
                 it.playWhenReady = false
@@ -553,7 +632,8 @@ class PlaybackController(
         if (netRepo != null && snap != null && flow != null) {
             scope.launch { applyRemoteLiveFlow(netRepo, snap, flow) }
         } else {
-            store.reconcileClock(actualPositionMs = 0L, isPlaying = false)
+            // 这台没在放：页面清成「没在放」，不留上一台的歌和进度
+            store.showRemoteIdle()
         }
         pushWidgetState(force = true)
     }
@@ -645,9 +725,9 @@ class PlaybackController(
 
     fun nextTrack() {
         if (store.state.value.outputTargetId != "local" && !isSandboxMode()) {
+            // 下一首是哪首由音箱那边的队列定（随机、点歌都在那边），不在本机猜一首先显示，等它换过来
+            beginRemoteSkip()
             dispatchRemoteControl("next")
-            val nextIdx = store.computeNextIndex()
-            store.selectTrackAt(nextIdx, autoPlay = true)
             return
         }
         val nextIdx = store.computeNextIndex()
@@ -660,9 +740,8 @@ class PlaybackController(
                 seekTo(0L)
                 return
             }
+            beginRemoteSkip()
             dispatchRemoteControl("previous")
-            val prevIdx = store.computePrevIndex()
-            store.selectTrackAt(prevIdx, autoPlay = true)
             return
         }
         if (store.currentPositionMs() > 4_000L) {
@@ -739,6 +818,7 @@ class PlaybackController(
 
         // 场景 1：切回本机
         if (targetId == "local") {
+            store.dropLocalSession() // 从远端接回来放，就以接回来的为准
             val qualityKey = s.qualityTier.key
             val prevTarget = targets.firstOrNull { it.id == prevTargetId }
             if (prevTarget != null && prevTarget.kind == OutputKind.XiaoAi) {
@@ -885,8 +965,18 @@ class PlaybackController(
     }
 
     fun handoffToOutput(targetId: String) {
+        // 推过去的这首真响起来之前，实时流里还是原来那首：不往界面上放
+        remoteExpectTitle = store.state.value.currentTrack?.title
+        remoteLeavingTitle = null
+        remoteSwitchUntilMs = System.currentTimeMillis() + REMOTE_PUSH_WAIT_MS
+        store.setBuffering(true)
         scope.launch {
-            switchOutputTo(targetId).onFailure { err ->
+            switchOutputTo(targetId).onSuccess {
+                // 服务端已确认响了：再给几秒让实时流赶上，歌名写法不同也不一直挡着
+                if (remoteSwitchPending()) remoteSwitchUntilMs = System.currentTimeMillis() + 6_000L
+            }.onFailure { err ->
+                endRemoteSwitch()
+                store.setBuffering(false)
                 val targetName = repository.outputTargets.value.firstOrNull { it.id == targetId }?.name ?: "目标设备"
                 store.setErrorMessage(err.message ?: "推送到 $targetName 失败")
             }

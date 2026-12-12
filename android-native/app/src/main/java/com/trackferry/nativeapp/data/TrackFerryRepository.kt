@@ -30,6 +30,8 @@ interface TrackFerryRepository {
     fun getOnlineSearchResults(query: String): List<Track>
 
     fun toggleFavorite(trackId: String)
+    /** 按界面上看到的状态收藏/取消：播放中的歌可能不在已加载的曲库里，不能靠曲库里的副本去猜下一步。 */
+    fun setFavorite(track: Track, enabled: Boolean)
     fun addTrackToPlaylist(playlistId: String, trackId: String)
     fun removeTrackFromPlaylist(playlistId: String, trackId: String)
     fun createPlaylist(name: String, description: String = ""): Playlist

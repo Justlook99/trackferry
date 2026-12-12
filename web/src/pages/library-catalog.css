@@ -1,4 +1,5 @@
-.shelf-head > .catalog-more {
+.shelf-head > .catalog-more,
+.all-songs-tools > .catalog-more {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -10,7 +11,9 @@
 }
 
 .shelf-head > .catalog-more:hover,
-.shelf-head > .catalog-more:active {
+.shelf-head > .catalog-more:active,
+.all-songs-tools > .catalog-more:hover,
+.all-songs-tools > .catalog-more:active {
   background: rgb(var(--ink-rgb) / .08);
   color: var(--ink);
 }
@@ -291,4 +294,71 @@
   .catalog-grid:not(.catalog-artists) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .catalog-grid.catalog-artists { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .catalog-pager .btn { padding-inline: 6px; }
+}
+
+/* 曲库最下方的「全部歌曲」：排序是一对小分段，和标题同一行；翻页沿用目录页的分页条 */
+.all-songs-count {
+  margin-left: 6px;
+  color: var(--ink3);
+  font-size: .62em;
+  font-weight: 500;
+}
+
+.all-songs-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.all-songs-sort {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 20px;
+  background: rgb(var(--ink-rgb) / .08);
+}
+
+.all-songs-sort button {
+  min-height: 34px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 17px;
+  background: none;
+  color: var(--ink2);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .2s, color .2s;
+}
+
+.all-songs-sort button:hover {
+  color: var(--ink);
+}
+
+.all-songs-sort button[aria-pressed='true'] {
+  background: rgb(var(--ink-rgb) / .14);
+  color: var(--ink);
+  font-weight: 520;
+}
+
+.all-songs-stale {
+  opacity: .55;
+  transition: opacity .2s;
+}
+
+.all-songs .catalog-pager {
+  margin-top: 18px;
+}
+
+@media (max-width: 760px) {
+  .all-songs .shelf-head {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .all-songs-sort button {
+    min-height: 32px;
+    padding: 0 11px;
+  }
 }

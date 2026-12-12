@@ -106,6 +106,12 @@ internal class TvBrowseState {
     var albumTurn by mutableIntStateOf(0)
     var artistTurn by mutableIntStateOf(0)
 
+    /** 首页最下方「全部歌曲」：只留当前这一页 50 首，翻页才换。 */
+    var allSort by mutableStateOf("added")
+    var allPage by mutableIntStateOf(1)
+    var allSongs by mutableStateOf<TrackCatalog?>(null)
+    var allSortLoaded = ""
+
     fun closeCollection() {
         collection = null
         tracks = null
@@ -259,7 +265,7 @@ internal fun TvLibraryScreen(
                     else -> Catalog(nas, state, gutter, short, maxHeight, busy, starting, player, now, navFocus,
                         playEntry = ::playEntry, more = { state.discoverFocus = 0; state.discover = it }, open = ::open,
                         startPicks = { playEntry(Discover.Picks) }, playPick = { i -> state.shelf?.picks?.let { play(it, i, drift = true) } },
-                        search = { land(TvSection.Search) })
+                        search = { land(TvSection.Search) }, playSongs = { list, i -> play(list, i) })
                 }
             }
             if (!atHome) NowCapsule(player, nas, gutter, now)
@@ -294,7 +300,7 @@ private fun Catalog(
     nas: NasConnection, state: TvBrowseState, gutter: Dp, short: Boolean, height: Dp, busy: Boolean, starting: String?,
     player: Player, now: () -> Unit, navFocus: FocusRequester,
     playEntry: (Discover) -> Unit, more: (Discover) -> Unit, open: (Collection) -> Unit, startPicks: () -> Unit,
-    playPick: (Int) -> Unit, search: () -> Unit,
+    playPick: (Int) -> Unit, search: () -> Unit, playSongs: (List<NasTrack>, Int) -> Unit,
 ) {
     val shelf = state.shelf
     val picks = shelf?.picks.orEmpty()
@@ -390,6 +396,57 @@ private fun Catalog(
                     }
                 }
             }
+        }
+        allSongsRows(nas, state, gutter, heading, playSongs)
+    }
+}
+
+/**
+ * 首页最下方「全部歌曲」：与网页同一份服务端分页，一页 50 首，遥控器往下翻到底是翻页按钮。
+ * 几万首的曲库也只有这一页在内存里。
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.allSongsRows(
+    nas: NasConnection, state: TvBrowseState, gutter: Dp, heading: androidx.compose.ui.unit.TextUnit,
+    playSongs: (List<NasTrack>, Int) -> Unit,
+) {
+    item("all-head") {
+        var failed by remember { mutableStateOf("") }
+        LaunchedEffect(state.allSort, state.allPage) {
+            val shown = state.allSongs
+            if (shown != null && shown.page == state.allPage && state.allSort == state.allSortLoaded) return@LaunchedEffect
+            failed = ""
+            try {
+                val sort = state.allSort
+                state.allSongs = withContext(Dispatchers.IO) { nas.allTracks(state.allPage, sort) }
+                state.allSortLoaded = sort
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { failed = e.tvMessage("读不到全部歌曲") }
+        }
+        val data = state.allSongs
+        Row(Modifier.fillMaxWidth().padding(horizontal = gutter), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            ShelfHeading("全部歌曲", when {
+                failed.isNotBlank() -> failed
+                data == null -> "正在读取…"
+                else -> "%,d 首 · 第 %d / %d 页".format(data.total, data.page, data.pages)
+            }, heading, Modifier.weight(1f))
+            TvButton("最近收录", selected = state.allSort != "name") { if (state.allSort == "name") { state.allSort = "added"; state.allPage = 1 } }
+            TvButton("歌名", selected = state.allSort == "name") { if (state.allSort != "name") { state.allSort = "name"; state.allPage = 1 } }
+            TvButton("播放本页", enabled = !data?.items.isNullOrEmpty()) { data?.items?.let { playSongs(it, 0) } }
+        }
+    }
+    val data = state.allSongs ?: return
+    val first = (data.page - 1) * 50
+    keyedItemsIndexed(data.items, key = { i, t -> "all/${data.page}/${t.id}/$i" }) { i, track ->
+        TvTrackRow(nas, track, Modifier.padding(horizontal = gutter), index = first + i + 1) { playSongs(data.items, i) }
+    }
+    if (data.pages > 1) item("all-pager") {
+        Row(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (data.pages > 10) TvButton("前翻 10 页", enabled = data.page > 1) { state.allPage = (data.page - 10).coerceAtLeast(1) }
+            TvButton("上一页", enabled = data.page > 1) { state.allPage = data.page - 1 }
+            Text("第 ${data.page} / ${data.pages} 页", color = Muted, fontSize = 15.sp)
+            TvButton("下一页", enabled = data.page < data.pages) { state.allPage = data.page + 1 }
+            if (data.pages > 10) TvButton("后翻 10 页", enabled = data.page < data.pages) { state.allPage = (data.page + 10).coerceAtMost(data.pages) }
         }
     }
 }

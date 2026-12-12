@@ -156,7 +156,7 @@ public sealed class PlaybackStoreTests
     }
 
     [Fact]
-    public async Task RemoteSpeakerPerspective_SeekRevertsWithBanner_AndRestoresLocalOnReturn()
+    public async Task RemoteSpeakerPerspective_SeekMovesProgress_AndRestoresLocalOnReturn()
     {
         var route = new NetworkRouteManager();
         var repo = new SandboxMusicRepository();
@@ -167,15 +167,13 @@ public sealed class PlaybackStoreTests
         await store.PlayQueueAsync(tracks, 0);
         var localId = store.CurrentTrack!.Id;
 
-        var speaker = new OutputTarget("sp-1", "客厅 Sound Pro", OutputTargetKind.XiaoAiSpeaker, "L09A", true, false);
+        var speaker = new OutputTarget("spk-living", "客厅 Sound Pro", OutputTargetKind.XiaoAiSpeaker, "L09A", true, false);
         await store.SelectOutputTargetAsync(speaker);
 
-        // 小爱音箱不支持进度拖拽，CommitSeekAsync 应回退并提示
-        var posBefore = store.PositionSeconds;
-        await store.CommitSeekAsync(TimeSpan.FromSeconds(120));
+        // 音箱能拖进度：服务端照做后，进度停在拖到的位置
+        await store.CommitSeekAsync(TimeSpan.FromSeconds(60));
         Assert.False(store.HasPendingSeek);
-        Assert.Contains("不支持拖拽进度条", store.StatusBanner);
-        Assert.True(Math.Abs(store.PositionSeconds - posBefore) < 2.0);
+        Assert.True(Math.Abs(store.DisplayedPositionSeconds - 60) < 2.0);
 
         // 切回本机桌面视角后恢复原本机曲目
         var local = new OutputTarget("local-desktop", "本机桌面 (WASAPI)", OutputTargetKind.LocalDesktop, "WASAPI", true, true);

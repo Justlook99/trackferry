@@ -40,7 +40,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             UseCookies = true,
             AutomaticDecompression = DecompressionMethods.All
         };
-        _http = new HttpClient(handler)
+        _http = new HttpClient(new TrackFerry.CoreBridge.Diagnostics.DiagHttpHandler(handler))
         {
             Timeout = TimeSpan.FromSeconds(18)
         };
@@ -370,13 +370,16 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     public Task<ApiActionResult> TestSpeakerTakeoverAsync(string deviceId, CancellationToken ct = default)
         => SendJsonAsync(HttpMethod.Post, $"/api/devices/{Uri.EscapeDataString(deviceId)}/takeover-test", new { source = "tone" }, "已发起接管测试。", ct);
 
-    public Task<ApiActionResult> SendSpeakerControlAsync(string deviceId, string action, int? volume = null, CancellationToken ct = default)
+    public Task<ApiActionResult> SendSpeakerControlAsync(string deviceId, string action, int? volume = null, CancellationToken ct = default, long? positionMs = null)
     {
         var normalized = action == "prev" ? "previous" : action;
+        var body = new Dictionary<string, object> { ["action"] = normalized };
+        if (volume.HasValue) body["volume"] = volume.Value;
+        if (positionMs.HasValue) body["position"] = Math.Max(0, positionMs.Value);
         return SendJsonAsync(
             HttpMethod.Post,
             $"/api/devices/{Uri.EscapeDataString(deviceId)}/control",
-            volume.HasValue ? new { action = normalized, volume } : new { action = normalized },
+            body,
             $"已发送 {normalized} 指令。",
             ct);
     }
@@ -891,6 +894,22 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         }
     }
 
+    public Task<ApiActionResult> JumpSpeakerQueueAsync(string deviceId, RemoteQueuePick pick, CancellationToken ct = default)
+        => SendJsonAsync(HttpMethod.Post, $"/api/devices/{Uri.EscapeDataString(deviceId)}/queue",
+            new { action = "play", wish = pick.Wish, at = pick.At, id = pick.Id }, "已切过去", ct);
+
+    private static List<RemoteQueuePick?> ParseQueuePicks(JsonElement root, string key)
+    {
+        var list = new List<RemoteQueuePick?>();
+        if (!root.TryGetProperty(key, out var arr) || arr.ValueKind != JsonValueKind.Array) return list;
+        foreach (var el in arr.EnumerateArray())
+        {
+            if (el.ValueKind != JsonValueKind.Object) continue;
+            list.Add(new RemoteQueuePick(GetLong(el, "wish", 0), GetInt(el, "at", 0), GetLong(el, "id", 0)));
+        }
+        return list;
+    }
+
     public async Task<RemotePlaybackSnapshotModel?> GetRemotePlaybackSnapshotAsync(OutputTargetKind targetKind, string targetId, CancellationToken ct = default)
     {
         try
@@ -941,10 +960,12 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 string? title = null;
                 string? artist = null;
                 bool isPlaying = false;
-                long posMs = 0;
+                long posMs = -1; // -1：音箱这会儿给不出进度（没在放我们推的歌、时钟过期），调用方沿用自己的
                 long durMs = 0;
                 int vol = 45;
                 var queue = new List<TrackItem>();
+                var currentIndex = -1;
+                List<RemoteQueuePick?>? picks = null;
 
                 // T3：优先从 /handoff 的 tracks[] + index 还原带完整元数据的队列与当前曲目
                 using (var doc = tHandoff.Result)
@@ -958,6 +979,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                         var hIdx = GetInt(r, "index", 0);
                         if (hIdx >= 0 && hIdx < tracks.Count)
                         {
+                            currentIndex = hIdx;
                             title = tracks[hIdx].Title;
                             artist = tracks[hIdx].ArtistName;
                             durMs = (long)tracks[hIdx].Duration.TotalMilliseconds;
@@ -970,22 +992,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                         }
                     }
                 }
-                // 降级从 /queue 读取 wishes[] + songs[]
-                using (var doc = tQueue.Result)
-                {
-                    if (doc is not null && queue.Count == 0)
-                    {
-                        var r = doc.RootElement;
-                        queue.AddRange(ParseRemoteQueueItems(r, "wishes"));
-                        queue.AddRange(ParseRemoteQueueItems(r, "songs", "items", "queue"));
-                        if (string.IsNullOrWhiteSpace(title) && queue.Count > 0)
-                        {
-                            title = queue[0].Title;
-                            artist = queue[0].ArtistName;
-                            durMs = (long)queue[0].Duration.TotalMilliseconds;
-                        }
-                    }
-                }
+                // 音箱自己报的状态：/handoff 没给出当前这首时，歌名以它为准
                 using (var doc = tCtrl.Result)
                 {
                     if (doc is not null)
@@ -994,11 +1001,53 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                         vol = GetInt(r, "volume", vol);
                         var phase = GetString(r, "phase") ?? GetString(r, "state") ?? "";
                         isPlaying = string.Equals(phase, "playing", StringComparison.OrdinalIgnoreCase) || GetBool(r, "playing");
-                        title ??= GetString(r, "title");
-                        artist ??= GetString(r, "artist");
+                        if (string.IsNullOrWhiteSpace(title))
+                        {
+                            title = GetString(r, "title");
+                            artist = GetString(r, "artist");
+                        }
                     }
                 }
-                return new RemotePlaybackSnapshotModel(!string.IsNullOrWhiteSpace(title) || queue.Count > 0, title, artist, isPlaying, posMs, durMs, vol, queue);
+                // 列表和网页一样以音箱自己的队列为准：正在放的 + 「下一首放」+ 接下来（随机、点歌、移出都跟着变）。
+                // /queue 只有接下来的歌，正在放的那首取 /handoff 里的（带封面时长），没有就按音箱报的歌名补一行。
+                using (var doc = tQueue.Result)
+                {
+                    if (doc is not null)
+                    {
+                        var r = doc.RootElement;
+                        var upcoming = new List<TrackItem>();
+                        var wishRows = ParseRemoteQueueItems(r, "wishes");
+                        var songRows = ParseRemoteQueueItems(r, "songs");
+                        var wishPicks = ParseQueuePicks(r, "wishes");
+                        var songPicks = ParseQueuePicks(r, "songs");
+                        upcoming.AddRange(wishRows);
+                        upcoming.AddRange(songRows);
+                        var upPicks = wishPicks.Count == wishRows.Count && songPicks.Count == songRows.Count
+                            ? wishPicks.Concat(songPicks).ToList() : null;
+                        TrackItem? now = currentIndex >= 0 && currentIndex < queue.Count ? queue[currentIndex] : null;
+                        if (now is null && !string.IsNullOrWhiteSpace(title))
+                        {
+                            now = new TrackItem($"remote:{targetId}:{title}", title!, "remote",
+                                string.IsNullOrWhiteSpace(artist) ? "未知歌手" : artist!, "remote", "",
+                                TimeSpan.FromMilliseconds(Math.Max(0, durMs)), "STREAM",
+                                44100, 16, 0, null, 0, 0, false, false, false, "远端", "");
+                        }
+                        if (now is not null || upcoming.Count > 0)
+                        {
+                            queue.Clear();
+                            if (now is not null) queue.Add(now);
+                            queue.AddRange(upcoming);
+                            currentIndex = now is null ? -1 : 0;
+                            if (upPicks is not null)
+                            {
+                                picks = new List<RemoteQueuePick?>();
+                                if (now is not null) picks.Add(null);
+                                picks.AddRange(upPicks);
+                            }
+                        }
+                    }
+                }
+                return new RemotePlaybackSnapshotModel(!string.IsNullOrWhiteSpace(title) || queue.Count > 0, title, artist, isPlaying, posMs, durMs, vol, queue, currentIndex, picks);
             }
         }
         catch
@@ -1092,13 +1141,13 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                         var lName = GetString(l, "name") ?? "source";
                         var lState = GetString(l, "state") ?? "miss";
                         var lMs = GetInt(l, "ms");
-                        var lDetail = GetString(l, "detail") ?? lState;
-                        stages.Add(new FlowStageNode(lName, lName, lState == "hit" ? "arrived" : (lState is "skipped" or "disabled" ? "skipped" : "done"), lMs, lDetail));
+                        var lDetail = GetString(l, "detail") is { Length: > 0 } d ? d : SourceNames.State(lState);
+                        stages.Add(new FlowStageNode(lName, SourceNames.Of(lName), lState == "hit" ? "arrived" : (lState is "skipped" or "disabled" ? "skipped" : "done"), lMs, lDetail));
                     }
                 }
                 else
                 {
-                    stages.Add(new FlowStageNode("route", "路由决策", decision == "native" ? "skipped" : "arrived", ms, $"{source} · {title}"));
+                    stages.Add(new FlowStageNode("route", "路由决策", decision == "native" ? "skipped" : "arrived", ms, $"{SourceNames.Of(source)} · {title}"));
                 }
                 list.Add(new CommandFlowRecord(
                     GetLong(c, "id").ToString(),
@@ -2124,12 +2173,17 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         }
 
         // 7. 公网取歌地址
+        // url 是音箱现在真正用的地址（设置里填的优先，没填才用安装时的）；config 只是安装时写的那个
         var publicBaseUrl = "";
+        var publicUrlFrom = "";
+        var publicUrlConfig = "";
         using (var doc = tPubUrl.Result)
         {
             if (doc is not null)
             {
-                publicBaseUrl = GetString(doc.RootElement, "config") ?? GetString(doc.RootElement, "url") ?? "";
+                publicBaseUrl = GetString(doc.RootElement, "url") ?? "";
+                publicUrlFrom = GetString(doc.RootElement, "from") ?? "";
+                publicUrlConfig = GetString(doc.RootElement, "config") ?? "";
             }
         }
 
@@ -2492,7 +2546,9 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             FolderEmptySince: folderEmptySince,
             LibrarySkippedCount: librarySkippedCount,
             WebhookAllResults: webhookAllResults,
-            WebhookAvailableEvents: webhookAvailableEvents);
+            WebhookAvailableEvents: webhookAvailableEvents,
+            PublicUrlFrom: publicUrlFrom,
+            PublicUrlConfig: publicUrlConfig);
     }
 
     // ==================== 8.1 曲库接入与来源顺序 ====================
@@ -2842,8 +2898,9 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     t.TryGetProperty("id", out var idEl) ? idEl.ToString() : Guid.NewGuid().ToString("N"),
                     GetString(t, "title") ?? "未知曲目",
                     GetString(t, "artist") ?? "",
-                    GetString(t, "state") ?? "pending",
-                    GetString(t, "error")));
+                    // 服务端字段是 status / message（老写法 state / error 读不到，失败原因永远是空的）
+                    GetString(t, "status") ?? GetString(t, "state") ?? "queued",
+                    GetString(t, "message") ?? GetString(t, "error")));
             }
             return list;
         }

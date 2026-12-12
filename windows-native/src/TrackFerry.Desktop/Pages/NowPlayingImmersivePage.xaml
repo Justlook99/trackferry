@@ -2,6 +2,7 @@
     x:Class="TrackFerry.Desktop.Pages.NowPlayingImmersivePage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:services="using:TrackFerry.Desktop.Services"
     xmlns:controls="using:TrackFerry.Desktop.Controls"
     xmlns:models="using:TrackFerry.CoreBridge.Models"
     Background="Transparent">
@@ -13,15 +14,8 @@
         <!-- 护眼柔光层：深色主题极轻暗角，浅色主题保持通透 -->
         <Border x:Name="ImmersiveScrim" IsHitTestVisible="False" Background="#24000000" Visibility="Collapsed" />
 
-        <!-- 电影级 60fps 全舞台底部音频频谱（封面+歌词 / 纯词模式全程可见，与小鱼进度条留足间距） -->
-        <controls:AudioSpectrumView
-            x:Name="StageSpectrumView"
-            VerticalAlignment="Bottom"
-            HorizontalAlignment="Stretch"
-            Height="96"
-            Margin="0,0,0,96"
-            Opacity="0.88"
-            IsHitTestVisible="False" />
+        <!-- 底部音波（铺满整页，只在底部画） -->
+        <controls:StageVisualizer x:Name="StageWave" IsHitTestVisible="False" />
 
         <!-- 三段式清爽布局：顶极简切换 | 中宽松主舞台 | 底全宽经典小鱼播放条 + 一行满血底栏 -->
         <Grid Padding="36,40,36,18" RowSpacing="8">
@@ -74,14 +68,8 @@
                 <!-- 左侧：1:1 Web 风格纯净立体浮水大封面（无丑黑胶探边，可叠加 360° 星环频谱） -->
                 <StackPanel x:Name="LeftStageHost" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="18">
                     <Grid Width="380" Height="380" HorizontalAlignment="Center">
-                        <!-- 360° 72 段星环频谱（切换到星环模式时环绕大封面舞动） -->
-                        <controls:AudioSpectrumView
-                            x:Name="RadialSpectrumView"
-                            Width="380"
-                            Height="380"
-                            IsRadialHost="True"
-                            InnerRadius="156"
-                            IsHitTestVisible="False" />
+                        <!-- 封面后面：唱片盘、律动点环、涟漪、星轨后半圈 -->
+                        <controls:StageVisualizer x:Name="CoverBackView" Width="380" Height="380" IsHitTestVisible="False" />
 
                         <!-- 纯净高清浮水大封面（立体投影 + 镜面微边） -->
                         <Border
@@ -96,6 +84,9 @@
                             Background="{ThemeResource TfElevatedBrush}">
                             <Image x:Name="AlbumArtImage" Stretch="UniformToFill" />
                         </Border>
+
+                        <!-- 封面前面：唱臂、星轨前半圈、玻璃高光边 -->
+                        <controls:StageVisualizer x:Name="CoverFrontView" Width="380" Height="380" IsHitTestVisible="False" />
                     </Grid>
 
                     <StackPanel Spacing="5" HorizontalAlignment="Center" MaxWidth="360">
@@ -177,28 +168,28 @@
                     <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Left" VerticalAlignment="Center">
                         <Button Style="{StaticResource TfIconButtonStyle}" x:Name="ImmersiveLookAtBtn" Click="OnOpenLookAtMenuClick" Padding="8,6" ToolTipService.ToolTip="看哪台设备（仅切换查看与遥控，不推送）">
                             <StackPanel Orientation="Horizontal" Spacing="5">
-                                <FontIcon Glyph="&#xE7F5;" FontSize="13.5" Foreground="{ThemeResource TfStoneBrush}" />
+                                <FontIcon Glyph="&#xE7F5;" FontSize="14" Foreground="{ThemeResource TfStoneBrush}" />
                                 <TextBlock x:Name="ImmersiveOutputLabel" Text="本机" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" x:Name="ImmersiveHandoffBtn" Click="OnOpenHandoffMenuClick" Padding="8,6" ToolTipService.ToolTip="切换输出（把这首歌接力推到其他设备）">
-                            <FontIcon Glyph="&#xEC15;" FontSize="13.5" Foreground="{ThemeResource TfInk2Brush}" />
+                            <FontIcon Glyph="&#xEC15;" FontSize="14" Foreground="{ThemeResource TfInk2Brush}" />
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" Click="OnFavoriteClick" Padding="8,6" ToolTipService.ToolTip="收藏">
                             <FontIcon x:Name="FavIcon" Glyph="&#xEB51;" FontSize="15" Foreground="{ThemeResource TfHeartBrush}" />
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" x:Name="ImmersiveAddToBtn" Click="OnImmersiveAddToPlaylistClick" Padding="8,6" ToolTipService.ToolTip="加入歌单（在线曲目自动先下载转存）">
-                            <FontIcon Glyph="&#xE710;" FontSize="13.5" Foreground="{ThemeResource TfInk2Brush}" />
+                            <FontIcon Glyph="&#xE710;" FontSize="14" Foreground="{ThemeResource TfInk2Brush}" />
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" x:Name="AcquireBtn" Click="OnAcquireClick" Padding="8,6" ToolTipService.ToolTip="转存当前歌曲到曲库">
-                            <FontIcon Glyph="&#xE896;" FontSize="13.5" Foreground="{ThemeResource TfInk2Brush}" />
+                            <FontIcon Glyph="&#xE896;" FontSize="14" Foreground="{ThemeResource TfInk2Brush}" />
                         </Button>
                     </StackPanel>
 
                     <!-- 中段：播放模式 + 上一曲 + 圆形播放主钮 + 下一曲 -->
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
                         <Button Style="{StaticResource TfIconButtonStyle}" Click="OnCycleModeClick" Padding="8" ToolTipService.ToolTip="切换播放模式">
-                            <FontIcon x:Name="ModeIcon" Glyph="&#xE8EE;" FontSize="14.5" Foreground="{ThemeResource TfInk2Brush}" />
+                            <FontIcon x:Name="ModeIcon" Glyph="&#xE8EE;" FontSize="15" Foreground="{ThemeResource TfInk2Brush}" />
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" Click="OnPrevClick" Padding="8" ToolTipService.ToolTip="上一曲">
                             <FontIcon Glyph="&#xE892;" FontSize="19" Foreground="{ThemeResource TfInkBrush}" />
@@ -213,7 +204,7 @@
                         <Button Style="{StaticResource TfIconButtonStyle}" Click="OnNextClick" Padding="8" ToolTipService.ToolTip="下一曲">
                             <FontIcon Glyph="&#xE893;" FontSize="19" Foreground="{ThemeResource TfInkBrush}" />
                         </Button>
-                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnOpenEqualizerClick" Padding="8,6" ToolTipService.ToolTip="专业参量均衡器调音台">
+                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnOpenEqualizerClick" Padding="8,6" ToolTipService.ToolTip="均衡器">
                             <TextBlock Text="EQ" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource TfStoneBrush}" />
                         </Button>
                     </StackPanel>
@@ -225,18 +216,18 @@
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" x:Name="OpenTalkSheetBtn" Click="OnOpenCommentsDrawerClick" Padding="8,6" ToolTipService.ToolTip="全部网易云热评">
                             <StackPanel Orientation="Horizontal" Spacing="4">
-                                <FontIcon Glyph="&#xE90A;" FontSize="13.5" Foreground="{ThemeResource TfInk2Brush}" />
+                                <FontIcon Glyph="&#xE90A;" FontSize="14" Foreground="{ThemeResource TfInk2Brush}" />
                                 <TextBlock x:Name="CommentsBadgeText" Text="" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" Visibility="Collapsed" />
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnCycleSpectrumModeClick" Padding="8,6" ToolTipService.ToolTip="切换全舞台频谱（极光流体波 / 双翼声浪 / 赛博镜面柱 / 星环光晕 / 关）">
+                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnOpenVisualMenuClick" Padding="8,6" ToolTipService.ToolTip="播放显示与音波样式">
                             <FontIcon Glyph="&#xE9D9;" FontSize="14" Foreground="{ThemeResource TfInk2Brush}" />
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" Click="OnDesktopLyricsClick" Padding="8,6" ToolTipService.ToolTip="桌面悬浮歌词 (Ctrl+D)">
                             <TextBlock x:Name="DesktopLyricsToggleText" Text="词" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
                         </Button>
-                        <FontIcon Glyph="&#xE994;" FontSize="12.5" Foreground="{ThemeResource TfInk3Brush}" Margin="6,0,2,0" VerticalAlignment="Center" />
-                        <Slider x:Name="StageVolumeSlider" Width="84" Minimum="0" Maximum="100" Value="80" ValueChanged="OnVolumeChanged" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE994;" FontSize="13" Foreground="{ThemeResource TfInk3Brush}" Margin="6,0,2,0" VerticalAlignment="Center" />
+                        <Slider x:Name="StageVolumeSlider" Width="84" services:SliderWheel.Step="5" Minimum="0" Maximum="100" Value="80" ValueChanged="OnVolumeChanged" VerticalAlignment="Center">
                         </Slider>
                         <Button Style="{StaticResource TfIconButtonStyle}" Click="OnOpenQueueDrawerClick" Padding="8,6" ToolTipService.ToolTip="播放列表 (Ctrl+Q)">
                             <FontIcon Glyph="&#xE90B;" FontSize="14" Foreground="{ThemeResource TfInk2Brush}" />

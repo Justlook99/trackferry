@@ -67,9 +67,11 @@ public sealed partial class ConsoleHubPage : Page
             "downloads" => ("离线下载与缓存", typeof(DownloadsPage)),
             "connection" => ("连接服务器", typeof(ConnectionPage)),
             "partners" => ("同路人", typeof(PartnersPage)),
+            "diagnostics" => ("诊断日志", typeof(DiagnosticsPage)),
             _ => ("设置", typeof(SettingsPage))
         };
 
+        TrackFerry.CoreBridge.Diagnostics.DiagLog.I("页面", $"更多 / {title}");
         SubPageTitleText.Text = title;
         MoreIndexView.Visibility = Visibility.Collapsed;
         SubPageHost.Visibility = Visibility.Visible;
@@ -78,7 +80,7 @@ public sealed partial class ConsoleHubPage : Page
 
     private void OnMoreItemClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is string tab)
+        if (sender is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase btn && btn.Tag is string tab)
         {
             SelectTab(tab);
         }

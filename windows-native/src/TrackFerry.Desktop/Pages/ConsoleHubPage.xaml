@@ -137,7 +137,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <Border Width="32" Height="32" CornerRadius="9" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
-                                <FontIcon Glyph="&#xEB52;" FontSize="13.5" Foreground="{ThemeResource TfHeartBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <FontIcon Glyph="&#xEB52;" FontSize="14" Foreground="{ThemeResource TfHeartBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                 <TextBlock Text="同路人" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
@@ -166,7 +166,26 @@
                         </Grid>
                     </Button>
                     <Border Height="1" Background="{ThemeResource TfLineBrush}" />
+                    <Button Style="{StaticResource TfIconButtonStyle}" Tag="diagnostics" Click="OnMoreItemClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="4,15">
+                        <Grid ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Width="32" Height="32" CornerRadius="9" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
+                                <FontIcon Glyph="&#xE9D9;" FontSize="14" Foreground="{ThemeResource TfStoneBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="诊断日志" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                                <TextBlock Text="闪退、播放和网络报错都记在这台电脑上，出问题时导出文件发给开发者" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="11" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
+                        </Grid>
+                    </Button>
+                    <Border Height="1" Background="{ThemeResource TfLineBrush}" />
                 </StackPanel>
+
             </StackPanel>
         </ScrollViewer>
 

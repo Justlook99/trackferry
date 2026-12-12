@@ -15,27 +15,34 @@
         <Grid ColumnSpacing="12">
             <StackPanel Spacing="3">
                 <TextBlock Text="音箱" FontSize="26" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
-                <TextBlock x:Name="SpeakerFeedbackText" Text="管理小爱音箱接管策略、定时音乐闹钟与 AI 语音问答" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
+                <TextBlock x:Name="SpeakerFeedbackText" Text="小爱音箱、音乐闹钟和 AI 问答" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
             </StackPanel>
 
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="10">
-                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="SyncXiaomiBtn" Content="从小米同步" Click="OnSyncXiaomiClick" BorderBrush="{ThemeResource TfLineBrush}" Padding="14,6" FontSize="12.5" />
-                <Button Style="{StaticResource TfIconButtonStyle}" Content="刷新" Click="OnRefreshClick" BorderBrush="{ThemeResource TfLineBrush}" Padding="12,6" FontSize="12.5" />
+            <StackPanel x:Name="DeviceHeaderActions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="8">
+                <Button x:Name="SyncXiaomiBtn" Content="从小米同步" Click="OnSyncXiaomiClick" Padding="14,6" FontSize="12.5" />
+                <Button Content="刷新" Click="OnRefreshClick" Padding="14,6" FontSize="12.5" />
+            </StackPanel>
+
+            <!-- AI 问答分区时：总开关和保存放在页头右侧 -->
+            <StackPanel x:Name="AiHeaderActions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="12" Visibility="Collapsed">
+                <TextBlock Text="AI 问答" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" />
+                <ToggleSwitch x:Name="AiEnabledToggle" OnContent="已开启" OffContent="已关闭" MinWidth="0" VerticalAlignment="Center" />
+                <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="保存" Click="OnSaveAiConfigClick" FontSize="13" />
             </StackPanel>
         </Grid>
 
-        <!-- 2. 无框纯排版 + 2px 底线主导航 Tab -->
-        <Border Grid.Row="1" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="0,0,0,1">
-            <StackPanel Orientation="Horizontal" Spacing="24">
-                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="TabSpeakersBtn" Content="设备" Click="OnTabSpeakersClick" Padding="2,6,2,10" FontSize="14.5" />
-                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="TabAlarmsBtn" Content="音乐闹钟" Click="OnTabAlarmsClick" Padding="2,6,2,10" FontSize="14.5" />
-                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="TabAiBtn" Content="AI 问答" Click="OnTabAiClick" Padding="2,6,2,10" FontSize="14.5" />
+        <!-- 2. 分段选择（与网页端 .segmented 一致） -->
+        <Border x:Name="MainTabWell" Grid.Row="1" HorizontalAlignment="Left" CornerRadius="8" Padding="4">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+                <Button x:Name="TabSpeakersBtn" Content="设备" Click="OnTabSpeakersClick" />
+                <Button x:Name="TabAlarmsBtn" Content="音乐闹钟" Click="OnTabAlarmsClick" />
+                <Button x:Name="TabAiBtn" Content="AI 问答" Click="OnTabAiClick" />
             </StackPanel>
         </Border>
 
         <!-- ==================== 视图 A：小爱音箱设备 ==================== -->
-        <ScrollViewer x:Name="SpeakersPanel" Grid.Row="2" VerticalScrollBarVisibility="Auto">
-            <StackPanel Spacing="14" Padding="0,4,6,16">
+        <ScrollViewer x:Name="SpeakersPanel" Grid.Row="2" VerticalScrollBarVisibility="Auto" Margin="0,0,-24,0">
+            <StackPanel Spacing="14" Padding="0,4,24,16">
                 <StackPanel x:Name="SpeakerCardsStack" Spacing="12" />
                 <TextBlock
                     Text="多久读一次音箱、没人说话时放慢、夜里睡眠时段，可在「设置 → 小爱音箱 → 听歌识别」中调整。常被小米限流时调长间隔。"
@@ -46,10 +53,10 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- ==================== 视图 B：音乐闹钟（1:1 Web Alarms.tsx） ==================== -->
-        <ScrollViewer x:Name="AlarmsPanel" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-            <StackPanel Spacing="16" Padding="0,4,6,16">
-                <Border CornerRadius="18" Background="{ThemeResource TfPanelBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="20,16">
+        <!-- ==================== 视图 B：音乐闹钟 ==================== -->
+        <ScrollViewer x:Name="AlarmsPanel" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="0,0,-24,0">
+            <StackPanel Spacing="16" Padding="0,4,24,16">
+                <Border CornerRadius="18" Background="{ThemeResource TfPanelBrush}" Padding="20,16">
                     <StackPanel Spacing="14">
                         <Grid>
                             <TextBlock x:Name="AlarmFormTitleText" Text="新建音乐闹钟" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
@@ -138,41 +145,34 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- ==================== 视图 C：AI 问答（1:1 Web AIMode.tsx 6 大分区） ==================== -->
-        <Grid x:Name="AiPanel" Grid.Row="2" Visibility="Collapsed" ColumnSpacing="20" Padding="0,4,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="168" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
+        <!-- ==================== 视图 C：AI 问答（分区与网页端 AIMode 一致） ==================== -->
+        <Grid x:Name="AiPanel" Grid.Row="2" Visibility="Collapsed" RowSpacing="16">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-            <StackPanel Spacing="14">
-                <Border CornerRadius="16" Background="{ThemeResource TfPanelBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="14,12">
-                    <StackPanel Spacing="10">
-                        <ToggleSwitch x:Name="AiEnabledToggle" Header="AI 问答总开关" OnContent="已启用" OffContent="已关闭" />
-                        <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="保存 AI 配置" Click="OnSaveAiConfigClick" HorizontalAlignment="Stretch" FontSize="12.5" />
-                    </StackPanel>
-                </Border>
-
-                <StackPanel Spacing="2">
-                    <Button Style="{StaticResource TfIconButtonStyle}" x:Name="AiSecModelBtn" Content="回答模型" Tag="model" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" />
-                    <Button Style="{StaticResource TfIconButtonStyle}" x:Name="AiSecPromptBtn" Content="说话方式" Tag="prompt" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" />
-                    <Button Style="{StaticResource TfIconButtonStyle}" x:Name="AiSecVoiceBtn" Content="播报声音" Tag="voice" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" />
-                    <Button Style="{StaticResource TfIconButtonStyle}" x:Name="AiSecMusicBtn" Content="找歌与点歌" Tag="music" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" />
-                    <Button Style="{StaticResource TfIconButtonStyle}" x:Name="AiSecDevicesBtn" Content="启用音箱" Tag="devices" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" />
-                    <Button Style="{StaticResource TfIconButtonStyle}" x:Name="AiSecHistoryBtn" Content="运行记录" Tag="history" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" />
+            <Border x:Name="AiSectionWell" HorizontalAlignment="Left" CornerRadius="8" Padding="4">
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                    <Button x:Name="AiSecModelBtn" Content="回答模型" Tag="model" Click="OnAiSectionClick" />
+                    <Button x:Name="AiSecPromptBtn" Content="说话方式" Tag="prompt" Click="OnAiSectionClick" />
+                    <Button x:Name="AiSecVoiceBtn" Content="播报声音" Tag="voice" Click="OnAiSectionClick" />
+                    <Button x:Name="AiSecMusicBtn" Content="找歌与点歌" Tag="music" Click="OnAiSectionClick" />
+                    <Button x:Name="AiSecDevicesBtn" Content="启用音箱" Tag="devices" Click="OnAiSectionClick" />
+                    <Button x:Name="AiSecHistoryBtn" Content="运行记录" Tag="history" Click="OnAiSectionClick" />
                 </StackPanel>
-            </StackPanel>
+            </Border>
 
-            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
-                <StackPanel Spacing="16" Padding="0,0,6,16">
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,0,-24,0">
+                <StackPanel Spacing="16" Padding="0,0,24,16" MaxWidth="940" HorizontalAlignment="Left">
 
                     <!-- 分区 1：回答模型 -->
                     <StackPanel x:Name="AiModelPanel" Spacing="14">
-                        <Border CornerRadius="18" Background="{ThemeResource TfPanelBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="20,16">
+                        <Border CornerRadius="18" Background="{ThemeResource TfPanelBrush}" Padding="20,16">
                             <StackPanel Spacing="12">
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="回答模型" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
-                                    <TextBlock Text="选择一家模型服务商（15 家原版预设），支持在线拉取模型列表与连接测试" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
+                                    <TextBlock Text="选一家服务商，填好密钥后可以拉取模型列表，再试问一句" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
                                 </StackPanel>
 
                                 <StackPanel x:Name="AiProviderPresetsWrap" Spacing="8" />
@@ -196,7 +196,7 @@
                                         <ComboBoxItem Content="Ollama API" Tag="ollama" />
                                         <ComboBoxItem Content="MiMo API" Tag="mimo-chat" />
                                     </ComboBox>
-                                    <TextBox x:Name="AiBaseUrlBox" Grid.Column="1" Header="服务地址 (chat.url)" PlaceholderText="https://api.deepseek.com/v1" />
+                                    <TextBox x:Name="AiBaseUrlBox" Grid.Column="1" Header="服务地址" PlaceholderText="https://api.deepseek.com/v1" />
 
                                     <Grid Grid.Row="1" Grid.ColumnSpan="2" ColumnSpacing="10">
                                         <Grid.ColumnDefinitions>
@@ -204,17 +204,17 @@
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBox x:Name="AiModelBox" Header="模型 ID (chat.model)" PlaceholderText="deepseek-chat" />
+                                        <TextBox x:Name="AiModelBox" Header="模型" PlaceholderText="deepseek-chat" />
                                         <Button Grid.Column="1" Content="获取模型" Click="OnFetchAiModelsClick" VerticalAlignment="Bottom" CornerRadius="10" Padding="12,7" />
-                                        <PasswordBox x:Name="AiApiKeyBox" Grid.Column="2" Header="API 密钥（留空沿用已保存密钥）" PlaceholderText="输入服务商 API Key" />
+                                        <PasswordBox x:Name="AiApiKeyBox" Grid.Column="2" Header="API 密钥（留空则沿用已保存的）" PlaceholderText="输入服务商 API Key" />
                                     </Grid>
 
-                                    <ComboBox x:Name="AiFetchedModelsCombo" Grid.Row="2" Grid.ColumnSpan="2" Header="已拉取的可用模型（点选填入上方）" HorizontalAlignment="Stretch" Visibility="Collapsed" SelectionChanged="OnFetchedModelPicked" />
+                                    <ComboBox x:Name="AiFetchedModelsCombo" Grid.Row="2" Grid.ColumnSpan="2" Header="可用模型（选一个填入上方）" HorizontalAlignment="Stretch" Visibility="Collapsed" SelectionChanged="OnFetchedModelPicked" />
                                 </Grid>
                             </StackPanel>
                         </Border>
 
-                        <Border CornerRadius="18" Background="{ThemeResource TfPanelBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="18,14">
+                        <Border CornerRadius="18" Background="{ThemeResource TfPanelBrush}" Padding="18,14">
                             <StackPanel Spacing="10">
                                 <TextBlock Text="连接测试" FontSize="14.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                 <Grid ColumnSpacing="10">
@@ -222,7 +222,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="AiTestQuestionBox" Text="为什么黑胶唱片会有底噪？" PlaceholderText="输入 1~400 字测试问题" />
+                                    <TextBox x:Name="AiTestQuestionBox" Text="为什么黑胶唱片会有底噪？" PlaceholderText="随便问一句，400 字以内" />
                                     <Button Grid.Column="1" Content="发送试问" Click="OnAskAiDemoClick" CornerRadius="10" Padding="16,7" />
                                 </Grid>
                                 <TextBlock x:Name="AiTestReplyText" Text="" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
@@ -232,7 +232,7 @@
 
                     <!-- 分区 2：说话方式 -->
                     <StackPanel x:Name="AiPromptPanel" Visibility="Collapsed" Spacing="14">
-                        <Border CornerRadius="18" Background="{ThemeResource TfPanelBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="20,16">
+                        <Border CornerRadius="18" Background="{ThemeResource TfPanelBrush}" Padding="20,16">
                             <StackPanel Spacing="12">
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="说话方式" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
@@ -240,12 +240,12 @@
                                 </StackPanel>
 
                                 <StackPanel Spacing="6">
-                                    <TextBlock Text="原版人设预设" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
+                                    <TextBlock Text="预设" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
                                     <StackPanel x:Name="AiPromptPresetsRow" Orientation="Horizontal" Spacing="8" />
                                 </StackPanel>
 
-                                <TextBox x:Name="AiIdentityBox" Header="助手身份 (identity)" PlaceholderText="你是 TrackFerry 的家庭语音助手。" />
-                                <TextBox x:Name="AiPromptBox" Header="自定义要求 (prompt)" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="84" />
+                                <TextBox x:Name="AiIdentityBox" Header="助手身份" PlaceholderText="你是 TrackFerry 的家庭语音助手。" />
+                                <TextBox x:Name="AiPromptBox" Header="自定义要求" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="84" />
                                 <ToggleSwitch x:Name="AiWaitCueToggle" Header="回答较慢时给一句提示（约 3 秒仍在等待才播报）" IsOn="True" OnContent="开启" OffContent="关闭" />
                             </StackPanel>
                         </Border>
@@ -253,7 +253,7 @@
 
                     <!-- 分区 3：播报声音 -->
                     <StackPanel x:Name="AiVoicePanel" Visibility="Collapsed" Spacing="14">
-                        <Border CornerRadius="18" Background="{ThemeResource TfPanelBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="20,16">
+                        <Border CornerRadius="18" Background="{ThemeResource TfPanelBrush}" Padding="20,16">
                             <StackPanel Spacing="12">
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="播报声音" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
@@ -273,11 +273,11 @@
                                             <RowDefinition Height="Auto" />
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
-                                        <TextBox x:Name="AiVoiceUrlBox" Header="语音服务地址 (speech.url)" PlaceholderText="https://api.xiaomimimo.com/v1" />
-                                        <PasswordBox x:Name="AiVoiceApiKeyBox" Grid.Column="1" Header="语音 API 密钥（留空沿用已保存）" />
+                                        <TextBox x:Name="AiVoiceUrlBox" Header="语音服务地址" PlaceholderText="https://api.xiaomimimo.com/v1" />
+                                        <PasswordBox x:Name="AiVoiceApiKeyBox" Grid.Column="1" Header="语音 API 密钥（留空则沿用已保存的）" />
 
-                                        <TextBox x:Name="AiVoiceModelBox" Grid.Row="1" Header="语音模型 (speech.model)" PlaceholderText="mimo-v2.5-tts" />
-                                        <TextBox x:Name="AiVoiceNameBox" Grid.Row="1" Grid.Column="1" Header="音色 (speech.voice)" PlaceholderText="mimo_default / alloy / zh-CN-XiaoxiaoNeural" />
+                                        <TextBox x:Name="AiVoiceModelBox" Grid.Row="1" Header="语音模型" PlaceholderText="mimo-v2.5-tts" />
+                                        <TextBox x:Name="AiVoiceNameBox" Grid.Row="1" Grid.Column="1" Header="音色" PlaceholderText="mimo_default / alloy / zh-CN-XiaoxiaoNeural" />
 
                                         <TextBox x:Name="AiVoiceStyleBox" Grid.Row="2" Header="播报语气（可选，MiMo 支持）" PlaceholderText="自然、温和，像在和朋友聊天" />
                                         <ComboBox x:Name="AiVoiceFallbackCombo" Grid.Row="2" Grid.Column="1" Header="主声音合成失败时" HorizontalAlignment="Stretch" SelectedIndex="1">
@@ -303,7 +303,7 @@
 
                     <!-- 分区 4：找歌与点歌 -->
                     <StackPanel x:Name="AiMusicPanel" Visibility="Collapsed" Spacing="14">
-                        <Border CornerRadius="18" Background="{ThemeResource TfPanelBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="20,16">
+                        <Border CornerRadius="18" Background="{ThemeResource TfPanelBrush}" Padding="20,16">
                             <StackPanel Spacing="12">
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="找歌与点歌" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
@@ -327,11 +327,11 @@
 
                     <!-- 分区 5：启用音箱 -->
                     <StackPanel x:Name="AiDevicesPanel" Visibility="Collapsed" Spacing="12">
-                        <Border CornerRadius="18" Background="{ThemeResource TfPanelBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="20,16">
+                        <Border CornerRadius="18" Background="{ThemeResource TfPanelBrush}" Padding="20,16">
                             <StackPanel Spacing="12">
                                 <TextBlock Text="启用音箱" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                 <TextBox x:Name="AiTriggerBox" Header="进入口令（小爱同学，…）" PlaceholderText="进入 AI 模式" Width="280" HorizontalAlignment="Left" />
-                                <TextBlock Text="仅已设为「观察」或「接管」的音箱可触发 AI 语音问答。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
+                                <TextBlock Text="只有设为「观察」或「接管」的音箱才能进入 AI 问答。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
                                 <StackPanel x:Name="AiTargetDevicesStack" Spacing="8" />
                             </StackPanel>
                         </Border>

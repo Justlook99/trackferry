@@ -49,7 +49,7 @@
                         BorderBrush="{ThemeResource TfLineBrush}"
                         BorderThickness="1"
                         ToolTipService.ToolTip="关闭 (Esc)">
-                        <FontIcon Glyph="&#xE711;" FontSize="11.5" Foreground="{ThemeResource TfInkBrush}" />
+                        <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="{ThemeResource TfInkBrush}" />
                     </Button>
                 </Grid>
 

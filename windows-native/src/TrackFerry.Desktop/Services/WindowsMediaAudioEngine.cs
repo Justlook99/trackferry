@@ -89,6 +89,8 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
             Volume = _userVolume
         };
         _player.MediaEnded += OnMediaEnded;
+        _player.MediaFailed += (_, e) =>
+            TrackFerry.CoreBridge.Diagnostics.DiagLog.E("播放器", $"系统播放器报错 {e.Error}：{e.ErrorMessage}");
 
         _previewPlayer = new MediaPlayer
         {
@@ -197,8 +199,9 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
                 ApplyEffectiveVolume();
                 return;
             }
-            catch
+            catch (Exception ex)
             {
+                TrackFerry.CoreBridge.Diagnostics.DiagLog.W("播放器", "本地缓存文件打不开", ex);
                 // 解码器异常时退回沙盒时钟避免崩溃
             }
         }
@@ -546,20 +549,19 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
         return _cachedDevices;
     }
 
-    public void ApplyEqualizer(bool enabled, ReadOnlySpan<float> gainsDb5, float stereoWidth = 1.0f)
+    public void ApplyDsp(EqSettings settings)
     {
         lock (_sync)
         {
-            _eqEnabled = enabled;
-            var len = Math.Min(gainsDb5.Length, _eqGains.Length);
+            _eqEnabled = settings.IsActive;
+            var len = Math.Min(settings.GainsDb.Length, _eqGains.Length);
             for (var i = 0; i < len; i++)
             {
-                _eqGains[i] = EqPresets.ClampGain(gainsDb5[i]);
+                _eqGains[i] = EqPresets.ClampGain(settings.GainsDb[i]);
             }
         }
-        // 注：真正 5 段 Biquad EQ 与 Mid-Side 声场展宽由 Rust tf-audio-desktop 原生引擎执行；
-        // Media Foundation 兜底路径不强行拉低总音量，避免出现“拉高增益反而变小声”的反直觉体验。
-        _sandboxFallback.ApplyEqualizer(enabled, gainsDb5, stereoWidth);
+        // 注：EQ 由原生引擎执行；这条系统播放器兜底路径不处理音效，只记下增益给频谱动画用
+        _sandboxFallback.ApplyDsp(settings);
     }
 
     public TfAudioClockSnapshot ReadClockSnapshot()

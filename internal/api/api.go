@@ -406,6 +406,7 @@ func (s *Server) Handler() http.Handler {
 		member("GET /api/library/shelf", s.libraryShelf)
 		member("GET /api/library/albums", s.libraryCatalog)
 		member("GET /api/library/artists", s.libraryCatalog)
+		member("GET /api/library/tracks", s.libraryCatalog) // 全部歌曲，每页 50 首
 		member("GET /api/library/albums/{id}", s.libraryAlbum)
 		member("GET /api/library/artist", s.libraryArtist)
 		member("GET /api/library/favorites", s.libraryFavorites)

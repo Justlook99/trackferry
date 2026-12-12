@@ -36,6 +36,8 @@ internal data class NasTrack(val id: Long, val title: String, val artist: String
                              val origin: String = "", val byName: Boolean = false)
 internal data class ListeningQueue(val tracks: List<NasTrack>, val playlist: String = "", val title: String = "", val ordered: Boolean = false,
                                    val resumeIndex: Int = -1, val resumePosition: Long = 0)
+/** 全部歌曲的一页，与网页同一份服务端分页。 */
+internal data class TrackCatalog(val items: List<NasTrack>, val page: Int, val pages: Int, val total: Int)
 internal data class SearchResults(val tracks: List<NasTrack>, val unavailable: List<String> = emptyList())
 internal data class Collection(val title: String, val source: String, val id: String = "", val name: String = "", val artist: String = "", val cover: String = "", val count: Int = 0,
                                  val local: Boolean = false, val readOnly: Boolean = false)
@@ -260,6 +262,10 @@ internal class NasConnection(val link: TvLink) {
     fun saveChart(platform: String, key: String): Pair<String, Int> {
         val r = post("charts/$platform/$key/save", JSONObject().put("name", ""))
         return (r.optJSONObject("list")?.optString("name").orEmpty()) to r.optInt("added")
+    }
+    /** 全部歌曲的一页（50 首）：sort 为 name 按歌名，否则按收录时间从新到旧。 */
+    fun allTracks(page: Int, sort: String): TrackCatalog = get("tracks", "page" to page.toString(), "sort" to sort).let {
+        TrackCatalog(it.optJSONArray("items").tracks(), it.optInt("page", page), it.optInt("pages", 1).coerceAtLeast(1), it.optInt("total"))
     }
     fun playlists() = get("playlists", "source" to "all").optJSONArray("playlists").objects().map {
         Collection(it.getString("name"), "playlist", it.getString("guid"), artist = it.optString("from"),

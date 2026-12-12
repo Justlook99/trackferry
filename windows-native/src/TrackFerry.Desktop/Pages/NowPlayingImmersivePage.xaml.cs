@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.Desktop.Controls;
 using TrackFerry.Desktop.Design;
 using TrackFerry.Desktop.Services;
 using Windows.UI;
@@ -38,7 +39,7 @@ public sealed partial class NowPlayingImmersivePage : Page
     private string _viewMode = "split"; // "split" (封面+歌词) | "pure" (纯词)
     private bool _showLyricTranslation = true;
     private double _lyricFontSize = 23;
-    private int _spectrumMode; // 0=极光流体波, 1=双翼声浪, 2=赛博镜面柱, 3=360°星环光晕, 4=关
+    private readonly StageSpectrum _spectrum = new();
     private bool _bubblesEnabled = true;
     private bool _bubblesHovered;
     private double _bubbleSpawnCooldown;
@@ -54,8 +55,15 @@ public sealed partial class NowPlayingImmersivePage : Page
         StageProgressBar.ThemePreset = _services.ThemeManager.CurrentPreset;
         StageWaterCanvas.ThemePreset = _services.ThemeManager.CurrentPreset;
         StageWaterCanvas.Backdrop = _services.ThemeManager.Backdrop;
-        StageSpectrumView.Palette = _services.ThemeManager.CurrentPalette;
-        RadialSpectrumView.Palette = _services.ThemeManager.CurrentPalette;
+        StageWave.Layer = StageLayer.Wave;
+        CoverBackView.Layer = StageLayer.CoverBack;
+        CoverFrontView.Layer = StageLayer.CoverFront;
+        foreach (var v in new[] { StageWave, CoverBackView, CoverFrontView })
+        {
+            v.Source = _spectrum;
+            v.Palette = _services.ThemeManager.CurrentPalette;
+        }
+        ApplyVisualStyles();
         ApplyScrimForBackdrop();
 
         var artShadow = new ThemeShadow();
@@ -127,8 +135,9 @@ public sealed partial class NowPlayingImmersivePage : Page
         StageWaterCanvas.Backdrop = _services.ThemeManager.Backdrop;
         StageProgressBar.ThemePreset = preset;
         var pal = DesignTokens.ForPreset(preset);
-        StageSpectrumView.Palette = pal;
-        RadialSpectrumView.Palette = pal;
+        StageWave.Palette = pal;
+        CoverBackView.Palette = pal;
+        CoverFrontView.Palette = pal;
         ApplyScrimForBackdrop();
         UpdateModeTabsVisual();
         RestyleActiveBubbles();
@@ -204,7 +213,7 @@ public sealed partial class NowPlayingImmersivePage : Page
 
         PlayPauseIcon.IsPlaying = store.IsPlaying;
 
-        var elapsed = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DisplayedPositionSeconds));
+        var elapsed = store.IsSwitchingTrack ? "换歌中" : TrackItem.FormatTime(TimeSpan.FromSeconds(store.DisplayedPositionSeconds));
         var duration = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DurationSeconds));
         ElapsedText.Text = elapsed;
         DurationText.Text = duration;
@@ -217,6 +226,7 @@ public sealed partial class NowPlayingImmersivePage : Page
         var p = _services.ThemeManager.CurrentPalette;
         DesktopLyricsToggleText.Foreground = new SolidColorBrush(desktopLyricsOn ? p.Stone : p.Ink2);
 
+        StageProgressBar.IsWaiting = store.IsSwitchingTrack;
         StageProgressBar.UpdateProgress(
             store.DisplayedPositionSeconds,
             store.BufferedSeconds,
@@ -592,43 +602,82 @@ public sealed partial class NowPlayingImmersivePage : Page
     private void OnOpenEqualizerClick(object sender, RoutedEventArgs e) => _services.MainWindow?.OpenEqualizerPanel();
     private void OnOpenQueueDrawerClick(object sender, RoutedEventArgs e) => _services.MainWindow?.ToggleQueueDrawer();
 
-    private void OnCycleSpectrumModeClick(object sender, RoutedEventArgs e)
+    private static readonly (string Id, string Label)[] CoverStyles =
     {
-        _spectrumMode = (_spectrumMode + 1) % 5;
-        StageSpectrumView.Mode = _spectrumMode;
-        RadialSpectrumView.Mode = _spectrumMode;
-        if (_spectrumMode == 4)
+        ("cover", "封面"), ("vinyl", "唱片"), ("pulse", "律动"), ("ripple", "涟漪"), ("orbit", "星轨"),
+    };
+
+    private static readonly (string Id, string Label)[] WaveStyles =
+    {
+        ("bars", "经典柱状"), ("blocks", "方块电平"), ("mirror", "镜像声波"), ("flow", "流光曲线"), ("dots", "点阵"), ("off", "不显示"),
+    };
+
+    private void OnOpenVisualMenuClick(object sender, RoutedEventArgs e)
+    {
+        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top };
+        menu.Items.Add(new MenuFlyoutItem { Text = "播放显示", IsEnabled = false });
+        foreach (var (id, label) in CoverStyles)
         {
-            StageSpectrumView.Clear();
-            RadialSpectrumView.Clear();
+            var item = new RadioMenuFlyoutItem { Text = label, GroupName = "cover", IsChecked = _services.StageCoverStyle == id };
+            item.Click += (_, _) => { _services.StageCoverStyle = id; ApplyVisualStyles(); };
+            menu.Items.Add(item);
         }
-        var label = _spectrumMode switch
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(new MenuFlyoutItem { Text = "音波样式", IsEnabled = false });
+        foreach (var (id, label) in WaveStyles)
         {
-            0 => "频谱：极光流体波",
-            1 => "频谱：双翼声浪",
-            2 => "频谱：赛博镜面柱",
-            3 => "频谱：360° 星环光晕",
-            _ => "频谱：已关闭"
-        };
-        _services.MainWindow?.ShowToast(label);
+            var item = new RadioMenuFlyoutItem { Text = label, GroupName = "wave", IsChecked = _services.StageWaveStyle == id };
+            item.Click += (_, _) => { _services.StageWaveStyle = id; ApplyVisualStyles(); };
+            menu.Items.Add(item);
+        }
+        menu.ShowAt((FrameworkElement)sender);
+    }
+
+    /// <summary>按封面显示方式摆封面：封面模式是圆角方形，其余是圆形；唱片模式封面缩成中间的标签。</summary>
+    private void ApplyVisualStyles()
+    {
+        var cover = _services.StageCoverStyle;
+        StageWave.WaveStyle = _services.StageWaveStyle;
+        CoverBackView.CoverStyle = cover;
+        CoverFrontView.CoverStyle = cover;
+
+        var size = cover switch { "vinyl" => 200.0, "cover" => 308.0, _ => 252.0 };
+        AlbumArtBorder.Width = size;
+        AlbumArtBorder.Height = size;
+        AlbumArtBorder.CornerRadius = new CornerRadius(cover == "cover" ? 22 : size / 2);
+        AlbumArtBorder.BorderThickness = new Thickness(cover == "vinyl" ? 0 : 1);
+        AlbumArtBorder.CenterPoint = new System.Numerics.Vector3((float)size / 2, (float)size / 2, 0);
+        CoverBackView.CoverRadius = size / 2;
+        CoverFrontView.CoverRadius = size / 2;
+        _spectrum.SpinRate = cover switch { "vinyl" => 36, "pulse" => 5, "orbit" => 4, _ => 0 };
+        if (cover is "cover" or "ripple")
+        {
+            AlbumArtBorder.Rotation = 0;
+        }
+        StageWave.Redraw();
+        CoverBackView.Redraw();
+        CoverFrontView.Redraw();
     }
 
     private void TickSpectra()
     {
         var isPlaying = _services.PlaybackStore.IsPlaying;
         bool Read(float[] buf) => _services.AudioEngine.TryCopySpectrum(buf, out _, out _);
+        _spectrum.Update(isPlaying, Read, 0.016);
 
-        StageSpectrumView.Mode = _spectrumMode;
-        StageSpectrumView.Tick(isPlaying, Read, 0.016);
-
+        StageWave.Redraw();
         if (_viewMode == "split")
         {
-            RadialSpectrumView.Mode = _spectrumMode;
-            RadialSpectrumView.Tick(isPlaying, Read, 0.016);
-        }
-        else
-        {
-            RadialSpectrumView.Clear();
+            var cover = _services.StageCoverStyle;
+            if (cover is "vinyl" or "pulse" or "orbit")
+            {
+                AlbumArtBorder.Rotation = (float)_spectrum.SpinDegrees;
+            }
+            // 律动、涟漪模式下封面随鼓点轻轻一弹
+            var bump = cover is "pulse" or "ripple" ? 1 + _spectrum.Beat * 0.022f : 1f;
+            AlbumArtBorder.Scale = new System.Numerics.Vector3(bump, bump, 1);
+            CoverBackView.Redraw();
+            CoverFrontView.Redraw();
         }
     }
 
@@ -701,7 +750,11 @@ public sealed partial class NowPlayingImmersivePage : Page
     private async void OnPlayPauseClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.TogglePlayPauseAsync();
     private async void OnPrevClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.PreviousAsync();
     private async void OnNextClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.NextAsync();
-    private async void OnFavoriteClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.ToggleCurrentFavoriteAsync();
+    private async void OnFavoriteClick(object sender, RoutedEventArgs e)
+    {
+        if (_services.MainWindow is { } main) await main.ToggleFavoriteWithToastAsync();
+        else await _services.PlaybackStore.ToggleCurrentFavoriteAsync();
+    }
 
     private void OnCycleModeClick(object sender, RoutedEventArgs e)
     {

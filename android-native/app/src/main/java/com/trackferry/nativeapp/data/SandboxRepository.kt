@@ -857,6 +857,12 @@ class SandboxRepository : TrackFerryRepository {
         }
     }
 
+    override fun setFavorite(track: Track, enabled: Boolean) {
+        _library.update { snap ->
+            snap.copy(tracks = snap.tracks.map { t -> if (t.id == track.id) t.copy(isFavorite = enabled) else t })
+        }
+    }
+
     override fun toggleFavorite(trackId: String) {
         _library.update { snap ->
             snap.copy(

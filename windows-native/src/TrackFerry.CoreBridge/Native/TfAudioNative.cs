@@ -104,11 +104,9 @@ public static class TfAudioNative
         out uint outCount);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    public static extern TfNativeStatus tf_audio_desktop_set_eq_5(
+    public static extern TfNativeStatus tf_audio_desktop_set_dsp(
         SafeTfAudioHandle audioHandle,
-        byte enabled,
-        [In] float[] gainsDb5,
-        float stereoWidth);
+        in TfDspSettingsNative settings);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern TfNativeStatus tf_audio_desktop_set_crossfade_ms(

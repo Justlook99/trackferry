@@ -158,15 +158,15 @@ public sealed class SynthFallbackAudioEngine : IAudioEngine
         new("bt-ldac-03", "WH-1000XM5 蓝牙耳机 (共享模式)", false, false, 48000, 16),
     ];
 
-    public void ApplyEqualizer(bool enabled, ReadOnlySpan<float> gainsDb5, float stereoWidth = 1.0f)
+    public void ApplyDsp(EqSettings settings)
     {
         lock (_sync)
         {
-            _eqEnabled = enabled;
-            var len = Math.Min(gainsDb5.Length, _eqGainsDb.Length);
+            _eqEnabled = settings.IsActive;
+            var len = Math.Min(settings.GainsDb.Length, _eqGainsDb.Length);
             for (var i = 0; i < len; i++)
             {
-                _eqGainsDb[i] = EqPresets.ClampGain(gainsDb5[i]);
+                _eqGainsDb[i] = EqPresets.ClampGain(settings.GainsDb[i]);
             }
         }
     }

@@ -17,16 +17,28 @@ public sealed class AppServices : IDisposable
     private sealed class LocalPrefsDto
     {
         public bool MinimizeToTrayOnClose { get; set; } = true;
+        /// <summary>关闭主窗口时：ask 每次询问、tray 收到托盘、exit 退出。为空是旧版配置，按每次询问处理。</summary>
+        public string? CloseAction { get; set; }
+        public bool TrayHintShown { get; set; }
+        public bool GlobalHotkeysEnabled { get; set; } = true;
         public bool WaterStageEnabled { get; set; } = true;
+        // 以下四项是旧版 5 段配置，只在 Eq 为空时用来迁移
         public bool EqEnabled { get; set; } = true;
-        public string EqPresetId { get; set; } = "flat";
+        public string? EqPresetId { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public float[]? EqGains { get; set; }
         public float EqStereoWidth { get; set; } = 1.0f;
+        /// <summary>10 段起的整套音效设置；为空说明是旧版 5 段配置，读取时按预设名迁移。</summary>
+        public EqSettings? Eq { get; set; }
         public string LyricsColorPresetId { get; set; } = "tidal";
         public float LyricsFontSize { get; set; } = 30f;
         public bool LyricsSingleLine { get; set; } = false;
         public bool LyricsShowTranslation { get; set; } = true;
         public bool LyricsEnableOutline { get; set; } = true;
+        /// <summary>播放页封面显示：cover / vinyl / pulse / ripple / orbit。</summary>
+        public string? StageCoverStyle { get; set; }
+        /// <summary>播放页底部音波：bars / blocks / mirror / flow / dots / off。</summary>
+        public string? StageWaveStyle { get; set; }
     }
 
     private sealed class SavedConnectionDto
@@ -80,13 +92,65 @@ public sealed class AppServices : IDisposable
     public bool CanManageSpeakerAlarm(string deviceId) => IsSandboxMode || CurrentMe.Can.CanManageSpeakerAlarm(deviceId);
 
     private bool _minimizeToTrayOnClose = true;
+    private string _closeAction = "ask";
+    private bool _trayHintShown;
+    private bool _globalHotkeysEnabled = true;
+
+    private string _stageCoverStyle = "cover";
+    private string _stageWaveStyle = "flow";
+
+    /// <summary>播放页封面显示方式。</summary>
+    public string StageCoverStyle
+    {
+        get => _stageCoverStyle;
+        set { if (_stageCoverStyle == value) return; _stageCoverStyle = value; SaveLocalPrefs(); }
+    }
+
+    /// <summary>播放页底部音波样式。</summary>
+    public string StageWaveStyle
+    {
+        get => _stageWaveStyle;
+        set { if (_stageWaveStyle == value) return; _stageWaveStyle = value; SaveLocalPrefs(); }
+    }
+
+    /// <summary>关闭主窗口时怎么做：ask / tray / exit。</summary>
+    public string CloseAction
+    {
+        get => _closeAction;
+        set
+        {
+            var v = value is "tray" or "exit" ? value : "ask";
+            if (_closeAction == v) return;
+            _closeAction = v;
+            _minimizeToTrayOnClose = v != "exit";
+            SaveLocalPrefs();
+        }
+    }
+
     public bool MinimizeToTrayOnClose
     {
         get => _minimizeToTrayOnClose;
+        set => CloseAction = value ? "tray" : "exit";
+    }
+
+    /// <summary>是否已经告诉过用户「关掉后还在托盘里」；只提示一次。</summary>
+    public bool ConsumeTrayHint()
+    {
+        if (_trayHintShown) return false;
+        _trayHintShown = true;
+        SaveLocalPrefs();
+        return true;
+    }
+
+    /// <summary>全局快捷键（在别的程序里也能用的 Ctrl+Alt 组合）。</summary>
+    public bool GlobalHotkeysEnabled
+    {
+        get => _globalHotkeysEnabled;
         set
         {
-            if (_minimizeToTrayOnClose == value) return;
-            _minimizeToTrayOnClose = value;
+            if (_globalHotkeysEnabled == value) return;
+            _globalHotkeysEnabled = value;
+            Hotkeys?.SetEnabled(value);
             SaveLocalPrefs();
         }
     }
@@ -119,10 +183,8 @@ public sealed class AppServices : IDisposable
         Sandbox
     }
 
-    public bool EqEnabled { get; private set; } = true;
-    public string EqPresetId { get; private set; } = "flat";
-    public float[] EqGains { get; } = new float[EqPresets.BandCount];
-    public float EqStereoWidth { get; private set; } = 1.0f;
+    /// <summary>当前整套音效设置（不可变，改动走 UpdateEqualizer）。</summary>
+    public EqSettings Eq { get; private set; } = EqSettings.Flat;
 
     public string LyricsColorPresetId { get; private set; } = "tidal";
     public float LyricsFontSize { get; private set; } = 30f;
@@ -140,18 +202,12 @@ public sealed class AppServices : IDisposable
         SaveLocalPrefs();
     }
 
-    public void UpdateEqualizer(bool enabled, string presetId, ReadOnlySpan<float> gainsDb5, float stereoWidth)
+    public void UpdateEqualizer(EqSettings settings)
     {
-        EqEnabled = enabled;
-        EqPresetId = string.IsNullOrWhiteSpace(presetId) ? "custom" : presetId;
-        var len = Math.Min(gainsDb5.Length, EqGains.Length);
-        for (var i = 0; i < len; i++)
-        {
-            EqGains[i] = EqPresets.ClampGain(gainsDb5[i]);
-        }
-        EqStereoWidth = Math.Clamp(stereoWidth, 0.5f, 2.0f);
-        AudioEngine.ApplyEqualizer(EqEnabled, EqGains, EqStereoWidth);
-        SaveLocalPrefs();
+        Eq = settings.Sanitized();
+        AudioEngine.ApplyDsp(Eq);
+        // 「原声对比」只是临时听一下，不写进配置
+        if (!settings.Bypassed) SaveLocalPrefs();
         EqualizerChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -194,7 +250,7 @@ public sealed class AppServices : IDisposable
                 var cache = MediaAudioEngine.GetRangeCachePaths(track, uri);
                 return (cache.CachedPath, cache.CachePath, CoreRepository.GetStreamBearer(uri));
             });
-        AudioEngine.ApplyEqualizer(EqEnabled, EqGains, EqStereoWidth);
+        AudioEngine.ApplyDsp(Eq);
         SpectrumReader = new AudioSpectrumReader(AudioEngine);
         PlaybackStore = new PlaybackStore(AudioEngine, ActiveRepository, RouteManager, ApiClient);
         ThemeManager = new ThemeManager();
@@ -212,6 +268,7 @@ public sealed class AppServices : IDisposable
         Smtc ??= new SmtcController(PlaybackStore);
         DesktopLyricsWindow ??= new DesktopLyricsWindow(PlaybackStore, ThemeManager, this);
         Hotkeys ??= new GlobalHotkeyManager(hwnd, PlaybackStore, ToggleDesktopLyrics, ToggleDesktopLyricsLock);
+        Hotkeys.SetEnabled(_globalHotkeysEnabled);
         TrayIcon ??= new TrayIconManager(
             hwnd,
             PlaybackStore,
@@ -219,7 +276,14 @@ public sealed class AppServices : IDisposable
             ToggleMiniPlayer,
             ToggleDesktopLyrics,
             ToggleDesktopLyricsLock,
-            ExitApplication);
+            ExitApplication,
+            () =>
+            {
+                ShowMainWindow();
+                mainWindow.OpenSettings();
+            });
+        PlaybackStore.CurrentTrackChanged += (_, t) =>
+            TrayIcon?.UpdateTooltip(t is null ? "TrackFerry" : $"{t.Title} - {t.ArtistName}");
     }
 
     public async Task EnterSandboxModeAsync()
@@ -548,22 +612,21 @@ public sealed class AppServices : IDisposable
             var dto = JsonSerializer.Deserialize<LocalPrefsDto>(File.ReadAllText(PrefsPath));
             if (dto is null) return;
             _minimizeToTrayOnClose = dto.MinimizeToTrayOnClose;
+            _closeAction = dto.CloseAction is "tray" or "exit" ? dto.CloseAction : "ask";
+            _trayHintShown = dto.TrayHintShown;
+            _globalHotkeysEnabled = dto.GlobalHotkeysEnabled;
             _waterStageEnabled = dto.WaterStageEnabled;
-            EqEnabled = dto.EqEnabled;
-            EqPresetId = string.IsNullOrWhiteSpace(dto.EqPresetId) ? "flat" : dto.EqPresetId;
-            EqStereoWidth = dto.EqStereoWidth > 0.4f ? Math.Clamp(dto.EqStereoWidth, 0.5f, 2.0f) : 1.0f;
+            Eq = dto.Eq is { } saved
+                ? (saved with { Bypassed = false }).Sanitized()
+                // 旧版 5 段配置：频点对不上，预设名还在就换成新版同名预设，手调的回到原声
+                : EqSettings.Flat.WithPreset(EqPresets.FindById(dto.EqPresetId ?? "") ?? EqPresets.BuiltIn[0]) with { Enabled = dto.EqEnabled };
             LyricsColorPresetId = string.IsNullOrWhiteSpace(dto.LyricsColorPresetId) ? "tidal" : dto.LyricsColorPresetId;
             LyricsFontSize = dto.LyricsFontSize >= 22f && dto.LyricsFontSize <= 46f ? dto.LyricsFontSize : 30f;
             LyricsSingleLine = dto.LyricsSingleLine;
             LyricsShowTranslation = dto.LyricsShowTranslation;
             LyricsEnableOutline = dto.LyricsEnableOutline;
-            if (dto.EqGains is { Length: > 0 })
-            {
-                for (var i = 0; i < Math.Min(dto.EqGains.Length, EqGains.Length); i++)
-                {
-                    EqGains[i] = EqPresets.ClampGain(dto.EqGains[i]);
-                }
-            }
+            _stageCoverStyle = dto.StageCoverStyle is "vinyl" or "pulse" or "ripple" or "orbit" ? dto.StageCoverStyle : "cover";
+            _stageWaveStyle = dto.StageWaveStyle is "bars" or "blocks" or "mirror" or "dots" or "off" ? dto.StageWaveStyle : "flow";
         }
         catch { }
     }
@@ -577,16 +640,18 @@ public sealed class AppServices : IDisposable
             File.WriteAllText(PrefsPath, JsonSerializer.Serialize(new LocalPrefsDto
             {
                 MinimizeToTrayOnClose = _minimizeToTrayOnClose,
+                CloseAction = _closeAction,
+                TrayHintShown = _trayHintShown,
+                GlobalHotkeysEnabled = _globalHotkeysEnabled,
                 WaterStageEnabled = _waterStageEnabled,
-                EqEnabled = EqEnabled,
-                EqPresetId = EqPresetId,
-                EqGains = EqGains.ToArray(),
-                EqStereoWidth = EqStereoWidth,
+                Eq = Eq with { Bypassed = false },
                 LyricsColorPresetId = LyricsColorPresetId,
                 LyricsFontSize = LyricsFontSize,
                 LyricsSingleLine = LyricsSingleLine,
                 LyricsShowTranslation = LyricsShowTranslation,
-                LyricsEnableOutline = LyricsEnableOutline
+                LyricsEnableOutline = LyricsEnableOutline,
+                StageCoverStyle = _stageCoverStyle,
+                StageWaveStyle = _stageWaveStyle
             }));
         }
         catch { }
@@ -668,8 +733,12 @@ public sealed class AppServices : IDisposable
         TrayIcon.IsDesktopLyricsLocked = DesktopLyricsWindow.IsLocked;
     }
 
+    public bool IsExiting { get; private set; }
+
     public void ExitApplication()
     {
+        if (IsExiting) return;
+        IsExiting = true;
         _minimizeToTrayOnClose = false;
         Dispose();
         Microsoft.UI.Xaml.Application.Current.Exit();

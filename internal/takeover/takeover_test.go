@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -584,10 +585,17 @@ func TestContinuesAfterSomeoneTalkedToXiaoAI(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the song was not continued")
 	}
-	time.Sleep(100 * time.Millisecond)
-	saved, _ := st.Run(context.Background(), run.ID)
-	if s := steps(saved); !strings.Contains(s, "talked,paused,resume") && !strings.Contains(s, "paused,talked,resume") {
-		t.Fatalf("steps %s", s)
+	// 说话可能被听到不止一次（记成连着几个 talked）；resume 这一步记下来比接着放稍晚，等它一会
+	var s string
+	for end := time.Now().Add(2 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		saved, _ := st.Run(context.Background(), run.ID)
+		s = regexp.MustCompile(`(talked,)+`).ReplaceAllString(steps(saved), "talked,")
+		if strings.Contains(s, "talked,paused,resume") || strings.Contains(s, "paused,talked,resume") {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("steps %s", s)
+		}
 	}
 	// Asked for quiet: it stays quiet.
 	e.Hear("d1", Heard{Stop: true})

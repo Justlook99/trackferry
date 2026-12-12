@@ -1,5 +1,5 @@
 //! 32-bit float 发烧级 DSP 处理管线：
-//! 1. 5 段参量均衡器（60 / 230 / 910 / 3600 / 14k Hz + 8 套与 Web `web/src/eq.ts` 严格一致预设 + Mid-Side 立体声展宽 + 自动前级防削波）
+//! 1. 10 段参量均衡器（31 Hz–16 kHz，频点与预设和安卓端一致）+ 前级增益 / 自动防削波 + 低音增强 + Mid-Side 声场展宽 + 左右声道平衡
 //! 2. ReplayGain（Track / Album 增益 + 防削波软限幅器 Soft Limiter）
 //! 3. 平滑淡入淡出 / 切歌交叉淡化（Equal-Power Crossfade）/ 无缝切歌（Gapless 环形衔接）
 //! 4. 32 段出声对齐 FFT 频谱分析器（Hann 窗 + 基 2 FFT + 对数频带映射 + 峰值保持/重力回落 + 无锁原子快照）
@@ -11,11 +11,13 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-/// 均衡器频段数（与 Web `web/src/eq.ts` 及 C# `EqPresets.cs` 严格一致）。
-pub const EQ_BAND_COUNT: usize = 5;
+/// 均衡器频段数（与安卓 `EqPresets.kt`、C# `EqPresets.cs` 一致）。
+pub const EQ_BAND_COUNT: usize = 10;
 
-/// 5 段参量均衡器中心频率（Hz），与 Web / 桌面端严格一致。
-pub const EQ_BAND_FREQS: [f32; EQ_BAND_COUNT] = [60.0, 230.0, 910.0, 3600.0, 14000.0];
+/// 10 段中心频率（Hz），每段相隔一个倍频程；首段低架、末段高架，其余峰值。
+pub const EQ_BAND_FREQS: [f32; EQ_BAND_COUNT] = [
+    31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
+];
 
 /// 8 套与 Web `web/src/eq.ts` 完全一致的 EQ 预设。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,36 +72,113 @@ impl EqPreset {
         }
     }
 
-    /// 5 段增益值（单位：dB，范围 `-12.0 ..= +12.0`），与 `web/src/eq.ts` 精确一致。
+    /// 10 段增益值（单位：dB，范围 `-12.0 ..= +12.0`），与安卓 `EqPresets.kt` 一致。
     pub fn gains_db(self) -> [f32; EQ_BAND_COUNT] {
         match self {
-            Self::Flat => [0.0, 0.0, 0.0, 0.0, 0.0],
-            Self::Bass => [6.0, 4.0, -1.0, 0.0, 1.0],
-            Self::Vocal => [-2.0, -1.0, 4.0, 3.0, 1.0],
-            Self::Pop => [-1.0, 2.0, 4.0, 2.0, -1.0],
-            Self::Rock => [4.0, 2.0, -2.0, 3.0, 4.0],
-            Self::Classical => [3.0, 1.0, -1.0, 2.0, 4.0],
-            Self::Electronic => [5.0, 2.0, -2.0, 2.0, 5.0],
-            Self::Stereo => [1.0, 0.0, 1.0, 2.0, 3.0],
+            Self::Flat => [0.0; EQ_BAND_COUNT],
+            Self::Bass => [6.5, 6.0, 4.5, 2.5, 0.5, 0.0, 0.0, 0.0, 0.5, 0.5],
+            Self::Vocal => [-2.5, -2.0, -1.0, 0.5, 2.5, 3.5, 3.5, 2.5, 1.0, 0.5],
+            Self::Pop => [-1.0, 0.0, 1.5, 2.5, 3.0, 3.5, 2.5, 1.5, 0.5, -0.5],
+            Self::Rock => [4.5, 4.0, 2.5, 1.5, -1.5, -2.0, 1.0, 2.5, 3.5, 4.0],
+            Self::Classical => [3.0, 2.5, 1.5, 0.5, 0.0, 0.0, 0.5, 1.5, 2.5, 3.5],
+            Self::Electronic => [5.0, 4.5, 2.5, 1.0, 0.0, 0.5, 1.5, 2.5, 3.5, 4.5],
+            Self::Stereo => [1.0, 0.8, 0.3, 0.0, 0.0, 0.0, 0.4, 0.8, 1.2, 1.6],
         }
     }
 
-    /// 对应立体声声场宽度倍率（宽广预设为 1.6，其余为 1.0）。
+    /// 声场展宽量（0 = 原样，1 = 最宽），与安卓 `presetStereoWidth` 一致。
     pub fn stereo_width(self) -> f32 {
         match self {
-            Self::Stereo => 1.6,
-            _ => 1.0,
+            Self::Stereo => 0.72,
+            Self::Classical => 0.25,
+            _ => 0.0,
+        }
+    }
+
+    /// 低音增强量（0..1），与安卓 `presetBassBoost` 一致。
+    pub fn bass_boost(self) -> f32 {
+        match self {
+            Self::Bass => 0.55,
+            Self::Electronic => 0.30,
+            _ => 0.0,
         }
     }
 }
 
-/// 根据 5 段增益自动计算防削波前级衰减（dB，与 Web `web/src/eq.ts` 一致）。
-pub fn compute_preamp_db(gains_db: &[f32]) -> f32 {
-    let peak = gains_db.iter().copied().fold(0.0f32, f32::max);
-    if peak <= 0.0 {
-        0.0
+/// 自动防削波的前级衰减量（dB，<= 0），与安卓 `EqPresets.autoPreampDb` 一致：
+/// 最大的频段提升、声场展宽和低音增强都会让峰值变高，按它们的和压低前级。
+pub fn auto_preamp_db(gains_db: &[f32], stereo_width: f32, bass_boost: f32) -> f32 {
+    let max_boost = gains_db.iter().copied().fold(0.0f32, f32::max);
+    let extra_stereo = if stereo_width > 0.05 {
+        1.5 * stereo_width
     } else {
-        -peak * 0.75
+        0.0
+    };
+    let extra_bass = if bass_boost > 0.05 {
+        2.0 * bass_boost
+    } else {
+        0.0
+    };
+    -(max_boost + extra_stereo + extra_bass).clamp(0.0, 12.0)
+}
+
+/// 低音增强用的低架频率与满档增益。
+const BASS_BOOST_FREQ_HZ: f32 = 100.0;
+const BASS_BOOST_MAX_DB: f32 = 9.0;
+
+/// 一次性下发的整套音效设置（与安卓 `EqState` 对应）。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DspSettings {
+    /// 关掉即完全直通（也用于「原声对比」）。
+    pub enabled: bool,
+    pub gains_db: [f32; EQ_BAND_COUNT],
+    /// 手动前级增益，-12..+6 dB。
+    pub preamp_db: f32,
+    /// 是否在手动前级之外再叠加自动防削波衰减。
+    pub auto_preamp: bool,
+    /// 低音增强 0..1。
+    pub bass_boost: f32,
+    /// 声场展宽 0..1（0 原样）。
+    pub stereo_width: f32,
+    /// 左右声道平衡 -1（全左）..+1（全右）。
+    pub balance: f32,
+}
+
+impl Default for DspSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            gains_db: [0.0; EQ_BAND_COUNT],
+            preamp_db: 0.0,
+            auto_preamp: true,
+            bass_boost: 0.0,
+            stereo_width: 0.0,
+            balance: 0.0,
+        }
+    }
+}
+
+impl DspSettings {
+    fn sanitized(mut self) -> Self {
+        let fin = |v: f32, d: f32| if v.is_finite() { v } else { d };
+        for g in &mut self.gains_db {
+            *g = fin(*g, 0.0).clamp(-12.0, 12.0);
+        }
+        self.preamp_db = fin(self.preamp_db, 0.0).clamp(-12.0, 6.0);
+        self.bass_boost = fin(self.bass_boost, 0.0).clamp(0.0, 1.0);
+        self.stereo_width = fin(self.stereo_width, 0.0).clamp(0.0, 1.0);
+        self.balance = fin(self.balance, 0.0).clamp(-1.0, 1.0);
+        self
+    }
+
+    /// 实际生效的总前级（手动 + 自动防削波），-15..+6 dB。
+    pub fn effective_preamp_db(&self) -> f32 {
+        let auto = if self.auto_preamp {
+            auto_preamp_db(&self.gains_db, self.stereo_width, self.bass_boost)
+        } else {
+            0.0
+        };
+        (self.preamp_db + auto).clamp(-15.0, 6.0)
     }
 }
 
@@ -225,29 +304,28 @@ impl BiquadFilter {
     }
 }
 
-/// 5 段参量均衡器 + Mid-Side 立体声展宽 + 自动前级防削波。
+/// 10 段参量均衡器 + 前级 / 自动防削波 + 低音增强 + Mid-Side 声场展宽 + 声道平衡。
 #[derive(Debug, Clone)]
-pub struct ParametricEq5 {
+pub struct ParametricEq {
     sample_rate: f32,
-    enabled: bool,
-    gains_db: [f32; EQ_BAND_COUNT],
-    stereo_width: f32,
+    settings: DspSettings,
     preamp_linear: f32,
     bands: [BiquadFilter; EQ_BAND_COUNT],
+    bass: BiquadFilter,
 }
 
 /// 兼容旧引用的类型别名。
-pub type ParametricEq10 = ParametricEq5;
+pub type ParametricEq5 = ParametricEq;
+pub type ParametricEq10 = ParametricEq;
 
-impl ParametricEq5 {
+impl ParametricEq {
     pub fn new(sample_rate: u32) -> Self {
         let mut eq = Self {
             sample_rate: sample_rate.max(8_000) as f32,
-            enabled: true,
-            gains_db: [0.0; EQ_BAND_COUNT],
-            stereo_width: 1.0,
+            settings: DspSettings::default(),
             preamp_linear: 1.0,
             bands: [BiquadFilter::bypass(); EQ_BAND_COUNT],
+            bass: BiquadFilter::bypass(),
         };
         eq.rebuild_coefficients();
         eq
@@ -259,57 +337,88 @@ impl ParametricEq5 {
     }
 
     pub fn set_enabled(&mut self, enabled: bool) {
-        self.enabled = enabled;
+        self.settings.enabled = enabled;
     }
 
+    /// 套用预设：频段、声场、低音一起换，手动前级与平衡保持不变。
     pub fn set_preset(&mut self, preset: EqPreset) {
-        self.gains_db = preset.gains_db();
-        self.stereo_width = preset.stereo_width();
+        self.settings.gains_db = preset.gains_db();
+        self.settings.stereo_width = preset.stereo_width();
+        self.settings.bass_boost = preset.bass_boost();
         self.rebuild_coefficients();
     }
 
     pub fn set_gains_db(&mut self, gains_db: [f32; EQ_BAND_COUNT]) {
-        for (dst, src) in self.gains_db.iter_mut().zip(gains_db.iter()) {
-            *dst = src.clamp(-12.0, 12.0);
-        }
+        self.settings.gains_db = gains_db;
+        self.settings = self.settings.sanitized();
         self.rebuild_coefficients();
     }
 
+    /// 一次下发整套设置。
+    pub fn set_settings(&mut self, settings: DspSettings) {
+        self.settings = settings.sanitized();
+        self.rebuild_coefficients();
+    }
+
+    pub fn settings(&self) -> DspSettings {
+        self.settings
+    }
+
+    /// 声场展宽量 0..1。
     pub fn set_stereo_width(&mut self, width: f32) {
-        self.stereo_width = width.clamp(0.5, 2.0);
+        self.settings.stereo_width = width;
+        self.settings = self.settings.sanitized();
+        self.rebuild_coefficients();
     }
 
     pub fn stereo_width(&self) -> f32 {
-        self.stereo_width
+        self.settings.stereo_width
     }
 
     pub fn gains_db(&self) -> [f32; EQ_BAND_COUNT] {
-        self.gains_db
+        self.settings.gains_db
     }
 
     fn rebuild_coefficients(&mut self) {
-        let preamp_db = compute_preamp_db(&self.gains_db);
-        self.preamp_linear = 10.0f32.powf(preamp_db / 20.0);
+        // 只换系数、保留滤波器内部状态，拖动推子时不会爆音
+        let keep = |old: &BiquadFilter, mut new: BiquadFilter| {
+            new.z1 = old.z1;
+            new.z2 = old.z2;
+            new
+        };
+        self.preamp_linear = 10.0f32.powf(self.settings.effective_preamp_db() / 20.0);
         for (i, &freq) in EQ_BAND_FREQS.iter().enumerate() {
-            let gain = self.gains_db[i];
-            self.bands[i] = if i == 0 {
+            let gain = self.settings.gains_db[i];
+            let next = if i == 0 {
                 BiquadFilter::low_shelf(self.sample_rate, freq, gain)
             } else if i == EQ_BAND_COUNT - 1 {
                 BiquadFilter::high_shelf(self.sample_rate, freq, gain)
             } else {
-                BiquadFilter::peaking(self.sample_rate, freq, 1.0, gain)
+                // 倍频程间隔对应 Q ≈ 1.41，相邻频段衔接平滑
+                BiquadFilter::peaking(self.sample_rate, freq, 1.41, gain)
             };
+            self.bands[i] = keep(&self.bands[i], next);
         }
+        let bass = BiquadFilter::low_shelf(
+            self.sample_rate,
+            BASS_BOOST_FREQ_HZ,
+            self.settings.bass_boost * BASS_BOOST_MAX_DB,
+        );
+        self.bass = keep(&self.bass, bass);
     }
 
-    /// 原地处理立体声交错 32-bit float PCM 帧（前级防削波 -> 5 段滤波 -> Mid-Side 立体声展宽）。
+    /// 原地处理立体声交错 32-bit float PCM 帧：前级 -> 10 段滤波 -> 低音增强 -> 声场展宽 -> 声道平衡。
     pub fn process_stereo_interleaved(&mut self, samples: &mut [f32]) {
-        if !self.enabled {
+        let s = self.settings;
+        if !s.enabled {
             return;
         }
         let preamp = self.preamp_linear;
-        let width = self.stereo_width;
-        let apply_width = (width - 1.0).abs() > 0.005;
+        let width = 1.0 + s.stereo_width;
+        let apply_width = s.stereo_width > 0.005;
+        let apply_bass = s.bass_boost > 0.005;
+        let left_gain = (1.0 - s.balance).min(1.0);
+        let right_gain = (1.0 + s.balance).min(1.0);
         for frame in samples.chunks_exact_mut(2) {
             let mut l = frame[0] * preamp;
             let mut r = frame[1] * preamp;
@@ -317,14 +426,18 @@ impl ParametricEq5 {
                 l = band.process_sample(0, l);
                 r = band.process_sample(1, r);
             }
+            if apply_bass {
+                l = self.bass.process_sample(0, l);
+                r = self.bass.process_sample(1, r);
+            }
             if apply_width {
                 let mid = 0.5 * (l + r);
                 let side = 0.5 * (l - r) * width;
                 l = mid + side;
                 r = mid - side;
             }
-            frame[0] = l;
-            frame[1] = r;
+            frame[0] = l * left_gain;
+            frame[1] = r * right_gain;
         }
     }
 }
@@ -716,17 +829,63 @@ mod tests {
     fn eq_stereo_width_expands_side_energy() {
         let sr = 48_000u32;
         let mut eq = ParametricEq5::new(sr);
-        eq.set_gains_db([0.0; 5]);
-        eq.set_stereo_width(1.6);
+        eq.set_gains_db([0.0; EQ_BAND_COUNT]);
+        eq.set_stereo_width(0.6);
         let mut samples = vec![0.6f32, 0.2, -0.4, 0.2];
         eq.process_stereo_interleaved(&mut samples);
-        // 原差值 0.4，展宽 1.6x 后差值应约为 0.64
-        let diff = (samples[0] - samples[1]).abs();
+        // 原差值 0.4，展宽 0.6（即 1.6 倍）后差值应约为 0.64；展宽会自动压低前级，按前级折算回来
+        let preamp = 10.0f32.powf(eq.settings().effective_preamp_db() / 20.0);
+        let diff = (samples[0] - samples[1]).abs() / preamp;
         assert!(
             (diff - 0.64).abs() < 0.02,
             "Mid-Side 展宽应放大左右声道差值，实际 diff={}",
             diff
         );
+    }
+
+    #[test]
+    fn balance_and_preamp_follow_settings() {
+        let mut eq = ParametricEq::new(48_000);
+        eq.set_settings(DspSettings {
+            balance: -0.5,
+            auto_preamp: false,
+            preamp_db: -6.0,
+            ..DspSettings::default()
+        });
+        let mut samples = vec![0.5f32, 0.5];
+        eq.process_stereo_interleaved(&mut samples);
+        let half = 10.0f32.powf(-6.0 / 20.0);
+        assert!((samples[0] - 0.5 * half).abs() < 1e-4, "偏左时左声道不衰减");
+        assert!(
+            (samples[1] - 0.25 * half).abs() < 1e-4,
+            "偏左一半时右声道减半"
+        );
+    }
+
+    #[test]
+    fn auto_preamp_matches_android_formula() {
+        let mut gains = [0.0f32; EQ_BAND_COUNT];
+        gains[3] = 4.0;
+        assert!((auto_preamp_db(&gains, 0.5, 0.5) + 5.75).abs() < 1e-4);
+        assert_eq!(auto_preamp_db(&[0.0; EQ_BAND_COUNT], 0.0, 0.0), 0.0);
+        let settings = DspSettings {
+            gains_db: [12.0; EQ_BAND_COUNT],
+            preamp_db: -12.0,
+            bass_boost: 1.0,
+            ..DspSettings::default()
+        };
+        assert_eq!(settings.effective_preamp_db(), -15.0, "总前级下限 -15 dB");
+    }
+
+    #[test]
+    fn disabled_eq_is_bit_exact_passthrough() {
+        let mut eq = ParametricEq::new(44_100);
+        eq.set_preset(EqPreset::Rock);
+        eq.set_enabled(false);
+        let original = vec![0.3f32, -0.2, 0.1, 0.05];
+        let mut samples = original.clone();
+        eq.process_stereo_interleaved(&mut samples);
+        assert_eq!(samples, original);
     }
 
     #[test]

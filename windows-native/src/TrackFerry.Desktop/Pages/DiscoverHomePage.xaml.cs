@@ -18,6 +18,8 @@ public sealed partial class DiscoverHomePage : Page
     private readonly AppServices _services = AppServices.Instance;
     private IReadOnlyList<TrackItem> _allTracks = Array.Empty<TrackItem>();
     private List<TrackItem> _quickPicks = new();
+    private const int PicksShown = 6;
+    private const int PicksQueueSize = 12;
     private IReadOnlyList<AlbumItem> _albums = Array.Empty<AlbumItem>();
     private IReadOnlyList<PlaylistItem> _playlists = Array.Empty<PlaylistItem>();
     private int _trackCount;
@@ -238,7 +240,7 @@ public sealed partial class DiscoverHomePage : Page
         HeroSpecText.Text = spec;
         HeroSpecChip.Visibility = string.IsNullOrWhiteSpace(spec) ? Visibility.Collapsed : Visibility.Visible;
         HeroStateLabel.Text = store.IsPlaying
-            ? $"正在渡河 · {store.ActiveOutputTarget.Name}"
+            ? $"正在播放 · {store.ActiveOutputTarget.Name}"
             : $"准备就绪 · {store.ActiveOutputTarget.Name}";
         HeroPlayIcon.Glyph = store.IsPlaying ? "" : "";
         HeroPlayText.Text = store.IsPlaying ? "暂停" : "继续播放";
@@ -345,17 +347,15 @@ public sealed partial class DiscoverHomePage : Page
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var tile = new Grid { Width = 40, Height = 40 };
+            // 没在放歌时显示一只中性的音箱图标，不用小米品牌图（看着像跳到了小米的应用）
             tile.Children.Add(new Border
             {
                 CornerRadius = new CornerRadius(11),
                 Opacity = isOnline ? 1 : 0.45,
-                Child = new Image
-                {
-                    Source = string.IsNullOrWhiteSpace(s.CurrentTrackTitle)
-                        ? BrandAssets.SourceIcon("xiaomi")
-                        : BrandAssets.CoverFor(null, s.CurrentTrackTitle),
-                    Stretch = Stretch.UniformToFill,
-                },
+                Background = B(Color.FromArgb(p.IsDark ? (byte)0x1F : (byte)0x14, p.Ink.R, p.Ink.G, p.Ink.B)),
+                Child = string.IsNullOrWhiteSpace(s.CurrentTrackTitle)
+                    ? new FontIcon { Glyph = "\uE7F5", FontSize = 18, Foreground = B(p.Ink2) }
+                    : new Image { Source = BrandAssets.CoverFor(null, s.CurrentTrackTitle), Stretch = Stretch.UniformToFill },
             });
             // 右下角的在线圆点，描一圈面板底色，像贴在头像上
             tile.Children.Add(new Ellipse
@@ -442,15 +442,51 @@ public sealed partial class DiscoverHomePage : Page
         }
     }
 
+    private int _picksRequest;
+    private bool _picksPending;
+    private bool _picksDrawn;
+
+    /// <summary>
+    /// 从整个曲库抽 6 首：先问服务端（和网页、安卓同一套抽法），连不上才从本机已同步的歌里抽。
+    /// 本机预览只有最新收录的几十首，只在离线时兜底。新的一批到之前旧的一批留着，不闪空。
+    /// </summary>
+    private async Task DrawQuickPicksAsync()
+    {
+        var request = ++_picksRequest;
+        IReadOnlyList<TrackItem>? drawn = null;
+        if (_services.ActiveRepository is CoreMusicRepository core)
+        {
+            try { var shelf = await core.GetLibraryShelfAsync(); drawn = shelf?.Picks; OnShelfDrawn(shelf); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { TrackFerry.CoreBridge.Diagnostics.DiagLog.W("首页", $"随手翻到的取不到：{ex.Message}"); }
+        }
+        if (request != _picksRequest) return;
+        _picksPending = false;
+        _picksDrawn = true;
+        // 显示 6 首，播放时整组（服务端给的 12 首）都进队列，和网页一致
+        _quickPicks = drawn is { Count: > 0 }
+            ? drawn.ToList()
+            : _allTracks.OrderBy(_ => Random.Shared.Next()).Take(PicksQueueSize).ToList();
+        RenderQuickPicks(reshuffle: false);
+    }
+
     private void RenderQuickPicks(bool reshuffle = true)
     {
         var p = _services.ThemeManager.CurrentPalette;
+        if (reshuffle || (_quickPicks.Count == 0 && !_picksDrawn))
+        {
+            if (!_picksPending || reshuffle)
+            {
+                _picksPending = true;
+                _ = DrawQuickPicksAsync();
+            }
+            if (_quickPicks.Count == 0) return;
+        }
         QuickPickLeftCol.Children.Clear();
         QuickPickRightCol.Children.Clear();
 
-        if (reshuffle || _quickPicks.Count == 0)
+        if (reshuffle)
         {
-            _quickPicks = _allTracks.OrderBy(_ => Random.Shared.Next()).Take(6).ToList();
+            // 新的一批还在路上：先照旧显示这一批
         }
         else
         {
@@ -460,7 +496,7 @@ public sealed partial class DiscoverHomePage : Page
         }
 
         var current = _services.PlaybackStore.CurrentTrack?.Id;
-        for (var i = 0; i < _quickPicks.Count; i++)
+        for (var i = 0; i < Math.Min(PicksShown, _quickPicks.Count); i++)
         {
             var t = _quickPicks[i];
             var idx = i;
@@ -659,12 +695,23 @@ public sealed partial class DiscoverHomePage : Page
         return hit;
     }
 
+    /// <summary>服务端从全部有封面的专辑里抽的一批；拿到之前（或离线）用本机最新的那批。</summary>
+    private IReadOnlyList<AlbumItem> _wallAlbums = Array.Empty<AlbumItem>();
+
+    private void OnShelfDrawn((IReadOnlyList<TrackItem> Picks, IReadOnlyList<AlbumItem> Wall)? shelf)
+    {
+        if (shelf is not { Wall.Count: > 0 } got) return;
+        _wallAlbums = got.Wall.Take(16).ToList();
+        RenderAlbumsRail();
+    }
+
     private void RenderAlbumsRail()
     {
         AlbumsRail.Children.Clear();
-        for (var i = 0; i < _albums.Count; i++)
+        var albums = _wallAlbums.Count > 0 ? _wallAlbums : _albums;
+        for (var i = 0; i < albums.Count; i++)
         {
-            var album = _albums[i];
+            var album = albums[i];
             AlbumsRail.Children.Add(CoverTile(
                 BrandAssets.CoverFor(album.CoverUri, album.Title, i),
                 album.Title,
@@ -686,6 +733,9 @@ public sealed partial class DiscoverHomePage : Page
                 () => Frame.Navigate(typeof(PlaylistDetailPage), pl)));
         }
     }
+
+    private void OnAlbumsRailStep(object sender, RoutedEventArgs e) => RailScroll.Step(AlbumsScroll, sender);
+    private void OnPlaylistsRailStep(object sender, RoutedEventArgs e) => RailScroll.Step(PlaylistsScroll, sender);
 
     private async void OnPlayPicksDirectClick(object sender, RoutedEventArgs e)
     {

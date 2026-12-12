@@ -1003,6 +1003,43 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return currentlyFav;
     }
 
+    public async Task<string?> SetFavoriteAsync(TrackItem track, bool favorite, CancellationToken ct = default)
+    {
+        if (IsSandboxMode) return await ((IMusicRepository)_fallback).SetFavoriteAsync(track, favorite, ct).ConfigureAwait(false);
+
+        var trackId = track.Id;
+        object body = long.TryParse(trackId, out var numericId)
+            ? new { track_id = numericId }
+            : new { online = trackId, title = track.Title, artist = track.ArtistName };
+        var (ok, text) = await SendClientV1Async(favorite ? HttpMethod.Post : HttpMethod.Delete, "/api/client/v1/favorites", body, ct).ConfigureAwait(false);
+        if (!ok)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(text);
+                if (doc.RootElement.TryGetProperty("message", out var m) && m.GetString() is { Length: > 0 } msg) return msg;
+            }
+            catch { }
+            return string.IsNullOrEmpty(text) ? "连不上服务器，收藏没改成" : "收藏没改成，再试一次";
+        }
+
+        if (favorite) _favoriteTrackIds.Add(trackId);
+        else _favoriteTrackIds.Remove(trackId);
+        var idx = _cachedTracks.FindIndex(t => t.Id == trackId);
+        if (idx >= 0) _cachedTracks[idx] = _cachedTracks[idx] with { IsFavorite = favorite };
+        var key = CurrentServerKey();
+        if (OpenMirror(key) is { } mirror)
+        {
+            await _syncGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (key == CurrentServerKey()) MirrorCall(mirror, new { op = "set_favorite", id = trackId, enabled = favorite });
+            }
+            finally { _syncGate.Release(); }
+        }
+        return null;
+    }
+
     // ==================== P11: 真实榜单 ====================
 
     public async Task<IReadOnlyList<ChartItem>> GetChartsAsync(CancellationToken ct = default)
@@ -1062,6 +1099,69 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             $"/api/library/online/artists/{Uri.EscapeDataString(source)}/{Uri.EscapeDataString(artistId)}/albums?page={Math.Max(1, page)}", ct).ConfigureAwait(false);
         return doc is null ? OnlineShelfResult.Empty : ParseShelfPage(doc.RootElement, page, "album");
     }
+
+    /// <summary>「全部歌曲」的一页：服务端已排好序，每页 50 首，可直接跳页。</summary>
+    public sealed record TrackCatalogPage(IReadOnlyList<TrackItem> Items, int Page, int Pages, int Total);
+
+    /// <summary>
+    /// 全部歌曲按页取：sort 为 name 按歌名，否则按收录时间从新到旧。
+    /// 几万首歌时只传这一页；连不上服务器时退回本地已同步的曲库（只能按收录时间）。
+    /// </summary>
+    /// <summary>
+    /// 曲库首页的随机抽取，与网页、安卓同一份：Picks 是「随手翻到的」（有封面、原版、一位歌手一首、
+    /// 避开不参与随机的歌单），Wall 是从全部有封面的专辑里随机抽的一批。连不上服务器时返回 null，
+    /// 由调用方退回本机已同步的那部分里抽。
+    /// </summary>
+    public async Task<(IReadOnlyList<TrackItem> Picks, IReadOnlyList<AlbumItem> Wall)?> GetLibraryShelfAsync(CancellationToken ct = default)
+    {
+        using var doc = await GetClientV1Async("/api/library/shelf", ct).ConfigureAwait(false);
+        if (doc is null) return null;
+        var root = doc.RootElement;
+        IReadOnlyList<TrackItem> picks = root.TryGetProperty("picks", out var pk) && pk.ValueKind == JsonValueKind.Array ? ParseClientTracks(pk) : [];
+        IReadOnlyList<AlbumItem> wall = root.TryGetProperty("wall", out var wl) && wl.ValueKind == JsonValueKind.Array ? ParseClientAlbums(wl) : [];
+        return (picks, wall);
+    }
+
+    public async Task<TrackCatalogPage> GetAllTracksPageAsync(int page, string sort, CancellationToken ct = default)
+    {
+        page = Math.Max(1, page);
+        using (var doc = await GetClientV1Async(
+            $"/api/library/tracks?page={page}&sort={(sort == "name" ? "name" : "added")}", ct).ConfigureAwait(false))
+        {
+            if (doc is not null && doc.RootElement.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+            {
+                var root = doc.RootElement;
+                return new TrackCatalogPage(ParseClientTracks(items), GetInt(root, "page", page),
+                    Math.Max(1, GetInt(root, "pages", 1)), GetInt(root, "total"));
+            }
+        }
+        const int size = 50;
+        var total = CachedLibraryCount;
+        var pages = Math.Max(1, (total + size - 1) / size);
+        page = Math.Min(page, pages);
+        // 本地镜像是游标分页：记下每页起点，跳页时从最近一个已知页往后走，不从头扫
+        var known = _offlineTrackCursors.Keys.Where(k => k <= page).DefaultIfEmpty(1).Max();
+        var after = known == 1 ? null : _offlineTrackCursors[known];
+        var restarted = false;
+        for (var at = known; ; at++)
+        {
+            var rows = await GetLibraryPageAsync(after, size, ct).ConfigureAwait(false);
+            if (rows.Reset && !restarted)
+            {
+                // 曲库刚变过：旧游标作废，从第一页重新走
+                _offlineTrackCursors.Clear();
+                restarted = true;
+                after = null;
+                at = 0;
+                continue;
+            }
+            if (at == page || rows.Next is null) return new TrackCatalogPage(rows.Rows, at, pages, total);
+            after = rows.Next;
+            _offlineTrackCursors[at + 1] = after;
+        }
+    }
+
+    private readonly Dictionary<int, JsonElement?> _offlineTrackCursors = new();
 
     /// <summary>只读列表详情（album:… / artist:… / chart:…），曲库有的放曲库的。</summary>
     public async Task<FixedListDetail?> GetFixedListAsync(string listId, CancellationToken ct = default)

@@ -300,4 +300,6 @@ public sealed partial class OnlineShelfPage : Page
     {
         if (Frame.CanGoBack) Frame.GoBack();
     }
+
+    private void OnAlbumsRailStep(object sender, RoutedEventArgs e) => RailScroll.Step(AlbumsScroll, sender);
 }

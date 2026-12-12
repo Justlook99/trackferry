@@ -56,15 +56,13 @@ zhcn.ButtonFinish=完成
 [CustomMessages]
 zhcn.DesktopShortcut=创建桌面快捷方式
 
-[Tasks]
-Name: "desktopicon"; Description: "{cm:DesktopShortcut}"; Flags: unchecked
-
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "startup.log"
 
 [Icons]
 Name: "{group}\TrackFerry"; Filename: "{app}\TrackFerry.Desktop.exe"
-Name: "{userdesktop}\TrackFerry"; Filename: "{app}\TrackFerry.Desktop.exe"; Tasks: desktopicon
+; 选目录页上自己画的勾选框直接决定；任务页被跳过时 WizardSelectTasks 的选择会被默认值盖掉
+Name: "{userdesktop}\TrackFerry"; Filename: "{app}\TrackFerry.Desktop.exe"; Check: WantDesktopIcon
 
 [Run]
 Filename: "{app}\TrackFerry.Desktop.exe"; Description: "启动 TrackFerry"; Flags: nowait postinstall skipifsilent
@@ -81,6 +79,8 @@ begin
   DesktopShortcut := TNewCheckBox.Create(WizardForm);
   DesktopShortcut.Parent := WizardForm.DirEdit.Parent;
   DesktopShortcut.Caption := CustomMessage('DesktopShortcut');
+  // 桌面上已经有了（之前装时勾过）就默认勾上
+  DesktopShortcut.Checked := FileExists(ExpandConstant('{userdesktop}\TrackFerry.lnk'));
   DesktopShortcut.SetBounds(
     WizardForm.DirEdit.Left,
     WizardForm.DirEdit.Top + WizardForm.DirEdit.Height + ScaleY(20),
@@ -91,25 +91,14 @@ end;
 procedure CurPageChanged(CurPageID: Integer);
 begin
   if (CurPageID = wpSelectDir) and not WizardSilent then begin
-    DesktopShortcut.Checked := WizardIsTaskSelected('desktopicon');
     WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
   end;
 end;
 
-function NextButtonClick(CurPageID: Integer): Boolean;
+function WantDesktopIcon(): Boolean;
 begin
-  if (CurPageID = wpSelectDir) and not WizardSilent then begin
-    if DesktopShortcut.Checked then
-      WizardSelectTasks('desktopicon')
-    else
-      WizardSelectTasks('!desktopicon');
-  end;
-  Result := True;
-end;
-
-function ShouldSkipPage(PageID: Integer): Boolean;
-begin
-  Result := PageID = wpSelectTasks;
+  // 静默更新不动桌面：已有的快捷方式留着，没有的也不新建
+  Result := (not WizardSilent) and DesktopShortcut.Checked;
 end;
 
 function IsAppUpdate(): Boolean;

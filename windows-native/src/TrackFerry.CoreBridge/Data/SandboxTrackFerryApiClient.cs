@@ -225,7 +225,7 @@ public sealed class SandboxTrackFerryApiClient : ITrackFerryApiClient
         return new ApiActionResult(true, $"已向「{spk.Name}」下发接管测试流（演示模式）。");
     }
 
-    public Task<ApiActionResult> SendSpeakerControlAsync(string deviceId, string action, int? volume = null, CancellationToken ct = default)
+    public Task<ApiActionResult> SendSpeakerControlAsync(string deviceId, string action, int? volume = null, CancellationToken ct = default, long? positionMs = null)
     {
         var idx = _speakers.FindIndex(s => s.DeviceId == deviceId);
         if (idx < 0) return Task.FromResult(new ApiActionResult(false, "未找到该音箱。"));

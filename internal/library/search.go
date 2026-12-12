@@ -23,6 +23,7 @@ type index struct {
 	albums   []Album  // newest first
 	artists  []Artist // most songs first
 	catalog  func() catalog
+	tracks   func() trackOrder
 	covers   map[string]bool            // local cover IDs some song uses
 	twins    map[int64][]store.TrackRow // by the ID of a song shown, its copies in other sources (see twin)
 }
@@ -87,6 +88,7 @@ func newIndex(rows []store.TrackRow) *index {
 	}
 	x.group()
 	x.catalog = catalogFor(x.albums, x.artists, rows, x.byArtist)
+	x.tracks = trackOrderFor(x.rows)
 	return x
 }
 

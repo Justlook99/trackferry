@@ -97,4 +97,6 @@ public sealed partial class ArtistDetailPage : Page
     {
         if (Frame.CanGoBack) Frame.GoBack();
     }
+
+    private void OnAlbumsRailStep(object sender, RoutedEventArgs e) => RailScroll.Step(RailScroll.Find(ArtistAlbumsList), sender);
 }

@@ -32,7 +32,7 @@ type Nav = (p: Place, from?: Element | null) => void;
 export function Library({ place, devices, navigate }: { place: Place; devices: Device[]; navigate: Nav }) {
   if (place.kind === 'missing') return <MissingPage navigate={navigate} />;
   const props = { devices, navigate };
-  if (place.kind === 'artists' || place.kind === 'albums') return <Catalog kind={place.kind} place={place} {...props} />;
+  if (place.kind === 'artists' || place.kind === 'albums' || place.kind === 'tracks') return <Catalog kind={place.kind} place={place} {...props} />;
   return <>
     <div className="library-output"><PlaybackTarget devices={devices} /></div>
     {place.kind === 'album' ? <AlbumPage key={place.id} id={place.id!} {...props} />
@@ -587,14 +587,90 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
                 <li key={artist.name}><ArtistTile artist={artist} navigate={navigate} /></li>)}</ul>}
             </section>
           )}
+          {lib.tracks > 0 && !running && <AllSongs total={lib.tracks} devices={devices} navigate={navigate} />}
         </>
 
     </div>
   );
 }
 
-const catalogNames = { artists: '歌手', albums: '专辑' } as const;
+const catalogNames = { artists: '歌手', albums: '专辑', tracks: '歌曲' } as const;
+const catalogUnits = { artists: '位歌手', albums: '张专辑', tracks: '首歌' } as const;
+const catalogSortsOf = (kind: CatalogKind) => kind === 'artists' ? ['tracks', 'name'] as const : kind === 'tracks' ? ['added', 'name'] as const : ['added', 'tracks', 'name'] as const;
 const catalogSortLabels: Record<CatalogSort, string> = { added: '最近收录', tracks: '歌曲数最多', name: '名称顺序' };
+
+/**
+ * 曲库最下方的「全部歌曲」：滚到附近才去要第一页，一页 50 首，翻页只换这 50 首；
+ * 几万首的曲库也只有一页在页面上，播放也只排这一页。
+ */
+function AllSongs({ total, devices, navigate }: { total: number; devices: Device[]; navigate: Nav }) {
+  const box = useRef<HTMLElement>(null);
+  const [near, setNear] = useState(false);
+  const [sort, setSort] = useState<'added' | 'name'>('added');
+  const [page, setPage] = useState(1);
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState<{ key: string; data?: CatalogPage<Track>; error?: string }>();
+  const key = `${sort}/${page}/${retry}`;
+  const { data, error } = result?.key === key ? result : {};
+  const shown = useRef<CatalogPage<Track> | undefined>(undefined);
+  if (data) shown.current = data;
+  useEffect(() => {
+    const el = box.current;
+    if (!el || near) return;
+    if (typeof IntersectionObserver === 'undefined') { setNear(true); return; }
+    const io = new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) setNear(true); }, { rootMargin: '600px 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [near]);
+  useEffect(() => {
+    if (!near) return;
+    const controller = new AbortController();
+    api.tracks(page, sort, controller.signal).then(
+      (d) => { if (!controller.signal.aborted) setResult({ key, data: d }); },
+      (e: Error) => { if (!controller.signal.aborted) setResult({ key, error: e instanceof ApiError && e.status === 404 ? '当前服务端还不支持全部歌曲，更新服务端后可重试。' : e.message }); },
+    );
+    return () => controller.abort();
+  }, [near, page, sort, key]);
+  const view = data ?? shown.current;
+  const turn = (next: number) => {
+    setPage(next);
+    box.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  };
+  return (
+    <section className="shelf all-songs" ref={box} aria-busy={near && !data && !error}>
+      <header className="shelf-head">
+        <h2>全部歌曲 <span className="num all-songs-count">{(view?.total ?? total).toLocaleString('zh-CN')}</span></h2>
+        <div className="all-songs-tools">
+          <div className="all-songs-sort" role="group" aria-label="全部歌曲排序">
+            {(['added', 'name'] as const).map((option) => <button key={option} type="button" aria-pressed={option === sort}
+              onClick={() => { if (option !== sort) { setSort(option); setPage(1); } }}>{option === 'added' ? '最近收录' : '歌名'}</button>)}
+          </div>
+          <CatalogMore kind="tracks" navigate={navigate} />
+        </div>
+      </header>
+      {error && <div className="catalog-state catalog-error" role="alert"><p>{error}</p><button className="btn" onClick={() => setRetry((v) => v + 1)}>重试</button></div>}
+      {!view && !error && <div className="catalog-state muted" role="status"><span className="spinner spinner-tiny" aria-hidden="true" />正在加载歌曲…</div>}
+      {view && view.items.length > 0 && <div className={data ? undefined : 'all-songs-stale'}>
+        <Tracks key={`${view.page}/${sort}`} tracks={view.items} from={{ picks: { list: '全部歌曲', tracks: view.items } }} devices={devices} showAlbum navigate={navigate} />
+      </div>}
+      {view && view.pages > 1 && (
+        <nav className="catalog-pager" aria-label="全部歌曲分页">
+          <button className="btn" disabled={view.page <= 1} onClick={() => turn(view.page - 1)}><Chevron back />上一页</button>
+          <form key={view.page} className="catalog-jump" onSubmit={(e) => {
+            e.preventDefault();
+            const value = Number(new FormData(e.currentTarget).get('page'));
+            if (Number.isInteger(value) && value >= 1 && value <= view.pages && value !== view.page) turn(value);
+          }}>
+            <input type="number" name="page" aria-label="跳转到页码" inputMode="numeric" min={1} max={view.pages} defaultValue={view.page} required />
+            <span className="num">/ {view.pages}</span>
+            <button className="btn" type="submit">跳转</button>
+          </form>
+          <button className="btn" disabled={view.page >= view.pages} onClick={() => turn(view.page + 1)}>下一页<Chevron /></button>
+        </nav>
+      )}
+    </section>
+  );
+}
 
 function Chevron({ back = false }: { back?: boolean }) {
   return <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d={back ? 'M10 3 5 8l5 5' : 'm6 3 5 5-5 5'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
@@ -625,11 +701,11 @@ function Catalog({ kind, place, devices, navigate }: { kind: CatalogKind; place:
   const sortButton = useRef<HTMLButtonElement>(null);
   const [sortOpen, setSortOpen] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [result, setResult] = useState<{ key: string; data?: CatalogPage<Album | Artist>; error?: string }>();
+  const [result, setResult] = useState<{ key: string; data?: CatalogPage<Album | Artist | Track>; error?: string }>();
   const { data, error } = result?.key === key ? result : {};
   useEffect(() => {
     const controller = new AbortController();
-    api[kind](page, sort, controller.signal).then(
+    (api[kind] as (page: number, sort: CatalogSort, signal: AbortSignal) => Promise<CatalogPage<Album | Artist | Track>>)(page, sort, controller.signal).then(
       (data) => { if (!controller.signal.aborted) setResult({ key, data }); },
       (error: Error) => {
         if (!controller.signal.aborted) setResult({ key, error: error instanceof ApiError && error.status === 404
@@ -656,11 +732,11 @@ function Catalog({ kind, place, devices, navigate }: { kind: CatalogKind; place:
       </div>
       <header className="catalog-head">
         <h1 ref={heading} tabIndex={-1}>全部{title}</h1>
-        {data && <span className="num catalog-count" role="status">{data.total.toLocaleString('zh-CN')} {kind === 'artists' ? '位歌手' : '张专辑'}</span>}
+        {data && <span className="num catalog-count" role="status">{data.total.toLocaleString('zh-CN')} {catalogUnits[kind]}</span>}
       </header>
       <div className="catalog-bar">
         <nav className="catalog-switch" aria-label="曲库目录">
-          {(['artists', 'albums'] as const).map((item) =>
+          {(['artists', 'albums', 'tracks'] as const).map((item) =>
             <CatalogLink key={item} to={{ page: 'library', kind: item }} current={kind === item} navigate={turn}>{catalogNames[item]}</CatalogLink>)}
         </nav>
         <button ref={sortButton} type="button" className="catalog-sort" aria-haspopup="dialog" aria-expanded={sortOpen}
@@ -673,7 +749,7 @@ function Catalog({ kind, place, devices, navigate }: { kind: CatalogKind; place:
       </div>
       {sortOpen && <Sheet title={`${title}排序`} className="catalog-sort-sheet" onClose={closeSort}>
         <ul className="catalog-sort-options">
-          {(kind === 'artists' ? ['tracks', 'name'] as const : ['added', 'tracks', 'name'] as const).map((option) =>
+          {catalogSortsOf(kind).map((option) =>
             <li key={option}><button type="button" aria-pressed={option === sort} onClick={() => {
               closeSort();
               if (option !== sort) navigate({ page: 'library', kind, sort: option });
@@ -689,9 +765,12 @@ function Catalog({ kind, place, devices, navigate }: { kind: CatalogKind; place:
       </div>}
       {!data && !error && <div className="catalog-state muted" role="status"><span className="spinner spinner-tiny" aria-hidden="true" />正在加载{title}…</div>}
       {data?.total === 0 && <p className="catalog-state muted">曲库里还没有{title}。</p>}
-      {data && data.total > 0 && (
+      {data && data.total > 0 && kind === 'tracks' && (
+        <Tracks key={`${key}`} tracks={data.items as Track[]} from={{ picks: { list: '全部歌曲', tracks: data.items as Track[] } }} devices={devices} showAlbum navigate={navigate} />
+      )}
+      {data && data.total > 0 && kind !== 'tracks' && (
         <ul className={`catalog-grid ${kind === 'artists' ? 'catalog-artists' : ''}`} aria-label={title}>
-          {data.items.map((item) => 'id' in item
+          {(data.items as (Album | Artist)[]).map((item) => 'id' in item
             ? <li key={item.id}><Tile a={item} navigate={navigate} /></li>
             : <li key={item.name}><ArtistTile artist={item} navigate={navigate} /></li>)}
         </ul>

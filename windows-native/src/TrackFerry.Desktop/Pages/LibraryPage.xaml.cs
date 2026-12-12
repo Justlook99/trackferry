@@ -87,13 +87,8 @@ public sealed partial class LibraryPage : Page
     private void SyncSubTabButtons(string mode)
     {
         var p = _services.ThemeManager.CurrentPalette;
-        void StyleTab(Button btn, bool active)
-        {
-            btn.Foreground = new SolidColorBrush(active ? p.Ink : p.Ink3);
-            btn.FontWeight = active ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
-            btn.BorderBrush = new SolidColorBrush(active ? p.Stone : Microsoft.UI.Colors.Transparent);
-            btn.BorderThickness = new Thickness(0, 0, 0, 2);
-        }
+        SubTabWell.Background = Segmented.WellBrush(p);
+        void StyleTab(Button btn, bool active) => Segmented.StyleSegment(btn, active, p);
 
         StyleTab(TabWallBtn, mode == "wall");
         StyleTab(TabAllBtn, mode == "tracks");
@@ -108,6 +103,9 @@ public sealed partial class LibraryPage : Page
     {
         _mode = mode;
         SyncSubTabButtons(mode);
+        var listMode = mode is "tracks" or "favorites";
+        LocalFilterBox.Visibility = listMode ? Visibility.Visible : Visibility.Collapsed;
+        PlayAllButton.Visibility = listMode || mode == "wall" ? Visibility.Visible : Visibility.Collapsed;
 
         LoadingRing.IsActive = true;
         LoadingPanel.Visibility = Visibility.Visible;
@@ -128,14 +126,14 @@ public sealed partial class LibraryPage : Page
             {
                 case "wall":
                     PageHeading.Text = "曲库";
-                    PageSubHeading.Text = "悬停唱片墙定格浏览，点击直达专辑；汇总本地与全曲库货架";
+                    PageSubHeading.Text = "";
                     await RenderWallFrontAsync();
                     WallFrontScroll.Visibility = Visibility.Visible;
                     break;
 
                 case "favorites":
                     PageHeading.Text = "我的收藏";
-                    PageSubHeading.Text = "汇总本地收藏与启用曲库的收藏，跨库自动去重";
+                    PageSubHeading.Text = "所有曲库里收藏的歌，同一首只出现一次";
                     var favs = await _services.ActiveRepository.GetFavoriteTracksAsync();
                     TrackTable.BindTracks(favs);
                     TrackTable.Visibility = Visibility.Visible;
@@ -143,35 +141,35 @@ public sealed partial class LibraryPage : Page
 
                 case "albums":
                     PageHeading.Text = "专辑";
-                    PageSubHeading.Text = "高解析母带与无损专辑视图";
+                    PageSubHeading.Text = "";
                     await LoadAlbumsPageAsync(reset: true);
                     AlbumsGridView.Visibility = Visibility.Visible;
                     break;
 
                 case "artists":
                     PageHeading.Text = "歌手";
-                    PageSubHeading.Text = "音乐人与乐团档案";
+                    PageSubHeading.Text = "";
                     await LoadArtistsPageAsync(reset: true);
                     ArtistsGridView.Visibility = Visibility.Visible;
                     break;
 
                 case "playlists":
                     PageHeading.Text = "歌单";
-                    PageSubHeading.Text = "支持跨端共享进度与随机排除";
+                    PageSubHeading.Text = "";
                     PlaylistsGridView.ItemsSource = await _services.ActiveRepository.GetPlaylistsAsync();
                     PlaylistsGridView.Visibility = Visibility.Visible;
                     break;
 
                 case "missing":
                     PageHeading.Text = "缺歌清单";
-                    PageSubHeading.Text = "记录小爱点歌或本机检索未命中的曲目，可一键经 Subsonic 转存到曲库";
+                    PageSubHeading.Text = "小爱点歌或搜索时没找到的歌，可以转存进曲库";
                     await RenderMissingTracksAsync();
                     MissingScrollView.Visibility = Visibility.Visible;
                     break;
 
                 default:
-                    PageHeading.Text = "全部曲库";
-                    PageSubHeading.Text = "点击列头排序 · 支持多选、右键菜单与直接渡往音箱";
+                    PageHeading.Text = "全部歌曲";
+                    PageSubHeading.Text = "点列头排序，右键看更多操作";
                     await BindLibraryTracksAsync();
                     TrackTable.Visibility = Visibility.Visible;
                     break;
@@ -181,6 +179,7 @@ public sealed partial class LibraryPage : Page
         {
             LoadingRing.IsActive = false;
             LoadingPanel.Visibility = Visibility.Collapsed;
+            PageSubHeading.Visibility = string.IsNullOrEmpty(PageSubHeading.Text) ? Visibility.Collapsed : Visibility.Visible;
         }
     }
 
@@ -206,13 +205,15 @@ public sealed partial class LibraryPage : Page
         _wallAllTracks = allTracks;
         _wallFavTracks = favs;
         FeaturedAlbumWall.SetAlbums(albums, shuffle: false);
-        RenderWallRandomPicks();
+        _ = DrawWallRandomPicksAsync();
+        _ = LoadAllSongsAsync(_allSongsPage);
 
         WallFavCountText.Text = favs.Count.ToString();
         WallFavPreviewLeft.Children.Clear();
         WallFavPreviewRight.Children.Clear();
-        var previewTracks = favs.Count > 0 ? favs.Take(6).ToList() : allTracks.Take(6).ToList();
-        for (var i = 0; i < previewTracks.Count; i++)
+        // 预览只显示 6 首；点哪首都把整个收藏（没有收藏时是整页歌曲）放进队列
+        var previewTracks = favs.Count > 0 ? favs : allTracks;
+        for (var i = 0; i < Math.Min(6, previewTracks.Count); i++)
         {
             var card = BuildDesktopTrackCard(previewTracks[i], previewTracks, i, i);
             if (i < 3) WallFavPreviewLeft.Children.Add(card);
@@ -229,9 +230,8 @@ public sealed partial class LibraryPage : Page
             {
                 Width = 156,
                 Height = 156,
-                CornerRadius = new CornerRadius(14),
-                BorderBrush = new SolidColorBrush(p.Line),
-                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Background = new SolidColorBrush(p.Elevated),
                 Child = new Image { Source = BrandAssets.CoverFor(pl.CoverUri, pl.Name, i), Stretch = Stretch.UniformToFill }
             });
             card.Children.Add(new TextBlock { Text = pl.Name, FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(p.Ink), TextTrimming = TextTrimming.CharacterEllipsis });
@@ -258,8 +258,7 @@ public sealed partial class LibraryPage : Page
                 Width = 104,
                 Height = 104,
                 CornerRadius = new CornerRadius(52),
-                BorderBrush = new SolidColorBrush(p.Line),
-                BorderThickness = new Thickness(1),
+                Background = new SolidColorBrush(p.Elevated),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Child = new Image { Source = BrandAssets.CoverFor(art.AvatarUri, art.Name, i + 2), Stretch = Stretch.UniformToFill }
             });
@@ -277,13 +276,38 @@ public sealed partial class LibraryPage : Page
         }
     }
 
+    private int _picksRequest;
+
+    /// <summary>
+    /// 从整个曲库抽 6 首：先问服务端（和网页、安卓同一套抽法），连不上才从本机已同步的歌里抽。
+    /// 本机预览只有最新收录的几十首，只在离线时兜底。
+    /// </summary>
+    private async Task DrawWallRandomPicksAsync()
+    {
+        var request = ++_picksRequest;
+        IReadOnlyList<TrackItem>? drawn = null;
+        if (_services.ActiveRepository is CoreMusicRepository core)
+        {
+            try { var shelf = await core.GetLibraryShelfAsync(); drawn = shelf?.Picks; OnShelfDrawn(shelf); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { TrackFerry.CoreBridge.Diagnostics.DiagLog.W("曲库", $"随手翻到的取不到：{ex.Message}"); }
+        }
+        if (request != _picksRequest) return;
+        // 显示 6 首，播放时整组（服务端给的 12 首）都进队列，和网页一致
+        _wallRandomPicks = drawn is { Count: > 0 }
+            ? drawn.ToList()
+            : _wallAllTracks.OrderBy(_ => Random.Shared.Next()).Take(12).ToList();
+        RenderWallRandomPicks();
+    }
+
+    /// <summary>曲库页的倾斜墙沿用本机专辑，这里不用服务端抽的那批。</summary>
+    private static void OnShelfDrawn((IReadOnlyList<TrackItem> Picks, IReadOnlyList<AlbumItem> Wall)? shelf) { }
+
     private void RenderWallRandomPicks()
     {
-        _wallRandomPicks = _wallAllTracks.OrderBy(_ => Random.Shared.Next()).Take(6).ToList();
         WallRandomPicksLeft.Children.Clear();
         WallRandomPicksRight.Children.Clear();
 
-        for (var i = 0; i < _wallRandomPicks.Count; i++)
+        for (var i = 0; i < Math.Min(6, _wallRandomPicks.Count); i++)
         {
             var card = BuildDesktopTrackCard(_wallRandomPicks[i], _wallRandomPicks, i, i + 3);
             if (i < 3) WallRandomPicksLeft.Children.Add(card);
@@ -303,9 +327,8 @@ public sealed partial class LibraryPage : Page
         {
             Width = 46,
             Height = 46,
-            CornerRadius = new CornerRadius(10),
-            BorderBrush = new SolidColorBrush(p.Line),
-            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Background = new SolidColorBrush(p.Bg),
             Child = new Image { Source = BrandAssets.CoverFor(t.CoverUri, t.AlbumTitle ?? t.Title, coverSeed), Stretch = Stretch.UniformToFill }
         });
 
@@ -321,27 +344,255 @@ public sealed partial class LibraryPage : Page
         Grid.SetColumn(rightMeta, 2);
         grid.Children.Add(rightMeta);
 
+        // 不画 1px 描边：半透明细线压在圆角上会出锯齿，靠底色区分卡片，悬停时加深一层
+        var hover = new SolidColorBrush(global::Windows.UI.Color.FromArgb(p.IsDark ? (byte)22 : (byte)12, p.Ink.R, p.Ink.G, p.Ink.B));
         var card = new Border
         {
-            CornerRadius = new CornerRadius(13),
+            CornerRadius = new CornerRadius(12),
             Background = new SolidColorBrush(p.Elevated),
-            BorderBrush = new SolidColorBrush(p.Line),
-            BorderThickness = new Thickness(1),
             Child = grid
         };
-        card.PointerEntered += (_, _) => card.BorderBrush = new SolidColorBrush(p.Stone);
-        card.PointerExited += (_, _) => card.BorderBrush = new SolidColorBrush(p.Line);
+        card.PointerEntered += (_, _) => grid.Background = hover;
+        card.PointerExited += (_, _) => grid.Background = null;
         card.Tapped += async (_, _) => await _services.PlaybackStore.PlayQueueAsync(list, idx);
         return card;
+    }
+
+    // ---------- 全部歌曲（曲库最下方）：服务端排序分页，一页 50 首 ----------
+
+    private string _allSongsSort = "added";
+    private int _allSongsPage = 1;
+    private int _allSongsPages = 1;
+    private int _allSongsRequest;
+    private IReadOnlyList<TrackItem> _allSongsItems = Array.Empty<TrackItem>();
+
+    private async Task LoadAllSongsAsync(int page, bool scrollToTop = false)
+    {
+        if (_services.ActiveRepository is not CoreMusicRepository core)
+        {
+            AllSongsSection.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var request = ++_allSongsRequest;
+        AllSongsSection.Visibility = Visibility.Visible;
+        SyncAllSongsSort();
+        if (_allSongsItems.Count == 0) ShowAllSongsState("正在加载歌曲…", retry: false);
+        else AllSongsList.Opacity = 0.55;
+
+        CoreMusicRepository.TrackCatalogPage result;
+        try
+        {
+            result = await core.GetAllTracksPageAsync(page, _allSongsSort);
+        }
+        catch
+        {
+            if (request != _allSongsRequest) return;
+            AllSongsList.Opacity = 1;
+            ShowAllSongsState("没取到歌曲列表，检查一下和服务器的连接。", retry: true);
+            return;
+        }
+        if (request != _allSongsRequest) return;
+
+        AllSongsList.Opacity = 1;
+        _allSongsPage = result.Page;
+        _allSongsPages = result.Pages;
+        _allSongsItems = result.Items;
+        if (result.Total == 0 || result.Items.Count == 0)
+        {
+            AllSongsSection.Visibility = Visibility.Collapsed;
+            return;
+        }
+        AllSongsState.Visibility = Visibility.Collapsed;
+        AllSongsCountText.Text = $"{result.Total:N0} 首";
+        RenderAllSongsRows();
+
+        AllSongsPager.Visibility = result.Pages > 1 ? Visibility.Visible : Visibility.Collapsed;
+        AllSongsPrevBtn.IsEnabled = result.Page > 1;
+        AllSongsNextBtn.IsEnabled = result.Page < result.Pages;
+        AllSongsJumpBox.Text = result.Page.ToString();
+        AllSongsPagesText.Text = $"/ {result.Pages:N0}";
+
+        if (scrollToTop && WallFrontScroll.Content is UIElement content)
+        {
+            var y = AllSongsSection.TransformToVisual(content).TransformPoint(new global::Windows.Foundation.Point(0, 0)).Y;
+            WallFrontScroll.ChangeView(null, Math.Max(0, y - 8), null);
+        }
+    }
+
+    private void ShowAllSongsState(string text, bool retry)
+    {
+        AllSongsState.Visibility = Visibility.Visible;
+        AllSongsStateText.Text = text;
+        AllSongsRetryBtn.Visibility = retry ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SyncAllSongsSort()
+    {
+        var p = _services.ThemeManager.CurrentPalette;
+        AllSongsSortWell.Background = Segmented.WellBrush(p);
+        Segmented.StyleSegment(AllSongsSortAddedBtn, _allSongsSort != "name", p, 12.5);
+        Segmented.StyleSegment(AllSongsSortNameBtn, _allSongsSort == "name", p, 12.5);
+        AllSongsSortAddedBtn.Padding = AllSongsSortNameBtn.Padding = new Thickness(12, 4, 12, 4);
+        AllSongsSortAddedBtn.MinHeight = AllSongsSortNameBtn.MinHeight = 28;
+    }
+
+    /// <summary>紧凑行：序号、封面、歌名歌手、专辑、时长；只有这一页 50 行，不需要虚拟化。</summary>
+    private void RenderAllSongsRows()
+    {
+        var p = _services.ThemeManager.CurrentPalette;
+        var hover = new SolidColorBrush(global::Windows.UI.Color.FromArgb(p.IsDark ? (byte)22 : (byte)12, p.Ink.R, p.Ink.G, p.Ink.B));
+        var list = _allSongsItems;
+        var first = (_allSongsPage - 1) * 50;
+        AllSongsList.Children.Clear();
+        // 序号列按本页最大的号有几位来定宽：第 1 页不会左边空一大块，几万首时也放得下
+        var digits = (first + Math.Max(1, list.Count)).ToString().Length;
+        var indexWidth = 8 * digits + 4;
+        for (var i = 0; i < list.Count; i++)
+        {
+            var t = list[i];
+            var idx = i;
+            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(6, 6, 12, 6), CornerRadius = new CornerRadius(8), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(indexWidth) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+
+            row.Children.Add(new TextBlock { Text = (first + i + 1).ToString(), FontSize = 12, Foreground = new SolidColorBrush(p.Ink3), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center });
+
+            var cover = new Border
+            {
+                Width = 38,
+                Height = 38,
+                CornerRadius = new CornerRadius(6),
+                Background = new SolidColorBrush(p.Elevated),
+                Child = new Image { Source = BrandAssets.CoverFor(t.CoverUri, t.AlbumTitle ?? t.Title, first + i), Stretch = Stretch.UniformToFill }
+            };
+            Grid.SetColumn(cover, 1);
+            row.Children.Add(cover);
+
+            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+            info.Children.Add(new TextBlock { Text = t.Title, FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(p.Ink), TextTrimming = TextTrimming.CharacterEllipsis });
+            info.Children.Add(new TextBlock { Text = t.ArtistName, FontSize = 12, Foreground = new SolidColorBrush(p.Ink2), TextTrimming = TextTrimming.CharacterEllipsis });
+            Grid.SetColumn(info, 2);
+            row.Children.Add(info);
+
+            var album = new TextBlock { Text = t.AlbumTitle ?? "", FontSize = 12, Foreground = new SolidColorBrush(p.Ink2), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(album, 3);
+            row.Children.Add(album);
+
+            var dur = new TextBlock { Text = TrackItem.FormatTime(t.Duration), FontSize = 12, Foreground = new SolidColorBrush(p.Ink3), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(dur, 4);
+            row.Children.Add(dur);
+
+            row.PointerEntered += (_, _) => row.Background = hover;
+            row.PointerExited += (_, _) => row.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            row.Tapped += async (_, _) => await _services.PlaybackStore.PlayQueueAsync(list, idx);
+            AllSongsList.Children.Add(row);
+        }
+    }
+
+    private async void OnAllSongsSortClick(object sender, RoutedEventArgs e)
+    {
+        var sort = sender is FrameworkElement { Tag: string tag } && tag == "name" ? "name" : "added";
+        if (sort == _allSongsSort) return;
+        _allSongsSort = sort;
+        await LoadAllSongsAsync(1);
+    }
+
+    private async void OnAllSongsPrevClick(object sender, RoutedEventArgs e) => await LoadAllSongsAsync(_allSongsPage - 1, scrollToTop: true);
+    private async void OnAllSongsNextClick(object sender, RoutedEventArgs e) => await LoadAllSongsAsync(_allSongsPage + 1, scrollToTop: true);
+    private async void OnAllSongsRetryClick(object sender, RoutedEventArgs e) => await LoadAllSongsAsync(_allSongsPage);
+    private async void OnAllSongsJumpClick(object sender, RoutedEventArgs e) => await JumpAllSongsAsync();
+
+    private async void OnAllSongsJumpKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key != global::Windows.System.VirtualKey.Enter) return;
+        e.Handled = true;
+        await JumpAllSongsAsync();
+    }
+
+    private async Task JumpAllSongsAsync()
+    {
+        if (!int.TryParse(AllSongsJumpBox.Text.Trim(), out var page) || page < 1 || page > _allSongsPages)
+        {
+            AllSongsJumpBox.Text = _allSongsPage.ToString();
+            return;
+        }
+        if (page != _allSongsPage) await LoadAllSongsAsync(page, scrollToTop: true);
+    }
+
+    private async void OnAllSongsPlayClick(object sender, RoutedEventArgs e)
+    {
+        if (_allSongsItems.Count > 0) await _services.PlaybackStore.PlayQueueAsync(_allSongsItems, 0);
     }
 
     private void OnWallRedrawClick(object sender, RoutedEventArgs e)
     {
         FeaturedAlbumWall.SetAlbums(_wallAlbums, shuffle: true);
-        RenderWallRandomPicks();
+        _ = DrawWallRandomPicksAsync();
     }
 
-    private void OnWallRedrawPicksClick(object sender, RoutedEventArgs e) => RenderWallRandomPicks();
+    private void OnPlaylistsRailStep(object sender, RoutedEventArgs e) => StepRail(WallPlaylistsScroll, sender);
+    private void OnArtistsRailStep(object sender, RoutedEventArgs e) => StepRail(WallArtistsScroll, sender);
+
+    /// <summary>横向货架不显示滚动条，用标题行的左右按钮一次翻大半屏；触控板横滑照常可用。</summary>
+    private static void StepRail(ScrollViewer rail, object sender)
+    {
+        var dir = sender is FrameworkElement { Tag: string t } && t == "-1" ? -1 : 1;
+        var target = Math.Clamp(rail.HorizontalOffset + dir * Math.Max(160, rail.ViewportWidth * 0.8), 0, rail.ScrollableWidth);
+        rail.ChangeView(target, null, null);
+    }
+
+    // ---------- 专辑 / 歌手 / 歌单网格：按宽度自适应列数，铺满整行 ----------
+
+    private void OnTileGridSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is GridView gv) ApplyTileSize(gv);
+    }
+
+    private static (int ItemWidth, int ItemHeight, int Art) TileMetrics(GridView gv, double width)
+    {
+        var round = gv.Name == "ArtistsGridView";
+        var avail = Math.Max(0, width - gv.Padding.Right - 1);
+        var minTile = round ? 150 : 176;
+        var cols = Math.Max(2, (int)(avail / minTile));
+        var itemW = (int)Math.Floor(avail / cols);
+        // 封面边长取整，避免小数像素让圆角发虚
+        var art = round ? Math.Min(itemW - 16 - 24, 150) : itemW - 16;
+        var itemH = round ? art + 8 + 8 + 22 + 14 : art + 8 + 6 + 21 + 6 + 17 + 12;
+        return (itemW, itemH, Math.Max(40, art));
+    }
+
+    private static void ApplyTileSize(GridView gv)
+    {
+        if (gv.ActualWidth < 100 || gv.ItemsPanelRoot is not ItemsWrapGrid wrap) return;
+        var (w, h, art) = TileMetrics(gv, gv.ActualWidth);
+        if ((int)wrap.ItemWidth == w && (int)wrap.ItemHeight == h) return;
+        wrap.ItemWidth = w;
+        wrap.ItemHeight = h;
+        foreach (var child in wrap.Children)
+        {
+            if (child is SelectorItem { ContentTemplateRoot: DependencyObject root }) SizeTileArt(gv, root, art);
+        }
+    }
+
+    private static void SizeTileArt(GridView gv, DependencyObject root, int art)
+    {
+        if (FindDescendant<Border>(root, "TileArt") is not { } b) return;
+        b.Width = art;
+        b.Height = art;
+        if (gv.Name == "ArtistsGridView") b.CornerRadius = new CornerRadius(art / 2.0);
+    }
+
+    private static void SizeTileArt(GridView gv, ContainerContentChangingEventArgs args)
+    {
+        if (args.ItemContainer?.ContentTemplateRoot is not DependencyObject root) return;
+        if (gv.ItemsPanelRoot is ItemsWrapGrid wrap && double.IsNaN(wrap.ItemWidth)) ApplyTileSize(gv);
+        SizeTileArt(gv, root, TileMetrics(gv, gv.ActualWidth).Art);
+    }
+
+    private void OnWallRedrawPicksClick(object sender, RoutedEventArgs e) => _ = DrawWallRandomPicksAsync();
 
     private async void OnWallPlayRandomPicksClick(object sender, RoutedEventArgs e)
     {
@@ -462,6 +713,7 @@ public sealed partial class LibraryPage : Page
         if (args.InRecycleQueue || args.Item is not AlbumItem album) return;
         if (_mode == "albums" && _albumCursor is not null && args.ItemIndex >= _pagedAlbums.Count - 12)
             _ = LoadAlbumsPageAsync(reset: false);
+        SizeTileArt(sender as GridView ?? AlbumsGridView, args);
         if (args.ItemContainer?.ContentTemplateRoot is DependencyObject root)
         {
             var img = FindDescendant<Image>(root, "LibAlbumCover");
@@ -474,6 +726,7 @@ public sealed partial class LibraryPage : Page
         if (args.InRecycleQueue || args.Item is not ArtistItem artist) return;
         if (_mode == "artists" && _artistCursor is not null && args.ItemIndex >= _pagedArtists.Count - 12)
             _ = LoadArtistsPageAsync(reset: false);
+        SizeTileArt(sender as GridView ?? AlbumsGridView, args);
         if (args.ItemContainer?.ContentTemplateRoot is DependencyObject root)
         {
             var img = FindDescendant<Image>(root, "LibArtistAvatar");
@@ -542,6 +795,7 @@ public sealed partial class LibraryPage : Page
     private void OnPlaylistGridContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         if (args.InRecycleQueue || args.Item is not PlaylistItem pl) return;
+        SizeTileArt(sender as GridView ?? AlbumsGridView, args);
         if (args.ItemContainer?.ContentTemplateRoot is DependencyObject root)
         {
             var img = FindDescendant<Image>(root, "LibPlaylistCover");

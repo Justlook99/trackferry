@@ -12,6 +12,8 @@ public partial class App : Application
 
     public App()
     {
+        TrackFerry.CoreBridge.Diagnostics.DiagLog.Init(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TrackFerry", "diag"));
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             WriteCrashLog("AppDomain.UnhandledException", e.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, e) =>
@@ -128,6 +130,7 @@ public partial class App : Application
         try
         {
             var path = Path.Combine(AppContext.BaseDirectory, "startup.log");
+            TrackFerry.CoreBridge.Diagnostics.DiagLog.Crash(stage, ex);
             var msg = $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss}] [{stage}] {ex}\n\n";
             File.AppendAllText(path, msg);
         }

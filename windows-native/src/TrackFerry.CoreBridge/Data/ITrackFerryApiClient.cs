@@ -27,7 +27,7 @@ public interface ITrackFerryApiClient : IDisposable
     Task<ApiActionResult> UpdateSpeakerOptionsAsync(string deviceId, string hushMode, bool losslessToMp3, CancellationToken ct = default);
     Task<ApiActionResult> UpdateSpeakerCoverAudioIdAsync(string deviceId, string coverAudioId, CancellationToken ct = default);
     Task<ApiActionResult> TestSpeakerTakeoverAsync(string deviceId, CancellationToken ct = default);
-    Task<ApiActionResult> SendSpeakerControlAsync(string deviceId, string action, int? volume = null, CancellationToken ct = default);
+    Task<ApiActionResult> SendSpeakerControlAsync(string deviceId, string action, int? volume = null, CancellationToken ct = default, long? positionMs = null);
     Task<ApiActionResult> PlayTrackOnSpeakerAsync(string deviceId, TrackItem track, CancellationToken ct = default);
 
     // 3. 音乐闹钟
@@ -52,6 +52,10 @@ public interface ITrackFerryApiClient : IDisposable
     Task<ApiActionResult> PreviewAiVoiceAsync(AiModeConfig draft, string text, string deviceId, string? speechApiKey = null, CancellationToken ct = default);
     Task<(bool Ok, string Message, byte[]? AudioBytes, string? ContentType)> PreviewAiVoiceWithAudioAsync(AiModeConfig draft, string text, string deviceId, string? speechApiKey = null, CancellationToken ct = default);
     Task<RemotePlaybackSnapshotModel?> GetRemotePlaybackSnapshotAsync(OutputTargetKind targetKind, string targetId, CancellationToken ct = default);
+
+    /// <summary>让音箱跳到它队列里的某一首（对齐 Web：POST /api/devices/{id}/queue action=play）。</summary>
+    Task<ApiActionResult> JumpSpeakerQueueAsync(string deviceId, RemoteQueuePick pick, CancellationToken ct = default)
+        => Task.FromResult(new ApiActionResult(false, "这里不支持"));
 
     // 5. 实时流转与点歌记录
     Task<IReadOnlyList<CommandFlowRecord>> GetRecentFlowsAsync(CancellationToken ct = default);

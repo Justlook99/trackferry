@@ -870,9 +870,14 @@ internal fun NeteasePlaylistDetailScreen(
                         val artist = e.optString("artist")
                         val album = e.optString("album")
                         val ref = e.optString("ref").ifBlank { "ne-$i" }
-                        val durMs = e.optLong("duration_ms", 180_000L).coerceAtLeast(1_000L)
                         val trackObj = e.optJSONObject("track")
                         val onlineObj = e.optJSONObject("online")
+                        // 曲库歌的时长在 track 里，条目本身常不带；都没有就留空，不显示假的 3:00
+                        val knownDurMs = e.optLong("duration_ms", 0L).takeIf { it > 0L }
+                            ?: trackObj?.optLong("duration_ms", 0L)?.takeIf { it > 0L }
+                            ?: onlineObj?.optLong("duration_ms", 0L)?.takeIf { it > 0L }
+                            ?: 0L
+                        val durMs = knownDurMs.takeIf { it > 0L } ?: 180_000L
                         val srcRaw = e.optString("source").ifBlank { onlineObj?.optString("source").orEmpty() }
                         val srcLabel = if (srcRaw.isNotBlank()) ClientApiService.sourcePlatformLabel(srcRaw) else null
                         val onlineKey = e.optString("key")
@@ -923,7 +928,7 @@ internal fun NeteasePlaylistDetailScreen(
                                 title = title,
                                 artist = artist,
                                 album = album,
-                                durationMs = durMs,
+                                durationMs = knownDurMs,
                                 state = state,
                                 sourcePlatform = srcLabel,
                                 why = e.optString("why").ifBlank { null },

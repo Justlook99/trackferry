@@ -20,8 +20,6 @@ public sealed partial class SettingsPage : Page
 {
     private readonly AppServices _services = AppServices.Instance;
     private readonly SettingsViewModel _vm = new();
-    private readonly Slider[] _eqSliders = new Slider[EqPresets.BandCount];
-    private readonly TextBlock[] _eqValueLabels = new TextBlock[EqPresets.BandCount];
     private readonly List<LibrarySourceItem> _orderedLibSources = new();
     private readonly List<AcquirePlaceItem> _acquirePlaces = new();
     private readonly List<LogEntryItem> _logEntries = new();
@@ -39,7 +37,6 @@ public sealed partial class SettingsPage : Page
     {
         InitializeComponent();
         LoadBrandIcons();
-        BuildEqSliderGrid();
         BindInitialState();
         Loaded += async (_, _) =>
         {
@@ -92,18 +89,9 @@ public sealed partial class SettingsPage : Page
 
     private void SyncEqControlsFromShared()
     {
-        _vm.SyncEqFromShared();
-        _isInitializing = true;
-        try
-        {
-            EqEnabledSwitch.IsOn = _vm.EqEnabled;
-            for (var i = 0; i < EqPresets.BandCount; i++)
-            {
-                if (_eqSliders[i] is not null) _eqSliders[i].Value = _vm.EqBandGains[i];
-                if (_eqValueLabels[i] is not null) _eqValueLabels[i].Text = $"{_vm.EqBandGains[i]:+0;-0;0} dB";
-            }
-        }
-        finally { _isInitializing = false; }
+        var eq = _services.Eq;
+        EqSummaryText.Text = !eq.Enabled ? "已关闭"
+            : EqPresets.FindById(eq.PresetId)?.Name ?? "自定义";
     }
 
     private void OnExternalThemeChanged(object? sender, ThemePreset preset)
@@ -128,51 +116,6 @@ public sealed partial class SettingsPage : Page
         QrWxImage.Source = BrandAssets.QrWX();
     }
 
-    private void BuildEqSliderGrid()
-    {
-        EqSlidersGrid.ColumnDefinitions.Clear();
-        EqSlidersGrid.Children.Clear();
-
-        for (var i = 0; i < EqPresets.BandCount; i++)
-        {
-            EqSlidersGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            var bandIndex = i;
-            var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Spacing = 4 };
-            var valLabel = new TextBlock { Text = "0", FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center };
-            var slider = new Slider
-            {
-                Orientation = Orientation.Vertical,
-                Height = 122,
-                Minimum = EqPresets.MinGainDb,
-                Maximum = EqPresets.MaxGainDb,
-                StepFrequency = 0.5,
-                Value = 0,
-                Foreground = (Brush)Application.Current.Resources["TfStoneBrush"],
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-            slider.ValueChanged += (_, e) =>
-            {
-                if (_isInitializing) return;
-                var db = (float)e.NewValue;
-                valLabel.Text = $"{db:+0.#;-0.#;0}";
-                _vm.SetEqBandGain(bandIndex, db);
-                RenderEqCurve();
-            };
-
-            var freqLabel = new TextBlock { Text = EqPresets.FrequencyLabels[i], FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center };
-
-            _eqSliders[i] = slider;
-            _eqValueLabels[i] = valLabel;
-
-            stack.Children.Add(valLabel);
-            stack.Children.Add(slider);
-            stack.Children.Add(freqLabel);
-            Grid.SetColumn(stack, i);
-            EqSlidersGrid.Children.Add(stack);
-        }
-    }
-
     private void BindInitialState()
     {
         _isInitializing = true;
@@ -180,7 +123,9 @@ public sealed partial class SettingsPage : Page
         {
             SyncThemeControlsFromManager();
             WaterStageSwitch.IsOn = _services.WaterStageEnabled;
-            MinimizeToTraySwitch.IsOn = _services.MinimizeToTrayOnClose;
+            CloseActionCombo.SelectedIndex = _services.CloseAction switch { "tray" => 1, "exit" => 2, _ => 0 };
+            GlobalHotkeysCombo.SelectedIndex = _services.GlobalHotkeysEnabled ? 0 : 1;
+            RenderShortcutTable();
 
             AudioDeviceCombo.ItemsSource = _vm.AudioDevices;
             AudioDeviceCombo.SelectedItem = _vm.SelectedDevice;
@@ -196,12 +141,7 @@ public sealed partial class SettingsPage : Page
             CrossfadeSlider.Value = _vm.CrossfadeMs;
             CrossfadeLabel.Text = _vm.CrossfadeMs <= 0 ? "切歌淡化：关闭" : $"切歌淡化：{_vm.CrossfadeMs} ms";
 
-            EqPresetCombo.ItemsSource = EqPresets.BuiltIn;
-            EqEnabledSwitch.IsOn = _vm.EqEnabled;
-            var presetIdx = EqPresets.BuiltIn.ToList().FindIndex(p => p.Id == _vm.SelectedEqPresetId);
-            EqPresetCombo.SelectedIndex = presetIdx >= 0 ? presetIdx : 0;
-            EqSummaryText.Text = _vm.EqEnabled ? EqPresets.BuiltIn[EqPresetCombo.SelectedIndex].Name : "已关闭";
-            SyncEqSlidersFromBands(_vm.EqBandGains);
+            SyncEqControlsFromShared();
 
             if (_services.DesktopLyricsWindow is { } lyr)
             {
@@ -638,7 +578,9 @@ public sealed partial class SettingsPage : Page
 
             // 8. 音箱取歌地址
             PublicBaseUrlBox.Text = snap.PublicBaseUrl;
-            AddressSummaryText.Text = string.IsNullOrWhiteSpace(snap.PublicBaseUrl) ? "自动检测" : snap.PublicBaseUrl;
+            AddressSummaryText.Text = string.IsNullOrWhiteSpace(snap.PublicBaseUrl)
+                ? "还没有设置"
+                : snap.PublicUrlFrom == "config" ? $"{snap.PublicBaseUrl}（安装时的地址）" : snap.PublicBaseUrl;
 
             // 9. 听歌识别
             if (snap.Listening is { } ls)
@@ -1809,87 +1751,8 @@ public sealed partial class SettingsPage : Page
         OnAudioOutputChanged(sender, new RoutedEventArgs());
     }
 
-    private void SyncEqSlidersFromBands(float[] bands)
-    {
-        for (var i = 0; i < Math.Min(bands.Length, EqPresets.BandCount); i++)
-        {
-            _eqSliders[i].Value = bands[i];
-            _eqValueLabels[i].Text = $"{bands[i]:+0.#;-0.#;0}";
-        }
-        RenderEqCurve();
-    }
-
-    private void OnEqCurveSizeChanged(object sender, SizeChangedEventArgs e) => RenderEqCurve();
-
-    private void OnResetEqClick(object sender, RoutedEventArgs e)
-    {
-        var flat = new float[EqPresets.BandCount];
-        _isInitializing = true;
-        for (var i = 0; i < EqPresets.BandCount; i++) _vm.SetEqBandGain(i, 0f);
-        EqPresetCombo.SelectedIndex = 0;
-        SyncEqSlidersFromBands(flat);
-        _isInitializing = false;
-        EqSummaryText.Text = "原声";
-        NotifyFeedback("均衡器已归零");
-    }
-
-    private void RenderEqCurve()
-    {
-        if (EqCurveCanvas is null || EqCurveCanvas.ActualWidth < 20 || EqCurveCanvas.ActualHeight < 10) return;
-        EqCurveCanvas.Children.Clear();
-        var w = EqCurveCanvas.ActualWidth;
-        var h = EqCurveCanvas.ActualHeight;
-        var palette = _services.ThemeManager.CurrentPalette;
-        var stroke = new SolidColorBrush(palette.Stone);
-
-        var poly = new Microsoft.UI.Xaml.Shapes.Polyline { Stroke = stroke, StrokeThickness = 2.2, StrokeLineJoin = PenLineJoin.Round };
-        var fillPoly = new Microsoft.UI.Xaml.Shapes.Polygon
-        {
-            Fill = new SolidColorBrush(global::Windows.UI.Color.FromArgb(42, palette.Stone.R, palette.Stone.G, palette.Stone.B))
-        };
-        fillPoly.Points.Add(new global::Windows.Foundation.Point(0, h / 2.0));
-
-        for (var i = 0; i < EqPresets.BandCount; i++)
-        {
-            var x = i / (double)(EqPresets.BandCount - 1) * w;
-            var db = _eqSliders[i]?.Value ?? 0;
-            var norm = (db - EqPresets.MinGainDb) / (EqPresets.MaxGainDb - EqPresets.MinGainDb);
-            var y = (1.0 - Math.Clamp(norm, 0, 1)) * h;
-            var pt = new global::Windows.Foundation.Point(x, y);
-            poly.Points.Add(pt);
-            fillPoly.Points.Add(pt);
-
-            var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 6, Height = 6, Fill = stroke };
-            Canvas.SetLeft(dot, x - 3);
-            Canvas.SetTop(dot, y - 3);
-            EqCurveCanvas.Children.Add(dot);
-        }
-
-        fillPoly.Points.Add(new global::Windows.Foundation.Point(w, h / 2.0));
-        EqCurveCanvas.Children.Insert(0, fillPoly);
-        EqCurveCanvas.Children.Insert(1, poly);
-    }
-
-    private void OnEqEnabledToggled(object sender, RoutedEventArgs e)
-    {
-        if (_isInitializing) return;
-        _vm.EqEnabled = EqEnabledSwitch.IsOn;
-        _vm.PushEqToEngine();
-        EqSummaryText.Text = _vm.EqEnabled && EqPresetCombo.SelectedIndex >= 0
-            ? EqPresets.BuiltIn[EqPresetCombo.SelectedIndex].Name
-            : "已关闭";
-    }
-
-    private void OnEqPresetChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_isInitializing || EqPresetCombo.SelectedIndex < 0 || EqPresetCombo.SelectedIndex >= EqPresets.BuiltIn.Count) return;
-        var preset = EqPresets.BuiltIn[EqPresetCombo.SelectedIndex];
-        _vm.SelectEqPreset(preset.Id);
-        EqSummaryText.Text = preset.Name;
-        _isInitializing = true;
-        SyncEqSlidersFromBands(_vm.EqBandGains);
-        _isInitializing = false;
-    }
+    private void OnOpenEqualizerClick(object sender, RoutedEventArgs e) =>
+        _services.MainWindow?.OpenEqualizerPanel();
 
     private void OnToggleDesktopLyricsClick(object sender, RoutedEventArgs e)
     {
@@ -2410,10 +2273,81 @@ public sealed partial class SettingsPage : Page
         _services.SetWaterStageEnabled(WaterStageSwitch.IsOn);
     }
 
-    private void OnMinimizeToTrayToggled(object sender, RoutedEventArgs e)
+    private void OnCloseActionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_isInitializing) return;
-        _services.MinimizeToTrayOnClose = MinimizeToTraySwitch.IsOn;
+        if (CloseActionCombo.SelectedItem is ComboBoxItem { Tag: string tag }) _services.CloseAction = tag;
+    }
+
+    private void OnGlobalHotkeysChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isInitializing) return;
+        _services.GlobalHotkeysEnabled = GlobalHotkeysCombo.SelectedIndex == 0;
+        RenderShortcutTable();
+    }
+
+    /// <summary>快捷键一览：窗口里能用的、全局能用的；被别的程序占掉的单独标出来。</summary>
+    private void RenderShortcutTable()
+    {
+        var p = _services.ThemeManager.CurrentPalette;
+        var global = _services.GlobalHotkeysEnabled;
+        var rows = new (string Keys, string What)[]
+        {
+            ("空格", "播放 / 暂停"),
+            ("Ctrl+← / →", "上一首 / 下一首"),
+            ("Ctrl+↑ / ↓", "音量加 / 减"),
+            ("Ctrl+M", "静音"),
+            ("Ctrl+F", "搜索"),
+            ("Ctrl+L", "全屏歌词"),
+            ("Ctrl+Q", "播放队列"),
+            ("Ctrl+D", "桌面歌词"),
+            ("F11", "全屏"),
+        };
+        var globals = new (string Keys, string What)[]
+        {
+            ("Ctrl+Alt+空格", "播放 / 暂停"),
+            ("Ctrl+Alt+← / →", "上一首 / 下一首"),
+            ("Ctrl+Alt+↑ / ↓", "音量加 / 减"),
+            ("Ctrl+Alt+L", "桌面歌词"),
+            ("Ctrl+Alt+Shift+L", "锁定 / 解锁桌面歌词"),
+        };
+        ShortcutTable.Children.Clear();
+        ShortcutTable.ColumnDefinitions.Clear();
+        ShortcutTable.RowDefinitions.Clear();
+        for (var c = 0; c < 2; c++)
+            ShortcutTable.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        void Column(int col, string head, (string Keys, string What)[] list, bool dim)
+        {
+            var panel = new StackPanel { Spacing = 6, Opacity = dim ? 0.45 : 1 };
+            panel.Children.Add(new TextBlock { Text = head, FontSize = 11.5, Foreground = new SolidColorBrush(p.Ink3) });
+            foreach (var (keys, what) in list)
+            {
+                var row = new Grid { ColumnSpacing = 12 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.Children.Add(new TextBlock { Text = what, FontSize = 12.5, Foreground = new SolidColorBrush(p.Ink2), VerticalAlignment = VerticalAlignment.Center });
+                var key = new Border
+                {
+                    CornerRadius = new CornerRadius(5),
+                    Padding = new Thickness(7, 2, 7, 3),
+                    Background = new SolidColorBrush(p.Bg),
+                    BorderBrush = new SolidColorBrush(p.Line),
+                    BorderThickness = new Thickness(1),
+                    Child = new TextBlock { Text = keys, FontSize = 11.5, FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI"), Foreground = new SolidColorBrush(p.Ink) }
+                };
+                Grid.SetColumn(key, 1);
+                row.Children.Add(key);
+                panel.Children.Add(row);
+            }
+            Grid.SetColumn(panel, col);
+            ShortcutTable.Children.Add(panel);
+        }
+        Column(0, "窗口里", rows, false);
+        Column(1, global ? "全局（在其他程序里也能用）" : "全局（已关闭）", globals, !global);
+        var conflicts = global ? _services.Hotkeys?.Conflicts : null;
+        HotkeyConflictText.Visibility = conflicts is { Count: > 0 } ? Visibility.Visible : Visibility.Collapsed;
+        if (conflicts is { Count: > 0 })
+            HotkeyConflictText.Text = $"{string.Join("、", conflicts)} 被别的程序占用了，这几个全局快捷键不起作用；关掉占用的程序后重启 TrackFerry 即可。";
     }
 
     private async void OnHaEnabledToggled(object sender, RoutedEventArgs e)
@@ -2765,6 +2699,19 @@ public sealed partial class SettingsPage : Page
             (string.IsNullOrWhiteSpace(x.AttrsSummary) ? "" : $"  [{x.AttrsSummary}]")));
         CopyToClipboard(string.IsNullOrEmpty(text) ? RuntimeLogsText.Text : text);
         NotifyFeedback("已复制运行日志到剪贴板");
+    }
+
+    private void OnOpenLocalDiagClick(object sender, RoutedEventArgs e)
+        => _services.MainWindow?.NavigateToSection("console", "diagnostics");
+
+    private async void OnExportLocalDiagClick(object sender, RoutedEventArgs e)
+    {
+        var saved = await SaveTextFileAsync($"trackferry-诊断-{DateTime.Now:yyyyMMdd-HHmm}.txt", ".txt", DiagnosticsPage.BuildExport(_services));
+        if (saved is not null)
+        {
+            LocalDiagSummaryText.Text = $"已导出到 {saved}";
+            NotifyFeedback($"诊断日志已保存：{saved}");
+        }
     }
 
     private async void OnDownloadDiagClick(object sender, RoutedEventArgs e)
@@ -3149,10 +3096,12 @@ public sealed partial class SettingsPage : Page
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var info = new StackPanel { Spacing = 1 };
-            info.Children.Add(new TextBlock { Text = $"{item.Title} - {item.Artist} [{item.State}]", FontSize = 12, Foreground = new SolidColorBrush(p.Ink) });
+            var failed = string.Equals(item.State, "failed", StringComparison.OrdinalIgnoreCase);
+            var head = string.IsNullOrWhiteSpace(item.Artist) ? item.Title : $"{item.Title} · {item.Artist}";
+            info.Children.Add(new TextBlock { Text = $"{head}　{AcquireStatusLabel(item.State)}", FontSize = 12, Foreground = new SolidColorBrush(p.Ink), TextTrimming = TextTrimming.CharacterEllipsis });
             if (!string.IsNullOrWhiteSpace(item.Error))
             {
-                info.Children.Add(new TextBlock { Text = item.Error, FontSize = 11, Foreground = new SolidColorBrush(p.Bad), TextWrapping = TextWrapping.Wrap });
+                info.Children.Add(new TextBlock { Text = failed ? $"原因：{item.Error}" : item.Error, FontSize = 11, Foreground = new SolidColorBrush(failed ? p.Bad : p.Ink3), TextWrapping = TextWrapping.Wrap });
             }
             row.Children.Add(info);
             if (string.Equals(item.State, "failed", StringComparison.OrdinalIgnoreCase))
@@ -3169,6 +3118,19 @@ public sealed partial class SettingsPage : Page
             AcquireTasksStack.Children.Add(row);
         }
     }
+
+    /// <summary>转存状态的中文，和网页一致。</summary>
+    private static string AcquireStatusLabel(string? status) => status switch
+    {
+        "queued" => "排队中",
+        "downloading" => "转存中",
+        "tagging" => "写标签",
+        "scanning" => "同步曲库",
+        "done" => "已入库",
+        "existed" => "曲库已有",
+        "failed" => "没下成",
+        _ => status ?? "",
+    };
 
     private async void OnRetryAllAcquireTasksClick(object sender, RoutedEventArgs e)
     {

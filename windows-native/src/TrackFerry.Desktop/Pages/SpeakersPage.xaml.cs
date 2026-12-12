@@ -122,9 +122,12 @@ public sealed partial class SpeakersPage : Page
     {
         _activeTab = tab;
         var p = _services.ThemeManager.CurrentPalette;
-        StyleUnderlineTab(TabSpeakersBtn, tab == "speakers", p);
-        StyleUnderlineTab(TabAlarmsBtn, tab == "alarms", p);
-        StyleUnderlineTab(TabAiBtn, tab == "ai", p);
+        MainTabWell.Background = Segmented.WellBrush(p);
+        Segmented.StyleSegment(TabSpeakersBtn, tab == "speakers", p, 14);
+        Segmented.StyleSegment(TabAlarmsBtn, tab == "alarms", p, 14);
+        Segmented.StyleSegment(TabAiBtn, tab == "ai", p, 14);
+        DeviceHeaderActions.Visibility = tab == "ai" ? Visibility.Collapsed : Visibility.Visible;
+        AiHeaderActions.Visibility = tab == "ai" ? Visibility.Visible : Visibility.Collapsed;
 
         SpeakersPanel.Visibility = tab == "speakers" ? Visibility.Visible : Visibility.Collapsed;
         AlarmsPanel.Visibility = tab == "alarms" ? Visibility.Visible : Visibility.Collapsed;
@@ -135,6 +138,7 @@ public sealed partial class SpeakersPage : Page
     {
         _activeAiSection = sec;
         var p = _services.ThemeManager.CurrentPalette;
+        AiSectionWell.Background = Segmented.WellBrush(p);
         var map = new (Button Btn, string Key, UIElement Panel)[]
         {
             (AiSecModelBtn, "model", AiModelPanel),
@@ -147,20 +151,9 @@ public sealed partial class SpeakersPage : Page
         foreach (var item in map)
         {
             var on = item.Key == sec;
-            item.Btn.Foreground = new SolidColorBrush(on ? p.Stone : p.Ink2);
-            item.Btn.FontWeight = on ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
-            item.Btn.BorderBrush = new SolidColorBrush(on ? p.Stone : Colors.Transparent);
-            item.Btn.BorderThickness = new Thickness(on ? 2 : 0, 0, 0, 0);
+            Segmented.StyleSegment(item.Btn, on, p, 13);
             item.Panel.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         }
-    }
-
-    private static void StyleUnderlineTab(Button btn, bool active, Design.TrackFerryPalette p)
-    {
-        btn.Foreground = new SolidColorBrush(active ? p.Stone : p.Ink3);
-        btn.FontWeight = active ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
-        btn.BorderBrush = new SolidColorBrush(active ? p.Stone : Colors.Transparent);
-        btn.BorderThickness = new Thickness(0, 0, 0, 2);
     }
 
     private void BuildAiPresetButtons()
@@ -175,17 +168,8 @@ public sealed partial class SpeakersPage : Page
             {
                 var preset = ModelPresets[j];
                 var active = preset.Id == _selectedModelPresetId;
-                var btn = new Button
-                {
-                    Content = preset.Title,
-                    CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(12, 6, 12, 6),
-                    FontSize = 12,
-                    Background = active ? new SolidColorBrush(Color.FromArgb(44, p.Stone.R, p.Stone.G, p.Stone.B)) : new SolidColorBrush(Colors.Transparent),
-                    BorderBrush = new SolidColorBrush(active ? p.Stone : p.Line),
-                    BorderThickness = new Thickness(1),
-                    Foreground = new SolidColorBrush(active ? p.Stone : p.Ink2)
-                };
+                var btn = new Button { Content = preset.Title };
+                Segmented.StyleChip(btn, active, p);
                 btn.Click += (_, _) =>
                 {
                     _selectedModelPresetId = preset.Id;
@@ -201,21 +185,13 @@ public sealed partial class SpeakersPage : Page
         AiPromptPresetsRow.Children.Clear();
         foreach (var pp in PromptPresets)
         {
-            var btn = new Button
-            {
-                Content = pp.Name,
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(12, 6, 12, 6),
-                FontSize = 12,
-                Background = new SolidColorBrush(Colors.Transparent),
-                BorderBrush = new SolidColorBrush(p.Line),
-                BorderThickness = new Thickness(1)
-            };
+            var btn = new Button { Content = pp.Name };
+            Segmented.StyleChip(btn, false, p);
             btn.Click += (_, _) =>
             {
                 AiIdentityBox.Text = pp.Identity;
                 AiPromptBox.Text = pp.Prompt;
-                SpeakerFeedbackText.Text = $"已套用「{pp.Name}」人设模板";
+                SpeakerFeedbackText.Text = $"已填入「{pp.Name}」";
             };
             AiPromptPresetsRow.Children.Add(btn);
         }
@@ -228,17 +204,8 @@ public sealed partial class SpeakersPage : Page
             {
                 var vp = VoicePresets[j];
                 var active = vp.Id == _selectedVoicePresetId;
-                var btn = new Button
-                {
-                    Content = vp.Title,
-                    CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(12, 6, 12, 6),
-                    FontSize = 12,
-                    Background = active ? new SolidColorBrush(Color.FromArgb(44, p.Stone.R, p.Stone.G, p.Stone.B)) : new SolidColorBrush(Colors.Transparent),
-                    BorderBrush = new SolidColorBrush(active ? p.Stone : p.Line),
-                    BorderThickness = new Thickness(1),
-                    Foreground = new SolidColorBrush(active ? p.Stone : p.Ink2)
-                };
+                var btn = new Button { Content = vp.Title };
+                Segmented.StyleChip(btn, active, p);
                 btn.Click += (_, _) =>
                 {
                     _selectedVoicePresetId = vp.Id;
@@ -272,7 +239,7 @@ public sealed partial class SpeakersPage : Page
         {
             SpeakerCardsStack.Children.Add(new TextBlock
             {
-                Text = $"已不在当前小米账号中 ({missing.Count})",
+                Text = $"已不在当前小米账号中（{missing.Count}）",
                 FontSize = 12.5,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = new SolidColorBrush(palette.Ink3),
@@ -289,10 +256,8 @@ public sealed partial class SpeakersPage : Page
     {
         var card = new Border
         {
-            CornerRadius = new CornerRadius(18),
+            CornerRadius = new CornerRadius(14),
             Background = new SolidColorBrush(_services.ThemeManager.GetCardGlassColor()),
-            BorderBrush = new SolidColorBrush(palette.Line),
-            BorderThickness = new Thickness(1),
             Padding = new Thickness(20, 16, 20, 16),
             Opacity = spk.InAccount ? 1.0 : 0.72
         };
@@ -301,21 +266,22 @@ public sealed partial class SpeakersPage : Page
 
         var header = new Grid();
         var titleStack = new StackPanel { Spacing = 3 };
-        titleStack.Children.Add(new TextBlock { Text = string.IsNullOrWhiteSpace(spk.Alias) ? spk.Name : $"{spk.Alias} ({spk.Name})", FontSize = 17, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(palette.Ink) });
-        var watchTxt = !string.IsNullOrEmpty(spk.WatchState) ? $" · 监听:{spk.WatchState}({spk.WatchRecorded})" : "";
+        titleStack.Children.Add(new TextBlock { Text = string.IsNullOrWhiteSpace(spk.Alias) ? spk.Name : $"{spk.Alias} ({spk.Name})", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(palette.Ink) });
+        var watchTxt = !string.IsNullOrEmpty(spk.WatchState) ? $" · 监听 {spk.WatchState}（{spk.WatchRecorded}）" : "";
         var nowText = string.IsNullOrWhiteSpace(spk.CurrentTrackTitle) ? "当前空闲" : $"正在放：{spk.CurrentTrackTitle} - {spk.CurrentTrackArtist}";
         titleStack.Children.Add(new TextBlock { Text = $"{spk.Hardware} · {spk.Presence}{watchTxt} · {nowText}", FontSize = 12, Foreground = new SolidColorBrush(palette.Ink2) });
 
         var headerActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         if (spk.CanWake && spk.InAccount)
         {
-            var wakeBtn = new Button { Content = "唤醒", CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 6, 12, 6), Background = new SolidColorBrush(Colors.Transparent), BorderBrush = new SolidColorBrush(palette.Line), BorderThickness = new Thickness(1) };
+            var wakeBtn = Segmented.Secondary("唤醒", palette);
             wakeBtn.Click += async (_, _) => SpeakerFeedbackText.Text = (await _services.ApiClient.SendSpeakerControlAsync(spk.DeviceId, "wake")).Message;
             headerActions.Children.Add(wakeBtn);
         }
-        var aiBtn = new Button { Content = "AI 问答", CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 6, 12, 6), Background = new SolidColorBrush(Colors.Transparent), BorderBrush = new SolidColorBrush(palette.Line), BorderThickness = new Thickness(1) };
+        var aiBtn = Segmented.Secondary("AI 问答", palette);
         aiBtn.Click += (_, _) => { SwitchMainTab("ai"); SwitchAiSection("devices"); };
-        var testBtn = new Button { Content = "接管测试", IsEnabled = spk.TakeoverAllowed && spk.InAccount, CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 6, 12, 6), Background = new SolidColorBrush(Colors.Transparent), BorderBrush = new SolidColorBrush(palette.Line), BorderThickness = new Thickness(1) };
+        var testBtn = Segmented.Secondary("接管测试", palette);
+        testBtn.IsEnabled = spk.TakeoverAllowed && spk.InAccount;
         testBtn.Click += async (_, _) => SpeakerFeedbackText.Text = (await _services.ApiClient.TestSpeakerTakeoverAsync(spk.DeviceId)).Message;
         headerActions.Children.Add(aiBtn);
         headerActions.Children.Add(testBtn);
@@ -324,10 +290,12 @@ public sealed partial class SpeakersPage : Page
         header.Children.Add(headerActions);
         stack.Children.Add(header);
 
-        var controlsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        controlsRow.Children.Add(BuildModeButton(spk, "off", "不接入", palette, true));
-        controlsRow.Children.Add(BuildModeButton(spk, "observe", "观察", palette, spk.InAccount));
-        controlsRow.Children.Add(BuildModeButton(spk, "takeover", "接管", palette, spk.InAccount && spk.TakeoverAllowed));
+        var controlsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        var modeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        modeRow.Children.Add(BuildModeButton(spk, "off", "不接入", palette, true));
+        modeRow.Children.Add(BuildModeButton(spk, "observe", "观察", palette, spk.InAccount));
+        modeRow.Children.Add(BuildModeButton(spk, "takeover", "接管", palette, spk.InAccount && spk.TakeoverAllowed));
+        controlsRow.Children.Add(new Border { Background = Segmented.WellBrush(palette), CornerRadius = new CornerRadius(8), Padding = new Thickness(3), VerticalAlignment = VerticalAlignment.Center, Child = modeRow });
 
         var hushCombo = new ComboBox { Width = 136 };
         hushCombo.Items.Add(new ComboBoxItem { Content = "压制：普通", Tag = "normal" });
@@ -355,19 +323,19 @@ public sealed partial class SpeakersPage : Page
         controlsRow.Children.Add(hushCombo);
         controlsRow.Children.Add(mp3Check);
 
-        var prevBtn = new Button { Content = "上一首", CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 6, 10, 6) };
+        var prevBtn = Segmented.Secondary("上一首", palette);
         prevBtn.Click += async (_, _) => SpeakerFeedbackText.Text = (await _services.ApiClient.SendSpeakerControlAsync(spk.DeviceId, "previous")).Message;
-        var playBtn = new Button { Content = spk.IsPlaying ? "暂停" : "播放", CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 6, 12, 6) };
+        var playBtn = Segmented.Secondary(spk.IsPlaying ? "暂停" : "播放", palette);
         playBtn.Click += async (_, _) =>
         {
             SpeakerFeedbackText.Text = (await _services.ApiClient.SendSpeakerControlAsync(spk.DeviceId, spk.IsPlaying ? "pause" : "play")).Message;
             await RefreshAllAsync();
         };
-        var nextBtn = new Button { Content = "下一首", CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 6, 10, 6) };
+        var nextBtn = Segmented.Secondary("下一首", palette);
         nextBtn.Click += async (_, _) => SpeakerFeedbackText.Text = (await _services.ApiClient.SendSpeakerControlAsync(spk.DeviceId, "next")).Message;
 
         var volLabel = new TextBlock { Text = $"音量 {spk.Volume}%", FontSize = 12, Foreground = new SolidColorBrush(palette.Ink2), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
-        var volSlider = new Slider { Minimum = 0, Maximum = 100, Value = spk.Volume, Width = 100, VerticalAlignment = VerticalAlignment.Center };
+        var volSlider = new Slider { Minimum = 0, Maximum = 100, Value = spk.Volume, Width = 140, VerticalAlignment = VerticalAlignment.Center };
         volSlider.PointerCaptureLost += async (_, _) =>
         {
             var v = (int)Math.Round(volSlider.Value);
@@ -383,7 +351,7 @@ public sealed partial class SpeakersPage : Page
 
         stack.Children.Add(new ScrollViewer
         {
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = controlsRow
         });
@@ -467,17 +435,8 @@ public sealed partial class SpeakersPage : Page
     private Button BuildModeButton(SpeakerDevice spk, string mode, string label, Design.TrackFerryPalette p, bool enabled)
     {
         var active = string.Equals(spk.Mode, mode, StringComparison.OrdinalIgnoreCase);
-        var btn = new Button
-        {
-            Content = label,
-            IsEnabled = enabled || active,
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(12, 6, 12, 6),
-            Background = active ? new SolidColorBrush(Color.FromArgb(46, p.Stone.R, p.Stone.G, p.Stone.B)) : new SolidColorBrush(Colors.Transparent),
-            BorderBrush = new SolidColorBrush(active ? p.Stone : p.Line),
-            BorderThickness = new Thickness(1),
-            Foreground = new SolidColorBrush(active ? p.Stone : p.Ink2)
-        };
+        var btn = new Button { Content = label, IsEnabled = enabled || active };
+        Segmented.StyleSegment(btn, active, p, 13);
         btn.Click += async (_, _) =>
         {
             var res = await _services.ApiClient.UpdateSpeakerModeAsync(spk.DeviceId, mode);
@@ -500,8 +459,6 @@ public sealed partial class SpeakersPage : Page
             {
                 CornerRadius = new CornerRadius(16),
                 Background = new SolidColorBrush(_services.ThemeManager.GetCardGlassColor()),
-                BorderBrush = new SolidColorBrush(palette.Line),
-                BorderThickness = new Thickness(1),
                 Padding = new Thickness(18, 12, 18, 12)
             };
 
@@ -699,8 +656,6 @@ public sealed partial class SpeakersPage : Page
             {
                 CornerRadius = new CornerRadius(14),
                 Background = new SolidColorBrush(_services.ThemeManager.GetCardGlassColor()),
-                BorderBrush = new SolidColorBrush(palette.Line),
-                BorderThickness = new Thickness(1),
                 Padding = new Thickness(16, 12, 16, 12)
             };
             var stack = new StackPanel { Spacing = 6 };

@@ -667,27 +667,41 @@ pub unsafe extern "C" fn tf_audio_desktop_enumerate_devices(
     TfNativeStatusC::Ok
 }
 
+/// 整套音效设置的 C 结构（与 C# `TfDspSettingsNative` 字段顺序、对齐一致）。
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct TfDspSettingsC {
+    pub enabled: u8,
+    pub auto_preamp: u8,
+    pub _reserved: [u8; 2],
+    pub gains_db: [f32; crate::dsp::EQ_BAND_COUNT],
+    pub preamp_db: f32,
+    pub bass_boost: f32,
+    pub stereo_width: f32,
+    pub balance: f32,
+}
+
 #[no_mangle]
-pub unsafe extern "C" fn tf_audio_desktop_set_eq_5(
+pub unsafe extern "C" fn tf_audio_desktop_set_dsp(
     handle: *mut TfAudioHandle,
-    enabled: u8,
-    gains_db_5: *const f32,
-    stereo_width: f32,
+    settings: *const TfDspSettingsC,
 ) -> TfNativeStatusC {
     let Some(h) = handle.as_ref() else {
         return TfNativeStatusC::NotInitialized;
     };
-    if gains_db_5.is_null() {
+    let Some(c) = settings.as_ref() else {
         return TfNativeStatusC::InvalidArgument;
-    }
-    let slice = std::slice::from_raw_parts(gains_db_5, 5);
-    let gains = [slice[0], slice[1], slice[2], slice[3], slice[4]];
-    let width = if stereo_width.is_finite() {
-        stereo_width
-    } else {
-        1.0
     };
-    if h.engine.set_eq_5(enabled != 0, gains, width).is_ok() {
+    let settings = crate::dsp::DspSettings {
+        enabled: c.enabled != 0,
+        gains_db: c.gains_db,
+        preamp_db: c.preamp_db,
+        auto_preamp: c.auto_preamp != 0,
+        bass_boost: c.bass_boost,
+        stereo_width: c.stereo_width,
+        balance: c.balance,
+    };
+    if h.engine.set_dsp(settings).is_ok() {
         TfNativeStatusC::Ok
     } else {
         TfNativeStatusC::InternalError

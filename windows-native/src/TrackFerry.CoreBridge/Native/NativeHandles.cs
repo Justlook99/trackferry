@@ -54,6 +54,23 @@ public unsafe struct TfSpectrumSnapshot
 }
 
 /// <summary>
+/// 整套音效设置，与 Rust `TfDspSettingsC` 字段顺序、对齐一致（4 字节对齐，共 60 字节）。
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct TfDspSettingsNative
+{
+    public byte Enabled;
+    public byte AutoPreamp;
+    private byte _reserved0;
+    private byte _reserved1;
+    public fixed float GainsDb[10];
+    public float PreampDb;
+    public float BassBoost;
+    public float StereoWidth;
+    public float Balance;
+}
+
+/// <summary>
 /// WASAPI 音频设备原生描述符。
 /// </summary>
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

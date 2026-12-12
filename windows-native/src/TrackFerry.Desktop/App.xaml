@@ -30,6 +30,11 @@
             <SolidColorBrush x:Key="TfFillBrush" Color="#14F6F3EC" />
             <SolidColorBrush x:Key="TfHoverBrush" Color="#17F6F3EC" />
             <SolidColorBrush x:Key="TfOnStoneBrush" Color="#FF0D1417" />
+            <SolidColorBrush x:Key="TfSliderTrackBrush" Color="#1FF6F3EC" />
+            <SolidColorBrush x:Key="TfSliderValueBrush" Color="#FFF4C95D" />
+            <SolidColorBrush x:Key="TfSliderThumbBrush" Color="#FFF6F3EC" />
+            <SolidColorBrush x:Key="TfSliderThumbStrokeBrush" Color="#2E000000" />
+            <SolidColorBrush x:Key="TfSliderShadowBrush" Color="#22000000" />
 
             <!-- 覆盖系统控件的强调色、滑块、开关，全部换成自己的墨色与石黄（ThemeManager 按配色刷新） -->
             <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FFF4C95D" />

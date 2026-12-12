@@ -502,7 +502,14 @@ public sealed record RemotePlaybackSnapshotModel(
     long PositionMs,
     long DurationMs,
     int Volume,
-    IReadOnlyList<TrackItem> Queue);
+    IReadOnlyList<TrackItem> Queue,
+    /// <summary>Queue 里正在放的那首；-1 表示不知道，按歌名找。</summary>
+    int CurrentIndex = -1,
+    /// <summary>与 Queue 一一对应：音箱队列里那一格（点它就让音箱跳过去）；正在放的那首为 null。</summary>
+    IReadOnlyList<RemoteQueuePick?>? Picks = null);
+
+/// <summary>音箱队列里的一格（GET /api/devices/{id}/queue 的 wish / at / id）。</summary>
+public sealed record RemoteQueuePick(long Wish, int At, long Id);
 
 /// <summary>
 /// 转存任务队列条目（对应 GET /api/acquire/tasks）。
@@ -605,7 +612,11 @@ public sealed record ServerSettingsSnapshot(
     string? FolderEmptySince = null,
     int LibrarySkippedCount = 0,
     IReadOnlyList<string>? WebhookAllResults = null,
-    IReadOnlyList<string>? WebhookAvailableEvents = null);
+    IReadOnlyList<string>? WebhookAvailableEvents = null,
+    /// <summary>取歌地址从哪来：page 在设置里填的、config 安装时写的、空串还没有。</summary>
+    string PublicUrlFrom = "",
+    /// <summary>安装时写的地址（TRACKFERRY_URL），「恢复安装地址」会回到它。</summary>
+    string PublicUrlConfig = "");
 
 /// <summary>
 /// 语音口令百科分类条目（「怎么说」页面）。

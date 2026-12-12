@@ -928,6 +928,9 @@ export const api = {
     request<CatalogPage<Artist>>('GET', `/api/library/artists?page=${page}&sort=${sort}`, undefined, signal),
   albums: (page: number, sort: 'name' | 'tracks' | 'added', signal: AbortSignal) =>
     request<CatalogPage<Album>>('GET', `/api/library/albums?page=${page}&sort=${sort}`, undefined, signal),
+  /** 全部歌曲，每页 50 首；sort 只认 name（歌名）和 added（最近收录）。 */
+  tracks: (page: number, sort: 'name' | 'tracks' | 'added', signal: AbortSignal) =>
+    request<CatalogPage<Track>>('GET', `/api/library/tracks?page=${page}&sort=${sort}`, undefined, signal),
   lyrics: (id: number) => request<{ track: Track; lyrics: string; offset_ms?: number; from?: string }>('GET', `/api/library/tracks/${id}/lyrics`),
   comments: (q: { title: string; artist: string; online?: string; tab?: 'hot' | 'new'; offset?: number }, signal?: AbortSignal) => {
     const u = new URLSearchParams({ title: q.title, artist: q.artist, tab: q.tab ?? 'hot', offset: String(q.offset ?? 0) });

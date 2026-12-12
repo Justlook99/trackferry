@@ -385,3 +385,43 @@ func TestProgressKeepsTheListsOwnSong(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestResumeOfUnseekableSongStartsItFromTheTop(t *testing.T) {
+	ctx := context.Background()
+	d, _, _, asked := queueSetup(t)
+	dev, err := d.Store.Device(ctx, "d1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.SetSetting(ctx, settingMode+dev.DeviceID, ModeLoop); err != nil {
+		t.Fatal(err)
+	}
+	items := []Item{{ID: 1}, {ID: 2}, {ID: 4}}
+	if _, err := d.PlayCollection(ctx, dev, "专辑“测试”", items, 2, 90*time.Second, Continuation{}); err != nil {
+		t.Fatal("resume refused instead of starting the song from its top:", err)
+	}
+	q := d.queued(dev.DeviceID)
+	if q == nil || q.ids[q.pos] != 4 || !slices.Equal(*asked, []int64{4}) {
+		t.Fatal(*asked, q)
+	}
+}
+
+// 切歌时位置已挪到下一首、新歌还没响：快照按响着的那首取，列表不变，当前歌不跳到别的。
+func TestSnapshotDuringSkipKeepsTheListAndTheSoundingSong(t *testing.T) {
+	d, _, _, _ := queueSetup(t)
+	d.mu.Lock()
+	d.queues["d1"] = &queue{dev: "d1", list: "x", ids: []int64{1, 2, 3, 4}, pos: 2}
+	d.mu.Unlock()
+	items, at := d.Snapshot("d1", Item{ID: 2}) // 2 还在响，位置已到 3
+	ids := make([]int64, 0, len(items))
+	for _, it := range items {
+		ids = append(ids, it.ID)
+	}
+	if !slices.Equal(ids, []int64{1, 2, 3, 4}) || at != 1 {
+		t.Fatalf("ids=%v at=%d", ids, at)
+	}
+	items, at = d.Snapshot("d1", Item{ID: 3}) // 新歌响了
+	if len(items) != 4 || at != 2 || items[at].ID != 3 {
+		t.Fatalf("%v at=%d", items, at)
+	}
+}

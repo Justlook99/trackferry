@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"trackferry/internal/logx"
+	"trackferry/internal/xiaomi"
 )
 
 // Control actions.
@@ -174,11 +175,15 @@ func (e *Engine) Press(ctx context.Context, dev, action string) error {
 // pause pauses, asks again, and at last stops: a song of ours can be continued from there.
 func (e *Engine) pause(ctx context.Context, dev string, d *device, gen int, ours bool) error {
 	e.Hear(dev, Heard{Control: "pause", Button: true})
+	before := int64(-1)
+	if p, serr := e.sp.PlayStatus(ctx, dev); serr == nil && p.Playing() {
+		before = p.Position
+	}
 	var err error
 	for range 2 {
 		if err = e.sp.PlayerOp(ctx, dev, ControlPause); err == nil {
 			e.sleep(ctx, pressed)
-			if p, serr := e.sp.PlayStatus(ctx, dev); serr == nil && !p.Playing() {
+			if p, serr := e.sp.PlayStatus(ctx, dev); serr == nil && (!p.Playing() || e.standsStill(ctx, dev, before, p)) {
 				return nil
 			}
 		}
@@ -201,6 +206,22 @@ func (e *Engine) pause(ctx context.Context, dev string, d *device, gen int, ours
 	e.Hear(dev, Heard{Control: "pause", Button: true, Cut: true})
 	return nil
 }
+
+// standsStill tells a pause that some speakers report as playing: the position moved before the
+// pause and stands still after it. A speaker whose position never moves says nothing either way.
+func (e *Engine) standsStill(ctx context.Context, dev string, before int64, after xiaomi.PlayStatus) bool {
+	if before < 0 || after.Position < 0 || after.Position == before {
+		return false
+	}
+	if e.sleep(ctx, stillFor) != nil {
+		return false
+	}
+	again, err := e.sp.PlayStatus(ctx, dev)
+	return err == nil && (!again.Playing() || again.Position == after.Position)
+}
+
+// stillFor is how long a paused position must stand still to count as paused.
+const stillFor = 800 * time.Millisecond
 
 // seek asks a run to move to a point of its song.
 type seek struct {

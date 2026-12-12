@@ -8,7 +8,7 @@ using TrackFerry.Desktop.Services;
 namespace TrackFerry.Desktop.ViewModels;
 
 /// <summary>
-/// 设置页本机状态视图模型：主题外观、WASAPI 输出与位完美采样率、5 段 EQ、ReplayGain、切歌淡化与托盘行为。
+/// 设置页本机状态视图模型：主题外观、WASAPI 输出与位完美采样率、ReplayGain、切歌淡化与托盘行为。
 /// </summary>
 public sealed partial class SettingsViewModel : ObservableObject
 {
@@ -20,13 +20,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _autoSampleRateSwitch = true;
     [ObservableProperty] private ReplayGainMode _replayGainMode = ReplayGainMode.Track;
     [ObservableProperty] private int _crossfadeMs;
-    [ObservableProperty] private bool _eqEnabled = true;
-    [ObservableProperty] private string _selectedEqPresetId = "flat";
     [ObservableProperty] private bool _minimizeToTray = true;
     [ObservableProperty] private string _statusFeedback = string.Empty;
 
     public ObservableCollection<AudioDeviceInfo> AudioDevices { get; } = [];
-    public float[] EqBandGains { get; } = new float[EqPresets.BandCount];
 
     public SettingsViewModel()
     {
@@ -68,38 +65,5 @@ public sealed partial class SettingsViewModel : ObservableObject
                 ? $"已启用 WASAPI 独占位完美输出 · {SelectedDevice?.FriendlyName ?? "默认设备"}"
                 : $"已切换至 WASAPI 共享模式 · {SelectedDevice?.FriendlyName ?? "默认设备"}")
             : "独占模式被其他程序占用，已自动回退共享模式";
-    }
-
-    public float EqStereoWidth { get; private set; } = 1.0f;
-
-    public void SyncEqFromShared()
-    {
-        EqEnabled = _services.EqEnabled;
-        SelectedEqPresetId = _services.EqPresetId;
-        EqStereoWidth = _services.EqStereoWidth;
-        Array.Copy(_services.EqGains, EqBandGains, EqPresets.BandCount);
-    }
-
-    public void SelectEqPreset(string presetId)
-    {
-        var preset = EqPresets.GetById(presetId);
-        SelectedEqPresetId = preset.Id;
-        EqStereoWidth = preset.StereoWidth;
-        Array.Copy(preset.GainsDb, EqBandGains, EqPresets.BandCount);
-        PushEqToEngine();
-        StatusFeedback = $"已应用均衡器预设：{preset.Name}";
-    }
-
-    public void SetEqBandGain(int bandIndex, float gainDb)
-    {
-        if (bandIndex < 0 || bandIndex >= EqPresets.BandCount) return;
-        SelectedEqPresetId = "custom";
-        EqBandGains[bandIndex] = EqPresets.ClampGain(gainDb);
-        PushEqToEngine();
-    }
-
-    public void PushEqToEngine()
-    {
-        _services.UpdateEqualizer(EqEnabled, SelectedEqPresetId, EqBandGains, EqStereoWidth);
     }
 }

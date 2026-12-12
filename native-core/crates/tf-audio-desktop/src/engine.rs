@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::decoder::{PcmSource, SymphoniaDecoder, SynthAudioSource};
 use crate::dsp::{
-    EqPreset, FadeProcessor, ParametricEq5, ReplayGainLimiter, ReplayGainMode, SpectrumAnalyzer32,
-    SpectrumSnapshot, EQ_BAND_COUNT,
+    DspSettings, EqPreset, FadeProcessor, ParametricEq5, ReplayGainLimiter, ReplayGainMode,
+    SpectrumAnalyzer32, SpectrumSnapshot, EQ_BAND_COUNT,
 };
 use crate::error::{AudioError, AudioResult};
 use crate::output::coreaudio::CoreAudioBackend;
@@ -91,11 +91,7 @@ enum EngineCommand {
     SetVolume(f32),
     SetEqPreset(EqPreset),
     SetEqGains([f32; EQ_BAND_COUNT]),
-    SetEq5 {
-        enabled: bool,
-        gains_db: [f32; EQ_BAND_COUNT],
-        stereo_width: f32,
-    },
+    SetDsp(DspSettings),
     SetCrossfadeMs(u32),
     SetOutputDevice {
         device_id: Option<String>,
@@ -379,17 +375,9 @@ impl DesktopAudioEngine {
         self.send(EngineCommand::SetEqGains(gains_db))
     }
 
-    pub fn set_eq_5(
-        &self,
-        enabled: bool,
-        gains_db: [f32; EQ_BAND_COUNT],
-        stereo_width: f32,
-    ) -> AudioResult<()> {
-        self.send(EngineCommand::SetEq5 {
-            enabled,
-            gains_db,
-            stereo_width,
-        })
+    /// 一次下发整套音效设置（10 段、前级、防削波、低音、声场、平衡）。
+    pub fn set_dsp(&self, settings: DspSettings) -> AudioResult<()> {
+        self.send(EngineCommand::SetDsp(settings))
     }
 
     pub fn set_crossfade_ms(&self, crossfade_ms: u32) -> AudioResult<()> {
@@ -737,14 +725,8 @@ fn run_audio_worker(
                     eq.set_gains_db(gains);
                     *shared.eq_gains.lock().unwrap() = eq.gains_db();
                 }
-                EngineCommand::SetEq5 {
-                    enabled,
-                    gains_db,
-                    stereo_width,
-                } => {
-                    eq.set_enabled(enabled);
-                    eq.set_gains_db(gains_db);
-                    eq.set_stereo_width(stereo_width);
+                EngineCommand::SetDsp(settings) => {
+                    eq.set_settings(settings);
                     *shared.eq_gains.lock().unwrap() = eq.gains_db();
                     shared
                         .stereo_width_bits

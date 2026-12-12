@@ -14,6 +14,7 @@
         <Border
             BorderBrush="{ThemeResource TfLineBrush}"
             BorderThickness="0,0,0,1"
+            Margin="0,0,16,0"
             Padding="10,8">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
@@ -53,6 +54,7 @@
         <ListView
             x:Name="TracksListView"
             Grid.Row="1"
+            Padding="0,0,16,0"
             SelectionMode="Extended"
             CanDragItems="True"
             CanReorderItems="True"

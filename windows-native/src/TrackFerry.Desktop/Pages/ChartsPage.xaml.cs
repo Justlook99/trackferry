@@ -85,93 +85,23 @@ public sealed partial class ChartsPage : Page
             _boardKey = plat.Boards[0].Key;
         }
 
-        // 第一行：无框编辑级平台 Tab（原厂图标 + 清晰文字 + 2px 主题色底线指示）
-        PlatformsBar.Children.Clear();
-        foreach (var pl in _platforms)
+        // 两行 Tab 只建一次：换榜时只改选中样式，不重建（重建会让平台图标重新加载、闪一下）
+        if (!ReferenceEquals(_platformTabsFor, _platforms)) BuildPlatformTabs();
+        if (_boardTabsFor != plat.Key) BuildBoardTabs(plat);
+        foreach (var tab in _platformTabs)
         {
-            var target = pl;
-            var active = target.Key == plat.Key;
-            var content = new StackPanel { Spacing = 6 };
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
-            row.Children.Add(new Border
-            {
-                Width = 18,
-                Height = 18,
-                CornerRadius = new CornerRadius(5),
-                Opacity = active ? 1.0 : 0.72,
-                Child = new Image { Source = BrandAssets.SourceIcon(target.IconKey), Stretch = Stretch.UniformToFill }
-            });
-            row.Children.Add(new TextBlock
-            {
-                Text = target.Name,
-                FontSize = 14.5,
-                FontWeight = active ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Medium,
-                Foreground = new SolidColorBrush(active ? p.Ink : p.Ink2)
-            });
-            content.Children.Add(row);
-            content.Children.Add(new Border
-            {
-                Height = 2.2,
-                CornerRadius = new CornerRadius(1.1),
-                Background = new SolidColorBrush(active ? p.Stone : Microsoft.UI.Colors.Transparent)
-            });
-
-            var btn = new Button
-            {
-                Content = content,
-                Padding = new Thickness(6, 4, 14, 2),
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                BorderThickness = new Thickness(0)
-            };
-            btn.Click += async (_, _) =>
-            {
-                _platformKey = target.Key;
-                _boardKey = target.Boards[0].Key;
-                _onlyLibrary = false;
-                _focusedIndex = 0;
-                await RebuildHeadersAndBoardAsync();
-            };
-            PlatformsBar.Children.Add(btn);
+            var active = tab.Key == plat.Key;
+            tab.Logo.Opacity = active ? 1.0 : 0.72;
+            tab.Label.FontWeight = active ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Medium;
+            tab.Label.Foreground = new SolidColorBrush(active ? p.Ink : p.Ink2);
+            tab.Line.Background = new SolidColorBrush(active ? p.Stone : Microsoft.UI.Colors.Transparent);
         }
-
-        // 第二行：极简纯排版榜单 Tab
-        ChartsBar.Children.Clear();
-        foreach (var b in plat.Boards)
+        foreach (var tab in _boardTabs)
         {
-            var board = b;
-            var active = board.Key == _boardKey;
-            var wrap = new StackPanel { Spacing = 4 };
-            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-            content.Children.Add(new TextBlock
-            {
-                Text = board.Title,
-                FontSize = 13.5,
-                FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
-                Foreground = new SolidColorBrush(active ? p.Ink : p.Ink3)
-            });
-            wrap.Children.Add(content);
-            wrap.Children.Add(new Border
-            {
-                Height = 2,
-                CornerRadius = new CornerRadius(1),
-                Background = new SolidColorBrush(active ? p.Stone : Microsoft.UI.Colors.Transparent)
-            });
-
-            var btn = new Button
-            {
-                Content = wrap,
-                Padding = new Thickness(6, 4, 14, 2),
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                BorderThickness = new Thickness(0)
-            };
-            btn.Click += async (_, _) =>
-            {
-                _boardKey = board.Key;
-                _onlyLibrary = false;
-                _focusedIndex = 0;
-                await RebuildHeadersAndBoardAsync();
-            };
-            ChartsBar.Children.Add(btn);
+            var active = tab.Key == _boardKey;
+            tab.Label.FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+            tab.Label.Foreground = new SolidColorBrush(active ? p.Ink : p.Ink3);
+            tab.Line.Background = new SolidColorBrush(active ? p.Stone : Microsoft.UI.Colors.Transparent);
         }
 
         // 换榜后右侧从第一名看起（左侧焦点栏是固定的）
@@ -196,6 +126,92 @@ public sealed partial class ChartsPage : Page
         _focusedIndex = Math.Clamp(_focusedIndex, 0, Math.Max(0, _currentEntries.Count - 1));
         RenderStatsAndFocus();
         RenderRows();
+    }
+
+    private readonly List<(string Key, Border Logo, TextBlock Label, Border Line)> _platformTabs = new();
+    private readonly List<(string Key, TextBlock Label, Border Line)> _boardTabs = new();
+    private string? _boardTabsFor;
+    private List<PlatformSpec>? _platformTabsFor;
+
+    // 第一行：平台 Tab（原厂图标 + 文字 + 2px 强调色底线）
+    private void BuildPlatformTabs()
+    {
+        PlatformsBar.Children.Clear();
+        _platformTabs.Clear();
+        _platformTabsFor = _platforms;
+        _boardTabsFor = null;
+        foreach (var pl in _platforms)
+        {
+            var target = pl;
+            var content = new StackPanel { Spacing = 6 };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
+            var logo = new Border
+            {
+                Width = 18,
+                Height = 18,
+                CornerRadius = new CornerRadius(5),
+                Child = new Image { Source = BrandAssets.SourceIcon(target.IconKey), Stretch = Stretch.UniformToFill }
+            };
+            var label = new TextBlock { Text = target.Name, FontSize = 14.5 };
+            var line = new Border { Height = 2, CornerRadius = new CornerRadius(1) };
+            row.Children.Add(logo);
+            row.Children.Add(label);
+            content.Children.Add(row);
+            content.Children.Add(line);
+            var btn = new Button
+            {
+                Content = content,
+                Padding = new Thickness(6, 4, 14, 2),
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0)
+            };
+            btn.Click += async (_, _) =>
+            {
+                if (_platformKey == target.Key) return;
+                _platformKey = target.Key;
+                _boardKey = target.Boards[0].Key;
+                _onlyLibrary = false;
+                _focusedIndex = 0;
+                await RebuildHeadersAndBoardAsync();
+            };
+            PlatformsBar.Children.Add(btn);
+            _platformTabs.Add((target.Key, logo, label, line));
+        }
+    }
+
+    // 第二行：当前平台的榜单 Tab，纯文字
+    private void BuildBoardTabs(PlatformSpec plat)
+    {
+        ChartsBar.Children.Clear();
+        _boardTabs.Clear();
+        _boardTabsFor = plat.Key;
+        foreach (var b in plat.Boards)
+        {
+            var board = b;
+            var key = board.Key;
+            var wrap = new StackPanel { Spacing = 4 };
+            var label = new TextBlock { Text = board.Title, FontSize = 13.5 };
+            var line = new Border { Height = 2, CornerRadius = new CornerRadius(1) };
+            wrap.Children.Add(label);
+            wrap.Children.Add(line);
+            var btn = new Button
+            {
+                Content = wrap,
+                Padding = new Thickness(6, 4, 14, 2),
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0)
+            };
+            btn.Click += async (_, _) =>
+            {
+                if (_boardKey == key) return;
+                _boardKey = key;
+                _onlyLibrary = false;
+                _focusedIndex = 0;
+                await RebuildHeadersAndBoardAsync();
+            };
+            ChartsBar.Children.Add(btn);
+            _boardTabs.Add((key, label, line));
+        }
     }
 
     private static bool IsOnlineTrack(TrackItem t) => t.IsOnlineSource;

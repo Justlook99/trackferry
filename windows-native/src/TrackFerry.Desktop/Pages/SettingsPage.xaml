@@ -442,46 +442,25 @@
                     </StackPanel>
                 </Expander>
 
-                <!-- 均衡器（5 段 60~14k Hz，1:1 对齐 Web/电视） -->
-                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}">
-                    <Expander.Header>
-                        <Grid Padding="0,6" ColumnSpacing="16">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE9E9;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
-                                <StackPanel Spacing="1">
-                                    <TextBlock Text="均衡器" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
-                                    <TextBlock Text="只在这台设备上生效的 5 段参量音效（60–14k Hz，与网页/电视对齐）" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
+                <!-- 均衡器：这里只显示状态，调整在均衡器面板里 -->
+                <Border CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="16,12">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE9E9;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                            <StackPanel Spacing="1">
+                                <TextBlock Text="均衡器" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                                <TextBlock Text="只对这台电脑上的播放生效" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                            <TextBlock x:Name="EqSummaryText" Grid.Column="1" Text="原声" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" Margin="0,0,8,0" />
-                        </Grid>
-                    </Expander.Header>
-                    <StackPanel Spacing="14" Padding="4,4">
-                        <Grid ColumnSpacing="10">
-                            <ToggleSwitch x:Name="EqEnabledSwitch" OnContent="开启" OffContent="关闭" Toggled="OnEqEnabledToggled" />
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" VerticalAlignment="Center">
-                                <ComboBox x:Name="EqPresetCombo" Width="170" DisplayMemberPath="Name" SelectionChanged="OnEqPresetChanged" />
-                                <Button Content="归零" Click="OnResetEqClick" CornerRadius="10" Padding="12,6" />
-                            </StackPanel>
-                        </Grid>
-
-                        <Border Height="86" CornerRadius="12" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="12,8">
-                            <Grid>
-                                <TextBlock Text="+12 dB" FontSize="9.5" Foreground="{ThemeResource TfInk3Brush}" HorizontalAlignment="Left" VerticalAlignment="Top" />
-                                <TextBlock Text="0 dB" FontSize="9.5" Foreground="{ThemeResource TfInk3Brush}" HorizontalAlignment="Left" VerticalAlignment="Center" />
-                                <TextBlock Text="-12 dB" FontSize="9.5" Foreground="{ThemeResource TfInk3Brush}" HorizontalAlignment="Left" VerticalAlignment="Bottom" />
-                                <Border Height="1" Background="{ThemeResource TfLineBrush}" VerticalAlignment="Center" Margin="40,0,4,0" />
-                                <Canvas x:Name="EqCurveCanvas" Margin="44,4,8,4" SizeChanged="OnEqCurveSizeChanged" />
-                            </Grid>
-                        </Border>
-
-                        <Grid x:Name="EqSlidersGrid" Height="168" />
-                    </StackPanel>
-                </Expander>
+                        </StackPanel>
+                        <TextBlock x:Name="EqSummaryText" Grid.Column="1" Text="原声" VerticalAlignment="Center" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
+                        <Button Grid.Column="2" Content="调整" Click="OnOpenEqualizerClick" CornerRadius="10" Padding="14,6" />
+                    </Grid>
+                </Border>
 
                 <!-- 桌面歌词 -->
                 <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}">
@@ -1208,14 +1187,29 @@
                             </ComboBox>
                         </Grid>
 
-                        <Grid ColumnSpacing="20">
+                        <Grid ColumnSpacing="14">
                             <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <ToggleSwitch x:Name="WaterStageSwitch" Header="歌词页动态水面" OnContent="开启" OffContent="关闭" IsOn="True" Toggled="OnWaterStageToggled" />
-                            <ToggleSwitch x:Name="MinimizeToTraySwitch" Grid.Column="1" Header="关闭主窗口时" OnContent="最小化到托盘" OffContent="直接退出" Toggled="OnMinimizeToTrayToggled" />
+                            <ComboBox x:Name="CloseActionCombo" Grid.Column="1" Header="关闭主窗口时" HorizontalAlignment="Stretch" SelectionChanged="OnCloseActionChanged">
+                                <ComboBoxItem Content="每次询问" Tag="ask" />
+                                <ComboBoxItem Content="收到托盘，接着放" Tag="tray" />
+                                <ComboBoxItem Content="退出程序" Tag="exit" />
+                            </ComboBox>
+                            <ComboBox x:Name="GlobalHotkeysCombo" Grid.Column="2" Header="全局快捷键" HorizontalAlignment="Stretch" SelectionChanged="OnGlobalHotkeysChanged">
+                                <ComboBoxItem Content="开启（在其他程序里也能用）" Tag="on" />
+                                <ComboBoxItem Content="关闭" Tag="off" />
+                            </ComboBox>
                         </Grid>
+
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="快捷键" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                            <Grid x:Name="ShortcutTable" ColumnSpacing="28" RowSpacing="6" />
+                            <TextBlock x:Name="HotkeyConflictText" FontSize="11.5" Foreground="{ThemeResource TfBadBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                        </StackPanel>
 
                         <TextBlock Text="各台设备自己记着的：外观主题、播放位置、本机列表、音效和歌词字号只在这台设备上；设置、收藏和歌单全家共用" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                     </StackPanel>
@@ -1341,6 +1335,27 @@
                         </Expander>
                     </StackPanel>
                 </Expander>
+
+                <!-- 这台电脑自己的诊断日志：闪退、播放、网络报错，出问题时导出文件 -->
+                <Border CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="16,12">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE9D9;" FontSize="15" Foreground="{ThemeResource TfStoneBrush}" />
+                            <StackPanel Spacing="1">
+                                <TextBlock Text="本机诊断日志" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                                <TextBlock x:Name="LocalDiagSummaryText" Text="这台电脑上的闪退、播放和网络报错，出问题时导出文件发给开发者" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Button Content="查看" Click="OnOpenLocalDiagClick" CornerRadius="10" />
+                            <Button Content="导出文件" Click="OnExportLocalDiagClick" CornerRadius="10" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
 
                 <!-- 运行日志与诊断（真实 /api/logs 筛选与搜索 + 真实 /api/diagnostics 下载） -->
                 <Expander x:Name="RuntimeLogsExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}">

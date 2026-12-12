@@ -113,6 +113,8 @@ public sealed partial class FlowPage : Page
         RenderHistory(filtered);
     }
 
+    private static string SourceName(string? source) => TrackFerry.CoreBridge.Models.SourceNames.Of(source);
+
     private void RenderFocus(CommandFlowRecord flow)
     {
         var palette = _services.ThemeManager.CurrentPalette;
@@ -121,7 +123,7 @@ public sealed partial class FlowPage : Page
         FocusTrackText.Text = string.IsNullOrWhiteSpace(flow.MatchedTitle)
             ? flow.IntentSummary
             : $"{flow.MatchedTitle} — {flow.MatchedArtist}";
-        FocusSourceText.Text = flow.MatchedSource;
+        FocusSourceText.Text = SourceName(flow.MatchedSource);
         FocusTotalMsText.Text = $"{flow.TotalMs:N0} ms";
         FocusDeviceTimeText.Text = $"{flow.DeviceName} · {flow.Timestamp.LocalDateTime:HH:mm:ss}";
 
@@ -214,7 +216,7 @@ public sealed partial class FlowPage : Page
             });
             left.Children.Add(new TextBlock
             {
-                Text = $"{item.DeviceName} · {item.MatchedSource} · {item.MatchedTitle}",
+                Text = $"{item.DeviceName} · {SourceName(item.MatchedSource)} · {item.MatchedTitle}",
                 FontSize = 12,
                 Foreground = new SolidColorBrush(palette.Ink2),
                 TextTrimming = TextTrimming.CharacterEllipsis

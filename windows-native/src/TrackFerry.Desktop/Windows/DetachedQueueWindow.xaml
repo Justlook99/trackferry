@@ -33,7 +33,7 @@
                 BorderBrush="{ThemeResource TfLineBrush}"
                 BorderThickness="1"
                 ToolTipService.ToolTip="副窗置顶">
-                <FontIcon Glyph="&#xE718;" FontSize="12.5" />
+                <FontIcon Glyph="&#xE718;" FontSize="13" />
             </ToggleButton>
         </Grid>
 

@@ -31,12 +31,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -62,6 +64,7 @@ enum class MoreSubPage {
     Say,
     Flow,
     Settings,
+    Diagnostics,
 }
 
 private data class MoreRowSpec(
@@ -134,6 +137,7 @@ fun MoreScreen(
     modifier: Modifier = Modifier,
 ) {
     var activeSubPage by remember { mutableStateOf<MoreSubPage?>(null) }
+    LaunchedEffect(activeSubPage) { activeSubPage?.let { com.trackferry.nativeapp.core.DiagLog.i("页面", "更多 · ${it.name}") } }
     androidx.compose.runtime.LaunchedEffect(pendingSubPage) {
         if (pendingSubPage != null) {
             activeSubPage = pendingSubPage
@@ -194,6 +198,10 @@ fun MoreScreen(
                 )
 
                 MoreSubPage.Flow -> FlowSubPage(
+                    onBack = { activeSubPage = null },
+                )
+
+                MoreSubPage.Diagnostics -> DiagnosticsSubPage(
                     onBack = { activeSubPage = null },
                 )
 
@@ -336,6 +344,24 @@ internal fun MoreHomeContent(
                         }
                     }
                 }
+            }
+        }
+
+        // 列表下方一行小字入口：诊断日志（列表本身与网页保持一致）
+        item {
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "诊断日志 · 闪退和报错记录",
+                    color = palette.ink3,
+                    fontSize = DesignTokens.TypeSize.caption,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(DesignTokens.Layout.spaceLgDp))
+                        .clickable { onOpenSubPage(MoreSubPage.Diagnostics) }
+                        .padding(horizontal = DesignTokens.Layout.spaceXlDp, vertical = DesignTokens.Layout.spaceMdDp),
+                )
             }
         }
     }

@@ -22,7 +22,7 @@ public sealed class NativeAudioEngine : IAudioEngine
     private bool _nativeTrackEndedRaised;
     private bool _disposed;
 
-    public bool IsNativeBackend => _nativeHandle is { IsInvalid: false };
+    public bool IsNativeBackend => !_disposed && _nativeHandle is { IsInvalid: false, IsClosed: false };
     public bool IsNativeActiveForCurrentTrack => IsNativeBackend && !_activeOnFallback;
     public bool IsExclusiveModeActive { get; private set; }
     public WasapiOutputMode OutputMode { get; private set; } = WasapiOutputMode.Shared;
@@ -116,7 +116,7 @@ public sealed class NativeAudioEngine : IAudioEngine
         {
             if (isSandbox)
             {
-                // 免登录演示模式优先走 Rust 内置合成音源 + WASAPI，真实出声并驱动真 32 段 FFT 频谱与 5 段 EQ
+                // 免登录演示模式优先走 Rust 内置合成音源 + WASAPI，真实出声并驱动真 32 段 FFT 频谱与 10 段 EQ
                 var style = ResolveSandboxSynthStyle(track);
                 var sr = (uint)Math.Clamp(track.SampleRateHz > 0 ? track.SampleRateHz : 48000, 44100, 96000);
                 var durMs = (ulong)Math.Max(1000, (long)track.Duration.TotalMilliseconds);
@@ -405,21 +405,38 @@ public sealed class NativeAudioEngine : IAudioEngine
         return _fallback.EnumerateDevices();
     }
 
-    public void ApplyEqualizer(bool enabled, ReadOnlySpan<float> gainsDb5, float stereoWidth = 1.0f)
+    public void ApplyDsp(EqSettings settings)
     {
         if (IsNativeBackend)
         {
-            var arr = new float[EqPresets.BandCount];
-            for (var i = 0; i < Math.Min(gainsDb5.Length, arr.Length); i++)
+            var s = settings.Sanitized();
+            var native = new TfDspSettingsNative
             {
-                arr[i] = EqPresets.ClampGain(gainsDb5[i]);
+                Enabled = (byte)(s.IsActive ? 1 : 0),
+                AutoPreamp = (byte)(s.AutoPreamp ? 1 : 0),
+                PreampDb = s.PreampDb,
+                BassBoost = s.BassBoost,
+                StereoWidth = s.StereoWidth,
+                Balance = s.Balance,
+            };
+            unsafe
+            {
+                for (var i = 0; i < EqPresets.BandCount; i++) native.GainsDb[i] = s.GainsDb[i];
             }
-            TfAudioNative.tf_audio_desktop_set_eq_5(_nativeHandle!, (byte)(enabled ? 1 : 0), arr, stereoWidth);
+            TfAudioNative.tf_audio_desktop_set_dsp(_nativeHandle!, in native);
         }
-        _fallback.ApplyEqualizer(enabled, gainsDb5, stereoWidth);
+        _fallback.ApplyDsp(settings);
     }
 
     public TfAudioClockSnapshot ReadClockSnapshot()
+    {
+        // 退出时引擎先释放，界面的时钟计时器可能还会再跳一次：读不到就当没在放，不能闪退
+        if (_disposed) return default;
+        try { return ReadClockSnapshotCore(); }
+        catch (ObjectDisposedException) { return default; }
+    }
+
+    private TfAudioClockSnapshot ReadClockSnapshotCore()
     {
         if (IsNativeActiveForCurrentTrack &&
             TfAudioNative.tf_audio_desktop_read_clock_snapshot(_nativeHandle!, out var snap) == TfNativeStatus.Ok)
@@ -449,7 +466,15 @@ public sealed class NativeAudioEngine : IAudioEngine
         return _fallback.ReadClockSnapshot();
     }
 
-    public unsafe bool TryCopySpectrum(Span<float> destination32, out float peakLeft, out float peakRight)
+    public bool TryCopySpectrum(Span<float> destination32, out float peakLeft, out float peakRight)
+    {
+        peakLeft = peakRight = 0;
+        if (_disposed) return false;
+        try { return TryCopySpectrumCore(destination32, out peakLeft, out peakRight); }
+        catch (ObjectDisposedException) { return false; }
+    }
+
+    private unsafe bool TryCopySpectrumCore(Span<float> destination32, out float peakLeft, out float peakRight)
     {
         if (IsNativeActiveForCurrentTrack &&
             destination32.Length >= TfSpectrumSnapshot.BandCount &&

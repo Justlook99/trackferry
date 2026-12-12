@@ -24,6 +24,7 @@ public sealed class FishProgressBar : UserControl
     private readonly Rectangle _bgTrack;
     private readonly Rectangle _bufferedTrack;
     private readonly Rectangle _playedTrack;
+    private readonly Rectangle _shimmer;
     private readonly Image _fishImage;
     private readonly CompositeTransform _fishTransform;
     private readonly Border _hoverTooltip;
@@ -38,6 +39,8 @@ public sealed class FishProgressBar : UserControl
     private double _dragPreviewSeconds;
     private ThemePreset _themePreset = ThemePreset.Night;
     private double _swimPhase;
+    private bool _isWaiting;
+    private double _shimmerPhase;
 
     public event EventHandler<double>? ScrubStarted;
     public event EventHandler<double>? ScrubChanged;
@@ -54,6 +57,8 @@ public sealed class FishProgressBar : UserControl
         _bgTrack = new Rectangle { Height = 4, RadiusX = 2, RadiusY = 2 };
         _bufferedTrack = new Rectangle { Height = 4, RadiusX = 2, RadiusY = 2 };
         _playedTrack = new Rectangle { Height = 4, RadiusX = 2, RadiusY = 2 };
+        // 对齐 Web .swim-shimmer：换歌、缓冲时一道光沿轨道扫过
+        _shimmer = new Rectangle { Height = 4, RadiusX = 2, RadiusY = 2, Visibility = Visibility.Collapsed, IsHitTestVisible = false };
 
         _fishTransform = new CompositeTransform { CenterX = 28, CenterY = 20 };
         _fishImage = new Image
@@ -83,6 +88,7 @@ public sealed class FishProgressBar : UserControl
         _trackCanvas.Children.Add(_bgTrack);
         _trackCanvas.Children.Add(_bufferedTrack);
         _trackCanvas.Children.Add(_playedTrack);
+        _trackCanvas.Children.Add(_shimmer);
         _trackCanvas.Children.Add(_fishImage);
         _trackCanvas.Children.Add(_hoverTooltip);
 
@@ -126,6 +132,19 @@ public sealed class FishProgressBar : UserControl
         }
     }
 
+    /// <summary>正在换歌或缓冲：轨道上扫光，鱼摆得快一点（对齐 Web 的 searching）。</summary>
+    public bool IsWaiting
+    {
+        get => _isWaiting;
+        set
+        {
+            if (_isWaiting == value) return;
+            _isWaiting = value;
+            _shimmer.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            if (value) _shimmerPhase = 0;
+        }
+    }
+
     public void UpdateProgress(double positionSeconds, double bufferedSeconds, double durationSeconds, bool isPlaying)
     {
         _durationSeconds = Math.Max(0.1, durationSeconds);
@@ -135,7 +154,14 @@ public sealed class FishProgressBar : UserControl
             _positionSeconds = Math.Clamp(positionSeconds, 0, _durationSeconds);
         }
 
-        if (isPlaying)
+        if (_isWaiting)
+        {
+            _shimmerPhase = (_shimmerPhase + 0.025) % 1.4;
+            _swimPhase += 0.3;
+            _fishTransform.Rotation = Math.Sin(_swimPhase) * 7;
+            _fishTransform.TranslateY = Math.Sin(_swimPhase * 1.4) * 2;
+        }
+        else if (isPlaying)
         {
             _swimPhase += 0.14;
             _fishTransform.Rotation = Math.Sin(_swimPhase) * 4.2;
@@ -171,6 +197,13 @@ public sealed class FishProgressBar : UserControl
         grad.GradientStops.Add(new GradientStop { Color = teal, Offset = 0.0 });
         grad.GradientStops.Add(new GradientStop { Color = peach, Offset = 1.0 });
         _playedTrack.Fill = grad;
+
+        var glow = Color.FromArgb(p.IsDark ? (byte)150 : (byte)170, 255, 255, 255);
+        var shine = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
+        shine.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0, 255, 255, 255), Offset = 0.0 });
+        shine.GradientStops.Add(new GradientStop { Color = glow, Offset = 0.5 });
+        shine.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0, 255, 255, 255), Offset = 1.0 });
+        _shimmer.Fill = shine;
 
         _hoverTooltip.Background = new SolidColorBrush(p.Elevated);
         _hoverTooltip.BorderBrush = new SolidColorBrush(p.Line);
@@ -212,6 +245,16 @@ public sealed class FishProgressBar : UserControl
         _playedTrack.Width = playedW;
         Canvas.SetLeft(_playedTrack, 0);
         Canvas.SetTop(_playedTrack, trackY);
+
+        if (_isWaiting)
+        {
+            _shimmer.Width = Math.Max(24, w * 0.28);
+            _shimmer.Height = barH;
+            _shimmer.RadiusX = barH / 2;
+            _shimmer.RadiusY = barH / 2;
+            Canvas.SetLeft(_shimmer, (_shimmerPhase - 0.3) * w);
+            Canvas.SetTop(_shimmer, trackY);
+        }
 
         if (!_isCompact)
         {
@@ -285,8 +328,9 @@ public sealed class FishProgressBar : UserControl
     private void OnPointerReleasedBar(object sender, PointerRoutedEventArgs e)
     {
         if (!_isDragging) return;
-        ReleasePointerCapture(e.Pointer);
+        // 先结束拖动再放开指针：放开会立刻触发 PointerCaptureLost，顺序反了一次拖动会提交两遍
         FinishDrag();
+        ReleasePointerCapture(e.Pointer);
         e.Handled = true;
     }
 

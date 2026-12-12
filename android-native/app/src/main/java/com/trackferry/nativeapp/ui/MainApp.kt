@@ -207,7 +207,10 @@ fun TrackFerryRoot(
     var pendingLibraryRoute by remember { mutableStateOf<LibraryRoute?>(null) }
     var pendingSearchQuery by remember { mutableStateOf("") }
     var dockSmall by remember { mutableStateOf(false) }
-    LaunchedEffect(activeTab) { dockSmall = false }
+    LaunchedEffect(activeTab) {
+        dockSmall = false
+        com.trackferry.nativeapp.core.DiagLog.i("页面", activeTab.name)
+    }
     val dockFolded = dockSmall && activeTab != RootTab.Home && activeTab != RootTab.Search && playback.currentTrack != null
     val densityLocal = LocalDensity.current
     val dockScrollConnection = remember(densityLocal) {
@@ -454,7 +457,11 @@ fun TrackFerryRoot(
                                     performanceTier = performanceTier,
                                     onToggleFavorite = {
                                         app.haptics.lightTick()
-                                        currentTrack?.let { app.repository.toggleFavorite(it.id) }
+                                        currentTrack?.let {
+                                            val next = !it.isFavorite
+                                            app.playbackStore.setFavorite(it.id, next)
+                                            app.repository.setFavorite(it, next)
+                                        }
                                     },
                                     onOpenAddToPlaylist = {
                                         currentTrack?.let { openRootSheet(SheetRoute.AddToPlaylist(it)) }

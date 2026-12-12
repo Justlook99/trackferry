@@ -7,6 +7,7 @@ package online
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -335,7 +336,35 @@ func describe(err error) string {
 		}
 		return "连不上平台"
 	}
+	if errors.Is(err, context.Canceled) {
+		return "没等它回答：别处已经找到了"
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+		return "平台回到一半断了"
+	}
+	var se *json.SyntaxError
+	var te *json.UnmarshalTypeError
+	if errors.As(err, &se) || errors.As(err, &te) {
+		return "平台回的不是歌曲数据，可能地址不对、要先登录，或者被拦下了"
+	}
+	// 自己加的音乐服务器等写好的中文原因（「用户名或密码不对」「服务器说：…」）原样给人看，只要不带地址
+	if msg := err.Error(); readableReason(msg) {
+		return msg
+	}
 	return "平台返回了看不懂的内容"
+}
+
+// readableReason 是写给人看的原因：有汉字、不长、不带地址。
+func readableReason(msg string) bool {
+	if msg == "" || len([]rune(msg)) > 60 || strings.Contains(msg, "://") || strings.ContainsAny(msg, "/\\") && strings.Contains(msg, ".") {
+		return false
+	}
+	for _, r := range msg {
+		if r >= 0x4e00 && r <= 0x9fff {
+			return true
+		}
+	}
+	return false
 }
 
 // reason is describe with what the platform's answer looked like, for the log. Other errors

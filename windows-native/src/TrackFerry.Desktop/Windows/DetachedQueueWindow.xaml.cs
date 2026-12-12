@@ -197,7 +197,7 @@ public sealed partial class DetachedQueueWindow : Window
                     Padding = new Thickness(6),
                     CornerRadius = new CornerRadius(8),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Content = new FontIcon { Glyph = "\uE711", FontSize = 10.5, Foreground = new SolidColorBrush(p.Ink3) }
+                    Content = new FontIcon { Glyph = "\uE711", FontSize = 11, Foreground = new SolidColorBrush(p.Ink3) }
                 };
                 removeBtn.Click += (_, _) =>
                 {

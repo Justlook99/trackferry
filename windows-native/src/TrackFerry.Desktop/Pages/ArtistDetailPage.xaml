@@ -50,13 +50,19 @@
 
         <!-- 发行专辑（全高清真实封面） -->
         <StackPanel Grid.Row="1" Spacing="10">
-            <TextBlock Text="专辑" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+            <Grid>
+                <TextBlock Text="专辑" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
+                <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Style="{StaticResource TfIconButtonStyle}" Tag="-1" Click="OnAlbumsRailStep" Width="30" Height="30" Padding="0" ToolTipService.ToolTip="往前"><FontIcon Glyph="&#xE76B;" FontSize="12" /></Button>
+                        <Button Style="{StaticResource TfIconButtonStyle}" Tag="1" Click="OnAlbumsRailStep" Width="30" Height="30" Padding="0" ToolTipService.ToolTip="往后"><FontIcon Glyph="&#xE76C;" FontSize="12" /></Button>
+                    </StackPanel>
+            </Grid>
             <ListView
                 x:Name="ArtistAlbumsList"
                 IsItemClickEnabled="True"
                 ContainerContentChanging="OnArtistAlbumContainerChanging"
                 ItemClick="OnAlbumClick"
-                ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                ScrollViewer.HorizontalScrollBarVisibility="Hidden"
                 ScrollViewer.VerticalScrollBarVisibility="Disabled">
                 <ListView.ItemsPanel>
                     <ItemsPanelTemplate>
