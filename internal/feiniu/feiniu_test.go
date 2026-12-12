@@ -68,7 +68,9 @@ func nas(t *testing.T, valid *bool) *httptest.Server {
 		reply(w, 0, map[string]any{"list": list, "total": 2, "sort": r.URL.Query().Get("sort")})
 	})
 	authed("/playlist/list", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, 0, map[string]any{"list": []any{map[string]any{"guid": "p1", "name": "测试", "createdAt": 1, "coverId": nil}}})
+		reply(w, 0, map[string]any{"list": []any{map[string]any{"guid": "p1", "name": "测试", "createdAt": 1, "coverId": nil},
+			// 插件生成的歌单，编号不是飞牛音乐自己的格式，不该列出
+			map[string]any{"guid": "plugin://guess/今日", "name": "猜你喜欢"}}})
 	})
 	in := []string{"g0"}
 	authed("/track/playlist-detail/list", func(w http.ResponseWriter, r *http.Request) {
@@ -133,6 +135,9 @@ func TestLinkUseAndExpiry(t *testing.T) {
 	}
 	if p, err := m.Playlists(ctx); err != nil || len(p) != 1 || p[0] != (Playlist{GUID: "p1", Name: "测试", Tracks: 1}) {
 		t.Errorf("playlists: %v %v", p, err)
+	}
+	if _, err := m.PlaylistSongs(ctx, "plugin://guess/今日"); !errors.Is(err, ErrForeignPlaylist) {
+		t.Fatalf("plugin playlist opened as %v", err)
 	}
 	for _, x := range []struct{ on, changed bool }{{true, true}, {true, false}, {false, true}, {false, false}} {
 		if changed, err := m.PutInPlaylist(ctx, "p1", "g1", x.on); err != nil || changed != x.changed {

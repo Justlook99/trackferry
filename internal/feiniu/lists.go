@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 )
@@ -41,11 +42,13 @@ func (m *Manager) Playlists(ctx context.Context) ([]Playlist, error) {
 	if err != nil {
 		return out.List, err
 	}
+	// 插件生成的歌单（如「猜你喜欢」）编号不是飞牛音乐自己的格式，也读不出歌，不列出来
+	out.List = slices.DeleteFunc(out.List, func(p Playlist) bool { return !idRe.MatchString(p.GUID) })
 	// 飞牛音乐的歌单列表不带歌曲数，逐张读第一页的 total 补上；读不到的保持 0。
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
 	for i := range out.List {
-		if out.List[i].Tracks > 0 || !idRe.MatchString(out.List[i].GUID) {
+		if out.List[i].Tracks > 0 {
 			continue
 		}
 		wg.Add(1)
@@ -126,10 +129,13 @@ func (m *Manager) CreatePlaylist(ctx context.Context, name string, cover []byte)
 	return id, nil
 }
 
+// ErrForeignPlaylist: a list made by a 飞牛音乐 plug-in rather than in 飞牛音乐 itself.
+var ErrForeignPlaylist = errors.New("这是飞牛音乐插件生成的歌单，TrackFerry 只支持在飞牛音乐里自己建的歌单")
+
 // PlaylistSongs reads a playlist.
 func (m *Manager) PlaylistSongs(ctx context.Context, guid string) ([]Song, error) {
 	if !idRe.MatchString(guid) {
-		return nil, errors.New("bad playlist id")
+		return nil, ErrForeignPlaylist
 	}
 	return m.all(ctx, "/track/playlist-detail/list", url.Values{"playlistGUID": {guid}})
 }
