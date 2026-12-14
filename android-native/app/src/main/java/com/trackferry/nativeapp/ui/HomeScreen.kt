@@ -335,7 +335,7 @@ fun HomeScreen(
             .fillMaxSize()
             .statusBarsPadding()
             .padding(bottom = maxOf(dockClearance, navBarBottom() + DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.dockBottomMarginDp)
-                + DesignTokens.Layout.gutterDp + DesignTokens.Layout.space2xsDp),
+                + DesignTokens.Layout.spaceXlDp),
     ) {
         // 1. 顶栏 .topbar（严格对齐 spec.json：topbar.fish x=16 y=8 40×40，topbar.wordmark x=62 y=14.5 100×27）
         Row(
@@ -428,7 +428,7 @@ fun HomeScreen(
                 }
                 Box(
                     modifier = Modifier
-                        .height(DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2)
+                        .height(DesignTokens.Layout.controlSecondaryIconDp)
                         .spec(id = "home.hint", font = hintStyle),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -964,7 +964,6 @@ fun HomeScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (listen) Modifier.offset(y = DesignTokens.Layout.spaceMdDp) else Modifier)
                 .padding(horizontal = DesignTokens.Layout.gutterDp)
                 .height(DesignTokens.Layout.chipHeightDp),
             verticalAlignment = Alignment.CenterVertically,

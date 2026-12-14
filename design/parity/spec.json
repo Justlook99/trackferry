@@ -63,13 +63,13 @@
     "home.hint": {
       "page": "home",
       "y": 381,
-      "h": 58,
+      "h": 24,
       "fontSize": 15,
       "fontWeight": 400
     },
     "home.title": {
       "page": "home",
-      "y": 443,
+      "y": 409,
       "h": 48,
       "fontSize": 38,
       "fontWeight": 480,
@@ -78,7 +78,7 @@
     "home.prev": {
       "page": "home",
       "x": 91.5,
-      "y": 723,
+      "y": 731,
       "w": 48,
       "h": 48,
       "radius": 24
@@ -86,7 +86,7 @@
     "home.play": {
       "page": "home",
       "x": 176,
-      "y": 717,
+      "y": 725,
       "w": 60,
       "h": 60,
       "radius": 30
@@ -94,7 +94,7 @@
     "home.outputChip": {
       "page": "home",
       "x": 18,
-      "y": 777,
+      "y": 785,
       "h": 44,
       "radius": 12,
       "fontSize": 15
@@ -102,7 +102,7 @@
     "home.footButton": {
       "page": "home",
       "x": 317,
-      "y": 777,
+      "y": 785,
       "w": 44,
       "h": 44,
       "radius": 22
