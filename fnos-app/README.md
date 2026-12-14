@@ -43,12 +43,16 @@ fnos-app/
 │   ├── server/             程序本体（构建时现编，不进 Git）
 │   └── ui/
 │       ├── config          桌面图标定义，入口名 = desktop_applaunchname
-│       └── images/         桌面图标 64 / 256
+│       └── images/         「跃水」动态桌面图标 64 / 256（APNG）
 ├── cmd/                    生命周期脚本，见下
 ├── wizard/                 四份向导，见下
 ├── build.sh                检查 + 编译 + 打包 + 自检
 └── .gitignore
 ```
+
+桌面入口通过 `app/ui/config` 的 `images/icon_{0}.png` 加载 `icon_64.png` 和
+`icon_256.png`。两张图都是循环播放的 APNG，默认帧保留原来的金鱼标志。
+更新图标时请保留动画帧。包根目录的 `ICON.PNG` 和 `ICON_256.PNG` 仍使用静态 PNG，供应用中心显示。
 
 ---
 
