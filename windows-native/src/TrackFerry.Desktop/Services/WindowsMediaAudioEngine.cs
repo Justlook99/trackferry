@@ -25,7 +25,8 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
     private readonly SynthFallbackAudioEngine _sandboxFallback = new();
     private readonly MediaPlayer _player;
     private readonly MediaPlayer _previewPlayer;
-    private readonly string _cacheDir;
+    private readonly Func<string> _cacheDirectory;
+    private string CacheDirectory => _cacheDirectory();
     private readonly object _sync = new();
 
     private MediaSource? _currentMediaSource;
@@ -72,15 +73,13 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
 
     public WindowsMediaAudioEngine(
         Func<string, string, string?, CancellationToken, Task<string?>> streamDownloader,
-        Func<string> streamCacheNamespace)
+        Func<string> streamCacheNamespace,
+        Func<string> cacheDirectory)
     {
         _streamDownloader = streamDownloader;
         _streamCacheNamespace = streamCacheNamespace;
-        _cacheDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "TrackFerry",
-            "stream-cache");
-        Directory.CreateDirectory(_cacheDir);
+        _cacheDirectory = cacheDirectory;
+        Directory.CreateDirectory(CacheDirectory);
 
         _player = new MediaPlayer
         {
@@ -126,9 +125,10 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
     public (string? CachedPath, string CachePath) GetRangeCachePaths(TrackItem track, string streamUri)
     {
         var hash = StreamCacheKey(track, streamUri);
-        var existing = FindCachedAudioByPrefix(_cacheDir, hash);
+        var directory = CacheDirectory;
+        var existing = FindCachedAudioByPrefix(directory, hash);
         if (existing is null) TrimStreamCache();
-        return (existing, Path.Combine(_cacheDir, hash + ".audio"));
+        return (existing, Path.Combine(directory, hash + ".audio"));
     }
 
     public async Task LoadTrackAsync(TrackItem track, string streamUri, bool gaplessPreload = false, CancellationToken ct = default)
@@ -248,14 +248,15 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
 
         var hash = StreamCacheKey(track, streamUri);
         // 通配匹配任意已知音频扩展名（.flac / .mp3 / .m4a / .wav / .ogg），彻底解决 FLAC 缓存未命中重复下载
-        var existing = FindCachedAudioByPrefix(_cacheDir, hash);
+        var directory = CacheDirectory;
+        var existing = FindCachedAudioByPrefix(directory, hash);
         if (!string.IsNullOrWhiteSpace(existing))
         {
             return existing;
         }
 
         var fallbackExt = GuessAudioExtension(track.Format, streamUri);
-        var destinationWithoutExt = Path.Combine(_cacheDir, hash);
+        var destinationWithoutExt = Path.Combine(directory, hash);
         var savedPath = await _streamDownloader(streamUri, destinationWithoutExt, fallbackExt, ct).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(savedPath) || !File.Exists(savedPath) || ct.IsCancellationRequested)
         {
@@ -356,7 +357,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
         try
         {
             var cutoff = DateTime.UtcNow.AddMinutes(-3);
-            foreach (var f in new DirectoryInfo(_cacheDir).GetFiles("ai-preview-*"))
+            foreach (var f in new DirectoryInfo(CacheDirectory).GetFiles("ai-preview-*"))
             {
                 if (f.LastWriteTimeUtc < cutoff)
                 {
@@ -372,11 +373,9 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
         try
         {
             CleanupOldPreviewFiles();
-            var files = new DirectoryInfo(_cacheDir)
+            var files = new DirectoryInfo(CacheDirectory)
                 .GetFiles()
-                .Where(f => !f.Name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) &&
-                            !f.Name.EndsWith(".part", StringComparison.OrdinalIgnoreCase) &&
-                            !f.Name.StartsWith("ai-preview-", StringComparison.OrdinalIgnoreCase))
+                .Where(file => TrackFerry.CoreBridge.Data.CoreMusicRepository.IsStreamCacheFile(file.Name))
                 .OrderByDescending(f => f.LastWriteTimeUtc)
                 .Skip(24)
                 .ToList();
@@ -399,7 +398,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
             CleanupOldPreviewFiles();
             var ext = DetectExtensionByMagic(audioBytes)
                 ?? (contentType?.Contains("wav", StringComparison.OrdinalIgnoreCase) == true ? ".wav" : ".mp3");
-            var path = Path.Combine(_cacheDir, $"ai-preview-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}{ext}");
+            var path = Path.Combine(CacheDirectory, $"ai-preview-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}{ext}");
             await File.WriteAllBytesAsync(path, audioBytes).ConfigureAwait(false);
             var next = MediaSource.CreateFromUri(new Uri(path, UriKind.Absolute));
             var old = Interlocked.Exchange(ref _previewMediaSource, next);

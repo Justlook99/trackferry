@@ -10,6 +10,13 @@ use crate::sources::SourceCatalog;
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
     Contract,
+    Experience {
+        confirmed: bool,
+        known: bool,
+        present: bool,
+        #[serde(default)]
+        value: Value,
+    },
     PlaylistProgress {
         id: String,
         position_ms: u64,
@@ -139,7 +146,34 @@ enum QualityRoute {
 
 pub(crate) fn call(command: &str) -> TfResult<Value> {
     let response = match serde_json::from_str(command)? {
-        Request::Contract => json!(3),
+        Request::Contract => json!(4),
+        Request::Experience {
+            confirmed,
+            known,
+            present,
+            value,
+        } => {
+            let state = (
+                value["policy"].as_str(),
+                value["mode"].as_str(),
+                value["can_change_mode"].as_bool(),
+            );
+            let (mode, change) = match (confirmed, present, state) {
+                (true, false, _) if !known && value.is_null() => ("legacy", false),
+                (true, true, (Some("local_only"), _, _)) => ("local_player", false),
+                (
+                    true,
+                    true,
+                    (
+                        Some("switchable"),
+                        Some(mode @ ("local_player" | "home_control")),
+                        Some(true),
+                    ),
+                ) => (mode, true),
+                _ => ("unconfirmed", false),
+            };
+            json!({"mode":mode, "can_change_mode":change})
+        }
         Request::PlaylistProgress {
             id,
             position_ms,

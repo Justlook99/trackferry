@@ -19,10 +19,7 @@
             HorizontalAlignment="Right"
             VerticalAlignment="Stretch"
             Margin="16,46,14,14"
-            CornerRadius="14"
-            Background="{ThemeResource TfSheetSolidBrush}"
-            BorderBrush="{ThemeResource TfLineBrush}"
-            BorderThickness="1"
+            Style="{StaticResource TfSheetSurface}"
             Padding="24,20,24,18">
             <Grid RowSpacing="12">
                 <Grid.RowDefinitions>

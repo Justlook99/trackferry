@@ -264,12 +264,21 @@ public sealed partial class SpeakersPage : Page
 
         var stack = new StackPanel { Spacing = 12 };
 
-        var header = new Grid();
+        var header = new Grid { ColumnSpacing = 10 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition());
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(new Image { Source = BrandAssets.Speaker(), Width = 42, Height = 48, Stretch = Stretch.Uniform });
         var titleStack = new StackPanel { Spacing = 3 };
         titleStack.Children.Add(new TextBlock { Text = string.IsNullOrWhiteSpace(spk.Alias) ? spk.Name : $"{spk.Alias} ({spk.Name})", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(palette.Ink) });
-        var watchTxt = !string.IsNullOrEmpty(spk.WatchState) ? $" · 监听 {spk.WatchState}（{spk.WatchRecorded}）" : "";
+        var watchTxt = spk.WatchState switch
+        {
+            "listening" => $" · 已记录 {spk.WatchRecorded} 条", "starting" => " · 正在连接",
+            "paused" => " · 监听暂停", "error" => " · 读取失败", "unsupported" => " · 暂不支持监听", _ => ""
+        };
+        var presence = spk.Presence switch { "online" => "在线", "offline" => "离线", _ => "状态未知" };
         var nowText = string.IsNullOrWhiteSpace(spk.CurrentTrackTitle) ? "当前空闲" : $"正在放：{spk.CurrentTrackTitle} - {spk.CurrentTrackArtist}";
-        titleStack.Children.Add(new TextBlock { Text = $"{spk.Hardware} · {spk.Presence}{watchTxt} · {nowText}", FontSize = 12, Foreground = new SolidColorBrush(palette.Ink2) });
+        titleStack.Children.Add(new TextBlock { Text = $"{spk.Hardware} · {presence}{watchTxt} · {nowText}", FontSize = 12, Foreground = new SolidColorBrush(palette.Ink2), TextTrimming = TextTrimming.CharacterEllipsis });
 
         var headerActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         if (spk.CanWake && spk.InAccount)
@@ -286,6 +295,8 @@ public sealed partial class SpeakersPage : Page
         headerActions.Children.Add(aiBtn);
         headerActions.Children.Add(testBtn);
 
+        Grid.SetColumn(titleStack, 1);
+        Grid.SetColumn(headerActions, 2);
         header.Children.Add(titleStack);
         header.Children.Add(headerActions);
         stack.Children.Add(header);

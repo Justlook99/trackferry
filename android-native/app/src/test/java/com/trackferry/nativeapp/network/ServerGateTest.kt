@@ -52,6 +52,23 @@ class ServerGateTest {
     }
 
     @Test
+    fun listeningModeOnlySendsMusicIdentityAndOwnDeviceRequests() {
+        val service = fake()
+        val config = ServerConfig(lanUrl = service.base, deviceToken = "fictional")
+        val client = OkHttpClient.Builder().addInterceptor(ServerGate({ config }, { service.base }, {}, { false })).build()
+        val blocked = listOf("live", "devices", "devices/1/play", "alarms", "library/missing", "acquire", "sources", "users",
+            "tv/outputs", "client/v1/live", "client/v1/outputs", "client/v1/handoff", "client/v1/update/server/install")
+        blocked.forEach { route ->
+            val attempt = runCatching { get(client, "${service.base}/api/$route", config.deviceToken) }
+            assertTrue(route, attempt.exceptionOrNull() is java.io.IOException)
+        }
+        assertTrue(service.seen.isEmpty())
+        val allowed = listOf("me/devices", "client/v1/me", "here", "client/v1/update", "client/v1/stream/1")
+        allowed.forEach { route -> assertEquals(200, get(client, "${service.base}/api/$route", config.deviceToken)) }
+        assertEquals(allowed.map { "/api/$it" }, service.seen.map { it.path })
+    }
+
+    @Test
     fun publicPlainHttpIsFlaggedNotBlocked() {
         listOf(
             "http://192.168.88.7:18561", "http://10.0.0.2", "http://172.16.3.4", "http://172.31.3.4",

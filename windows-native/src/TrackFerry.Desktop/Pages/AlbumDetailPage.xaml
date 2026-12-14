@@ -22,8 +22,8 @@
             <Grid Width="192" Height="168">
                 <Grid Width="148" Height="148" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Ellipse Fill="#16191D" />
-                    <Ellipse Width="128" Height="128" Stroke="#24FFFFFF" StrokeThickness="0.8" />
-                    <Ellipse Width="96" Height="96" Stroke="#1CFFFFFF" StrokeThickness="0.8" />
+                    <Ellipse Width="128" Height="128" Stroke="#24FFFFFF" StrokeThickness="1" />
+                    <Ellipse Width="96" Height="96" Stroke="#1CFFFFFF" StrokeThickness="1" />
                     <Ellipse Width="42" Height="42" Fill="{ThemeResource TfStoneBrush}" />
                     <Ellipse Width="11" Height="11" Fill="#16191D" />
                 </Grid>

@@ -1,8 +1,12 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"time"
+
+	"trackferry/internal/store"
 )
 
 // liveFor bounds one connection; the browser reconnects, and its session is checked again.
@@ -22,6 +26,12 @@ func (s *Server) liveEventsWithUpdates(w http.ResponseWriter, r *http.Request, u
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Accel-Buffering", "no")
+	defer func() {
+		if errors.Is(context.Cause(r.Context()), store.ErrLocalOnly) {
+			_, _ = w.Write([]byte("event: experience_changed\ndata: {}\n\n"))
+			_ = rc.Flush()
+		}
+	}()
 	end := time.NewTimer(liveFor)
 	defer end.Stop()
 	beat := time.NewTicker(20 * time.Second)
@@ -48,6 +58,9 @@ func (s *Server) liveEventsWithUpdates(w http.ResponseWriter, r *http.Request, u
 				return
 			}
 			msg = m
+		}
+		if r.Context().Err() != nil {
+			return
 		}
 		if len(msg) == 0 {
 			continue

@@ -328,6 +328,9 @@ impl TrackFerryClient {
         let (url, token) = self.resolve_endpoint(path)?;
         let agent = self.build_agent();
         let mut req = agent.get(&url).set("X-Requested-With", "trackferry");
+        if path == "/api/client/v1/me" {
+            req = req.set("X-TrackFerry-Experience", "1");
+        }
         if let Some(tok) = token {
             req = req.set("Authorization", &format!("Bearer {}", tok));
         }

@@ -17,6 +17,13 @@ const GOLDEN_JSON: &str = include_str!("../testdata/go_wire_golden.json");
 #[test]
 fn deserializes_all_go_wire_golden_contracts_losslessly() {
     let root: Value = serde_json::from_str(GOLDEN_JSON).expect("Golden JSON 必须是合法 JSON");
+    let me: tf_core::models::MeInfo = serde_json::from_value(root["client_me"].clone()).unwrap();
+    assert_eq!(me.server_id.as_deref(), Some("test-server"));
+    let experience = me.experience.unwrap();
+    assert_eq!(experience.policy, "local_only");
+    assert_eq!(experience.mode, "local_player");
+    assert!(!experience.can_change_mode);
+    assert!(!me.can.alarm_devices.can_manage_any());
 
     // 1. /api/client/v1/library/sync -> LibrarySyncDelta -> LibraryStore
     let sync: LibrarySyncDelta =

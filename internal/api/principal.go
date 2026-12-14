@@ -21,15 +21,28 @@ const (
 	PrincipalSystem PrincipalKind = "system" // 固定令牌（HA/脚本），权限等同管理员
 )
 
+type ExperiencePolicy string
+type ExperienceMode string
+
+const (
+	ExperienceLocalOnly   ExperiencePolicy = store.LocalOnly
+	ExperienceSwitchable  ExperiencePolicy = store.Switchable
+	ExperienceLocalPlayer ExperienceMode   = store.LocalPlayer
+	ExperienceHomeControl ExperienceMode   = store.HomeControl
+	experienceHeader                       = "X-TrackFerry-Experience"
+)
+
 // Principal 表示已通过身份解析的请求主体，后续所有权限判断均只看它。
 type Principal struct {
-	Kind         PrincipalKind
-	UserID       int64
-	Username     string
-	DisplayName  string
-	Role         string // "admin" | "member" | ""
-	DeviceID     string // 原生端设备 ID（如适用）
-	SessionToken string // 网页 Cookie 令牌（如适用）
+	Kind             PrincipalKind
+	UserID           int64
+	Username         string
+	DisplayName      string
+	Role             string // "admin" | "member" | ""
+	DeviceID         string // 原生端设备 ID（如适用）
+	SessionToken     string // 网页 Cookie 令牌（如适用）
+	ExperiencePolicy ExperiencePolicy
+	ExperienceMode   ExperienceMode
 }
 
 func (p Principal) IsAdmin() bool {
@@ -42,6 +55,19 @@ func (p Principal) IsMember() bool {
 
 func (p Principal) IsFamily() bool {
 	return p.Kind == PrincipalFamily
+}
+
+func (p Principal) IsLocalPlayer() bool {
+	return p.Kind == PrincipalUser && p.ExperienceMode == ExperienceLocalPlayer
+}
+
+func (p Principal) CanUseHomeControl() bool {
+	return p.Kind == PrincipalSystem || p.Kind == PrincipalFamily ||
+		p.Kind == PrincipalUser && p.ExperiencePolicy == ExperienceSwitchable && p.ExperienceMode == ExperienceHomeControl
+}
+
+func (p Principal) CanChangeExperienceMode() bool {
+	return p.Kind == PrincipalUser && p.ExperiencePolicy == ExperienceSwitchable
 }
 
 type principalCtxKey struct{}
@@ -103,23 +129,9 @@ func (s *Server) resolvePrincipal(r *http.Request) (Principal, bool, bool) {
 	if s.Store != nil {
 		if token := extractBearerToken(r); token != "" {
 			sum := sha256.Sum256([]byte(token))
-			if dev, err := s.Store.ClientDeviceByToken(r.Context(), sum[:]); err == nil {
-				uid := dev.UserID
-				if uid <= 0 {
-					uid = 1
-				}
-				u, uerr := s.Store.UserByID(r.Context(), uid)
-				if uerr == nil && !u.Disabled {
-					s.touchClientAsync(dev.ID, detectClientLink(r))
-					return Principal{
-						Kind:        PrincipalUser,
-						UserID:      u.ID,
-						Username:    u.Username,
-						DisplayName: u.DisplayName,
-						Role:        u.Role,
-						DeviceID:    dev.ID,
-					}, false, true
-				}
+			if dev, u, err := s.Store.ClientUserByToken(r.Context(), sum[:]); err == nil && !u.Disabled {
+				s.touchClientAsync(dev.ID, detectClientLink(r))
+				return userPrincipal(u, dev.ID, ""), false, true
 			}
 		}
 	}
@@ -128,14 +140,7 @@ func (s *Server) resolvePrincipal(r *http.Request) (Principal, bool, bool) {
 	if s.Store != nil {
 		if ck, err := r.Cookie(sessionCookie); err == nil && ck.Value != "" {
 			if u, _, err := s.Store.SessionUser(r.Context(), ck.Value, time.Now()); err == nil && !u.Disabled {
-				return Principal{
-					Kind:         PrincipalUser,
-					UserID:       u.ID,
-					Username:     u.Username,
-					DisplayName:  u.DisplayName,
-					Role:         u.Role,
-					SessionToken: ck.Value,
-				}, true, true
+				return userPrincipal(u, "", ck.Value), true, true
 			}
 		}
 	}
@@ -143,8 +148,26 @@ func (s *Server) resolvePrincipal(r *http.Request) (Principal, bool, bool) {
 	return Principal{}, false, false
 }
 
+func userPrincipal(user store.User, deviceID, sessionToken string) Principal {
+	principal := Principal{
+		Kind: PrincipalUser, UserID: user.ID, Username: user.Username, DisplayName: user.DisplayName,
+		Role: user.Role, DeviceID: deviceID, SessionToken: sessionToken,
+		ExperiencePolicy: ExperienceLocalOnly, ExperienceMode: ExperienceLocalPlayer,
+	}
+	if user.ExperiencePolicy == store.Switchable && (user.ExperienceMode == store.HomeControl || user.ExperienceMode == store.LocalPlayer) {
+		principal.ExperiencePolicy = ExperienceSwitchable
+		principal.ExperienceMode = ExperienceMode(user.ExperienceMode)
+	}
+	return principal
+}
+
+func experienceNegotiated(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get(experienceHeader)) == "1"
+}
+
 // requireRole 按声明的角色拦截请求；未登录返回 401，权限不足统一返回 403 forbidden。
 func (s *Server) requireRole(role RouteRole, next http.Handler) http.Handler {
+	next = s.guardExperience(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, needCSRF, ok := s.resolvePrincipal(r)
 		if !ok {
@@ -179,10 +202,13 @@ func (s *Server) buildUserCapabilities(ctx context.Context, p Principal) (userOb
 			"alarm_devices": "*",
 			"manage_lists":  "all",
 		}
+		if p.IsLocalPlayer() {
+			canObj["alarm_devices"] = []string{}
+		}
 		return userObj, canObj
 	}
 	alarmDevs := []string{}
-	if s.Store != nil && p.UserID > 0 {
+	if s.Store != nil && p.UserID > 0 && !p.IsLocalPlayer() {
 		if list, err := s.Store.AlarmGrantDevices(ctx, p.UserID); err == nil && list != nil {
 			alarmDevs = list
 		}

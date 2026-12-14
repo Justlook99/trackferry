@@ -29,7 +29,7 @@ public sealed class TrayMenuWindow : Window
     private readonly IntPtr _hwnd;
     private readonly AppWindow _appWindow;
     private bool _shown;
-    private Controls.MorphIcon? _playIcon;
+    private Controls.PlayOrb? _playIcon;
 
     public TrayMenuWindow()
     {
@@ -61,10 +61,12 @@ public sealed class TrayMenuWindow : Window
     {
         DetachPlayback();
         var p = _services.ThemeManager.CurrentPalette;
+        var material = _services.ThemeManager.Backdrop;
+        try { SystemBackdrop = ThemeManager.CreateSystemBackdrop(material); } catch { SystemBackdrop = null; }
         var root = new Grid
         {
             RequestedTheme = p.IsDark ? ElementTheme.Dark : ElementTheme.Light,
-            Background = new SolidColorBrush(p.SheetSolid with { A = 255 }), // 菜单不透明：半透明底在系统深色下会把字吞掉
+            Background = new SolidColorBrush(p.SheetSolid with { A = SystemBackdrop is null ? (byte)255 : (byte)(255 * WindowMaterial.SheetTint(material, p.IsDark)) }),
             Padding = new Thickness(6, PadY, 6, PadY)
         };
         root.KeyDown += (_, e) =>
@@ -90,7 +92,6 @@ public sealed class TrayMenuWindow : Window
             height += ItemHeight;
         }
         Content = root;
-        try { SystemBackdrop = null; } catch { }
 
         var scale = Math.Max(1.0, Win32Interop.GetDpiForWindow(_hwnd) / 96.0);
         var w = (int)Math.Ceiling(MenuWidth * scale);
@@ -190,19 +191,19 @@ public sealed class TrayMenuWindow : Window
             Height = TransportHeight,
             Padding = new Thickness(0, 2, 0, 6)
         };
-        _playIcon = new Controls.MorphIcon { Kind = Controls.IconKind.Playback, Active = store.IsPlaying, Size = 14 };
-        row.Children.Add(RoundButton(new Controls.MorphIcon { Kind = Controls.IconKind.Previous, Size = 14, Foreground = new SolidColorBrush(p.Ink) }, "上一首", "Ctrl+Alt+←", () => _ = store.PreviousAsync()));
-        row.Children.Add(RoundButton(_playIcon, store.IsPlaying ? "暂停" : "播放", "Ctrl+Alt+空格", () => _ = store.TogglePlayPauseAsync()));
-        row.Children.Add(RoundButton(new Controls.MorphIcon { Kind = Controls.IconKind.Next, Size = 14, Foreground = new SolidColorBrush(p.Ink) }, "下一首", "Ctrl+Alt+→", () => _ = store.NextAsync()));
+        _playIcon = new Controls.PlayOrb { Active = store.IsPlaying };
+        row.Children.Add(RoundButton(new Controls.MorphIcon { Kind = Controls.IconKind.Previous, Size = 14, Foreground = new SolidColorBrush(p.Ink) }, "上一首", _services.BindingFor("global-prev").Label, () => _ = store.PreviousAsync()));
+        row.Children.Add(RoundButton(_playIcon, store.IsPlaying ? "暂停" : "播放", _services.BindingFor("global-play").Label, () => _ = store.TogglePlayPauseAsync()));
+        row.Children.Add(RoundButton(new Controls.MorphIcon { Kind = Controls.IconKind.Next, Size = 14, Foreground = new SolidColorBrush(p.Ink) }, "下一首", _services.BindingFor("global-next").Label, () => _ = store.NextAsync()));
         return row;
     }
 
     private bool HasShortcut(string shortcut) => _services.GlobalHotkeysEnabled &&
         _services.Hotkeys is { } hotkeys && !hotkeys.Conflicts.Contains(shortcut);
 
-    private Button RoundButton(Controls.MorphIcon glyph, string name, string shortcut, Action click)
+    private Button RoundButton(FrameworkElement glyph, string name, string shortcut, Action click)
     {
-        var style = glyph.Kind == Controls.IconKind.Playback ? "TfPlayButtonStyle" : "TfIconButtonStyle";
+        var style = glyph is Controls.PlayOrb ? "TfPlayButtonStyle" : "TfIconButtonStyle";
         var button = new Button
         {
             Style = (Style)Application.Current.Resources[style],

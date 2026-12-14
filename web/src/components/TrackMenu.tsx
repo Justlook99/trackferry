@@ -12,6 +12,7 @@ import { SpeakerChip } from './SpeakerChip';
 import { activeTV, useTVOutputs } from '../tv';
 import { useToast } from './Toast';
 import { tookNote } from '../took';
+import { localPlayer } from '../experience';
 
 const icon = (d: string) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
 
@@ -43,7 +44,7 @@ export function TrackMenu({ track, from, devices, navigate }: { track: Track; fr
       {open && (
         <Sheet title={track.title} className="track-menu-sheet" onClose={() => setOpen(false)}>
           <p className="sheet-by">{[singer(track.artist), length(track.duration_ms)].filter(Boolean).join('　')}</p>
-          {(list.length > 0 || tvs.some((item) => item.online)) && <div className="track-menu-output"><SpeakerChip devices={devices} value={target} onChange={setTarget} title="播放到" showTitle televisions inline /></div>}
+          {!localPlayer() && (list.length > 0 || tvs.some((item) => item.online)) && <div className="track-menu-output"><SpeakerChip devices={devices} value={target} onChange={setTarget} title="播放到" showTitle televisions inline /></div>}
           <div className="send">
             <button type="button" onClick={() => send('now')}><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M8 5.2v13.6L19 12z" /></svg>从这首开始</button>
             <button type="button" onClick={() => send('next')}>{icon('M4 7h10M4 12h7M4 17h7M15 11.5v7l5.5-3.5z')}下一首放</button>

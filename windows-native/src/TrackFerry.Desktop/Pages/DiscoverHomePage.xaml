@@ -137,7 +137,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="家中设备" FontSize="18" FontWeight="Bold" CharacterSpacing="-10" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="DevicesTitle" Text="家中设备" FontSize="18" FontWeight="Bold" CharacterSpacing="-10" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
                             <Border x:Name="DevicesSummaryChip" Grid.Column="1" CornerRadius="11" Padding="10,3" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <Ellipse x:Name="DevicesSummaryDot" Width="7" Height="7" VerticalAlignment="Center" Fill="{ThemeResource TfOkBrush}" />
@@ -145,13 +145,20 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
-                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="-8,0" Padding="8,0">
+                        <ScrollViewer x:Name="HomeDeviceScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="-8,0" Padding="8,0">
                             <StackPanel x:Name="HomeDevicesStack" Spacing="2" />
                         </ScrollViewer>
-                        <Button Grid.Row="2" Click="OnOpenSpeakersClick" HorizontalAlignment="Left" Style="{StaticResource GhostButton}" Padding="8,6" Margin="-8,0,0,0" Foreground="{ThemeResource TfStoneBrush}">
+                        <Button x:Name="DevicesLink" Grid.Row="2" Click="OnOpenSpeakersClick" HorizontalAlignment="Left" Style="{StaticResource GhostButton}" Padding="8,6" Margin="-8,0,0,0" Foreground="{ThemeResource TfStoneBrush}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <TextBlock Text="音箱管理" FontSize="13" FontWeight="SemiBold" />
+                                <TextBlock x:Name="DevicesAction" Text="音箱管理" FontSize="13" FontWeight="SemiBold" />
                                 <controls:MorphIcon Kind="Right" Size="10" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="RecentLink" Grid.Row="2" Click="OnRecentClick" Visibility="Collapsed"
+                                Style="{StaticResource GhostButton}" HorizontalAlignment="Right" Padding="8,6" Margin="0,0,-8,0">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <controls:MorphIcon Kind="Clock" Size="13" />
+                                <TextBlock x:Name="RecentLabel" Text="最近播放" FontSize="13" />
                             </StackPanel>
                         </Button>
                     </Grid>

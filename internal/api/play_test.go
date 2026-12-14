@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
 	"trackferry/internal/library"
+	"trackferry/internal/listrules"
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
@@ -59,6 +61,49 @@ func TestBrowserCollectionIsIndependentOfTheDisplayPage(t *testing.T) {
 	allArtist := ids("/api/here?source=artist&name="+artist, "songs")
 	if len(artists) != count || !slices.Equal(artists, allArtist) {
 		t.Fatal("artist list truncated or reordered", len(artists), len(allArtist))
+	}
+}
+
+func TestLibraryRandomIgnoresSingleFollowAndSkipsExcludedTracks(t *testing.T) {
+	server, _ := newServer(t)
+	rows := make([]store.TrackRow, listrules.Follow+8)
+	for index := range rows {
+		title := fmt.Sprintf("示例歌曲%04d", index)
+		rows[index] = store.TrackRow{Path: title + ".flac", Title: title, Artist: "虚构歌手", DurationMS: 180000}
+	}
+	if err := server.Store.SaveTracks(t.Context(), 1, rows, nil); err != nil {
+		t.Fatal(err)
+	}
+	server.Library = library.New(t.TempDir(), server.Store, server.Log)
+	if err := server.Library.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := takeover.SavePrefs(t.Context(), server.Store, takeover.Prefs{Single: false, Pool: "favorites"}); err != nil {
+		t.Fatal(err)
+	}
+	server.Library.SetRandomExcluded(map[string]bool{rows[0].Path: true})
+	for _, endpoint := range []struct {
+		handler func(http.ResponseWriter, *http.Request)
+		field   string
+	}{{server.hereList, "songs"}, {server.tvQueue, "tracks"}} {
+		response := httptest.NewRecorder()
+		endpoint.handler(response, httptest.NewRequest("GET", "/?source=library_random", nil))
+		var payload map[string]json.RawMessage
+		var songs []struct {
+			ID int64 `json:"id"`
+		}
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &payload) != nil ||
+			json.Unmarshal(payload[endpoint.field], &songs) != nil || len(songs) != listrules.Follow {
+			t.Fatalf("%s: status=%d count=%d", endpoint.field, response.Code, len(songs))
+		}
+		seen := make(map[int64]bool)
+		for _, song := range songs {
+			track, exists := server.Library.Track(song.ID)
+			if !exists || seen[song.ID] || track.Path == rows[0].Path {
+				t.Fatalf("invalid random track %d", song.ID)
+			}
+			seen[song.ID] = true
+		}
 	}
 }
 

@@ -1,4 +1,23 @@
 {
+  "client_me": {
+    "can": {
+      "alarm_devices": [],
+      "manage_lists": "some",
+      "settings": false
+    },
+    "experience": {
+      "policy": "local_only",
+      "mode": "local_player",
+      "can_change_mode": false
+    },
+    "server_id": "test-server",
+    "user": {
+      "id": 2,
+      "name": "听众",
+      "role": "member",
+      "username": ""
+    }
+  },
   "here_list": {
     "list": "接着随机放",
     "songs": [

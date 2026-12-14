@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, setUnauthorizedHandler, type Account as AccountT, type Device, type Session, type SyncInfo } from './api';
 import { buildSessionInfo, SessionProvider } from './session';
 import { href, isLibraryCatalog, morph, readPlace, type Page, type Place } from './nav';
@@ -17,6 +17,23 @@ import { lookAt } from './ear';
 import { TVPresence } from './components/TVPresence';
 import { monitorTV, tvTarget } from './tv';
 import { seedPublicURL } from './publicurl';
+import { changed, experienceVersion, holdRemote, localPlayer, modePage, readExperience } from './experience';
+import { setRemoteLiveEnabled } from './live';
+import { bindPlayer } from './here';
+import { cancelRemotePlay } from './playback';
+
+const ExperiencePage = lazy(() => import('./pages/Experience'));
+const LocalPlayer = lazy(() => import('./local-player/LocalPlayer'));
+const identitySignal = 'trackferry.identity.changed';
+function broadcastChange() {
+  if ('BroadcastChannel' in window) {
+    const channel = new BroadcastChannel(identitySignal);
+    channel.postMessage('refresh');
+    channel.close();
+  } else {
+    try { localStorage.setItem(identitySignal, String(Date.now())); } catch { /* unavailable */ }
+  }
+}
 
 // Pages arrive on their own, right after the first one is up.
 const load = {
@@ -59,6 +76,10 @@ export default function App() {
 
 function Inner() {
   const [session, setSession] = useState<Session | null>(null);
+  const [modeRoute, setModeRoute] = useState(() => modePage() ? location.hash : '');
+  const checking = useRef(0);
+  const active = useRef<Session | null>(null);
+  const full = !!session?.authenticated && session.experience?.mode !== 'local_player' && !modeRoute;
   const [fatal, setFatal] = useState<string | null>(null);
   const [data, setData] = useState<Data | null>(null);
   const [place, setPlace] = useState<Place | null>(readPlace());
@@ -66,15 +87,48 @@ function Inner() {
   useEffect(() => { shown.current = place; }, [place]);
   const [, arrived] = useState(0);
   const [pairing, setPairing] = useState(false);
-  useEffect(() => { if (place?.page === 'home' && place.id) lookAt(tvTarget(place.id)); }, [place]);
+  useEffect(() => { if (full && place?.page === 'home' && place.id) lookAt(tvTarget(place.id)); }, [place, full]);
   useEffect(() => { if (place) ready(place.page).then(() => arrived((n) => n + 1)); }, [place?.page]); // eslint-disable-line react-hooks/exhaustive-deps
   const [scanOnAccount, setScanOnAccount] = useState(false);
 
   const loadSession = useCallback(async () => {
+    const check = ++checking.current;
     try {
+      let next: Session;
+      try { next = readExperience(await api.session()); }
+      catch (error) {
+        if (check !== checking.current || error instanceof ApiError) throw error;
+        next = readExperience(await api.session());
+      }
+      if (check !== checking.current) return;
+      const old = active.current;
+      const local = next.authenticated && next.experience?.mode === 'local_player';
+      if (old?.user?.id !== next.user?.id || old?.server_id !== next.server_id || local || !next.authenticated) {
+        setData(null);
+        setPairing(false);
+        cancelRemotePlay();
+      }
+      if (modePage() && next.authenticated) {
+        if (next.experience && !next.experience.can_change_mode) {
+          history.replaceState(null, '', '#/home');
+          setPlace({ page: 'home' });
+        } else if (location.hash.endsWith('/members') && (local || !next.can?.settings)) {
+          history.replaceState(null, '', '#/experience');
+        }
+      }
+      setRemoteLiveEnabled(next.authenticated && !local && !modePage());
+      active.current = next;
+      const restored = bindPlayer(next);
+      await restored;
+      if (check !== checking.current) return;
+      setModeRoute(modePage() ? location.hash : '');
       setFatal(null);
-      setSession(await api.session());
+      setSession(next);
     } catch (e) {
+      if (check !== checking.current) return;
+      if (localPlayer() && e instanceof ApiError && e.status === 0) return;
+      holdRemote(true);
+      setRemoteLiveEnabled(false);
       setFatal((e as ApiError).message);
     }
   }, []);
@@ -85,18 +139,28 @@ function Inner() {
     : true;
 
   const loadData = useCallback(async (admin: boolean) => {
+    const version = experienceVersion();
     const [x, d] = await Promise.all([
       admin ? api.xiaomi() : Promise.resolve({ account: { linked: true, relink_required: false } as AccountT }),
       api.devices(),
     ]);
-    setData({ account: x.account, devices: d.devices, takeoverSupported: d.takeover_supported });
+    if (version === experienceVersion() && !localPlayer() && !modePage())
+      setData({ account: x.account, devices: d.devices, takeoverSupported: d.takeover_supported });
     return { account: x.account, devices: d.devices };
   }, []);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => setSession((s) => (s ? { ...s, authenticated: false } : s)));
+    setUnauthorizedHandler(() => {
+      checking.current++;
+      active.current = null;
+      void bindPlayer(null);
+      setRemoteLiveEnabled(false);
+      setData(null);
+      setSession((old) => old ? { ...old, authenticated: false, experience: undefined } : null);
+    });
     loadSession();
     const onPop = () => {
+      if (modePage() || localPlayer()) return;
       const p = readPlace();
       // A plain link (#/partners) arrives here too: another page starts at its top, as navigate's do.
       const moved = (shown.current?.page ?? 'home') !== (p?.page ?? 'home');
@@ -106,16 +170,47 @@ function Inner() {
         else morph(change);
       });
     };
+    const refresh = () => { void loadSession(); };
+    const onHash = () => {
+      const route = modePage() ? location.hash : '';
+      setModeRoute((old) => {
+        if (old && !route && !localPlayer()) queueMicrotask(onPop);
+        return route;
+      });
+      if (route && active.current?.authenticated) refresh();
+    };
+    const onPage = (event: PageTransitionEvent) => { if (event.persisted) refresh(); };
+    const onVisible = () => { if (!document.hidden && localPlayer()) refresh(); };
+    const channel = 'BroadcastChannel' in window ? new BroadcastChannel(identitySignal) : null;
+    const onStorage = (event: StorageEvent) => { if (event.key === identitySignal) refresh(); };
+    if (channel) channel.onmessage = refresh;
     window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
+    window.addEventListener('hashchange', onHash);
+    window.addEventListener(changed, refresh);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('online', refresh);
+    window.addEventListener('pageshow', onPage);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      checking.current++;
+      channel?.close();
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener(changed, refresh);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('online', refresh);
+      window.removeEventListener('pageshow', onPage);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [loadSession]);
 
   useEffect(() => {
-    if (!session?.authenticated) return;
+    if (!session?.authenticated || !full) return;
+    let valid = true;
     const admin = session.can?.settings ?? true;
     loadData(admin)
       .then(({ account, devices }) => {
-        if (readPlace()) return;
+        if (!valid || readPlace()) return;
         // Fresh install: walk through the setup. Otherwise land on the stage.
         let skipped = false;
         try { skipped = localStorage.getItem('trackferry.skip-xiaomi') === '1'; } catch { /* no storage: ask again */ }
@@ -123,8 +218,9 @@ function Inner() {
         history.replaceState(null, '', href(p));
         setPlace(p);
       })
-      .catch((e) => setFatal((e as ApiError).message));
-  }, [session?.authenticated, session?.can?.settings, loadData]);
+      .catch((e) => { if (valid && e.name !== 'AbortError') setFatal((e as ApiError).message); });
+    return () => { valid = false; };
+  }, [full, session?.authenticated, session?.user?.id, session?.server_id, session?.can?.settings, loadData]);
 
   const navigate = useCallback((p: Place, from?: Element | null, scan = false) => {
     const direct = !from && (isLibraryCatalog(p) || isLibraryCatalog(readPlace()));
@@ -147,8 +243,8 @@ function Inner() {
   const relink = useCallback(() => navigate({ page: 'account' }, null, true), [navigate]);
   const refresh = useCallback(async () => { await loadData(canSettings); }, [loadData, canSettings]);
 
-  useEffect(() => { if (session?.authenticated && canSettings) return monitorTV(); }, [session?.authenticated, canSettings]);
-  useEffect(() => { if (session?.authenticated && canSettings) seedPublicURL(); }, [session?.authenticated, canSettings]);
+  useEffect(() => { if (full && canSettings) return monitorTV(); }, [full, canSettings]);
+  useEffect(() => { if (full && canSettings) seedPublicURL(); }, [full, canSettings]);
 
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
@@ -171,13 +267,32 @@ function Inner() {
   if (!session) return <div className="boot"><Fish mood="searching" /></div>;
   if (session.setup_required) return <Setup onDone={loadSession} />;
   if (!session.authenticated) return <Login onDone={loadSession} multiUser={!!session.multi_user} />;
-  if (!data || !place) return <div className="boot"><Fish mood="searching" /></div>;
-
   const logout = async () => {
     await api.logout().catch(() => {});
+    checking.current++;
+    active.current = null;
+    setRemoteLiveEnabled(false);
+    await bindPlayer(null);
+    broadcastChange();
     setData(null);
-    setSession({ ...session, authenticated: false });
+    setSession({ ...session, authenticated: false, experience: undefined });
   };
+  const done = (saved: boolean) => {
+    history.replaceState(null, '', '#/home');
+    setPlace({ page: 'home' });
+    if (saved) broadcastChange();
+    void loadSession();
+  };
+  const modeActions = { saved: () => done(true), reload: loadSession };
+  if (!full) {
+    return <SessionProvider session={session}>
+      <Suspense fallback={<div className="boot"><Fish mood="searching" /></div>}>
+        {modeRoute ? <ExperiencePage session={session} members={modeRoute.endsWith('/members')} done={done} reload={loadSession} />
+          : <LocalPlayer key={`${session.server_id}/${session.user?.id}`} session={session} logout={logout} modeActions={modeActions} />}
+      </Suspense>
+    </SessionProvider>;
+  }
+  if (!data || !place) return <div className="boot"><Fish mood="searching" /></div>;
   const onDevices = (devices: Device[], sync?: SyncInfo) =>
     setData((d) => (d ? { ...d, devices, account: sync ? { ...d.account, last_sync: sync, relink_required: sync.outcome === 'relink_required' } : d.account } : d));
   const needsAttention = canSettings && (data.account.relink_required || !data.account.linked);
@@ -229,7 +344,7 @@ function Inner() {
         {place.page === 'partners' && got.partners && <got.partners.Partners navigate={navigate} />}
         {place.page === 'tv' && (canSettings ? (got.tv && <got.tv.TVDevices onPair={() => setPairing(true)} />) : <div className="empty"><p>这需要管理员来做。</p></div>)}
         {place.page === 'account' && got.account && (
-          <got.account.Account key={String(scanOnAccount)} account={data.account} devices={data.devices} build={session.build} startScanning={scanOnAccount} onChanged={refresh} onLogout={logout} />
+          <got.account.Account key={String(scanOnAccount)} account={data.account} devices={data.devices} build={session.build} startScanning={scanOnAccount} onChanged={refresh} onLogout={logout} modeActions={modeActions} />
         )}
       </main>
       <HereSaid />

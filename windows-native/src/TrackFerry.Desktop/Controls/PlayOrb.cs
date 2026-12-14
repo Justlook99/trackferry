@@ -37,7 +37,6 @@ public sealed class PlayOrb : UserControl
     private long _hoverToken, _pressToken, _enabledToken;
     private bool _rendering;
     private long _lastTick;
-    private double _sinceDraw;
     private bool _animate = true;
 
     private bool _active;
@@ -153,17 +152,11 @@ public sealed class PlayOrb : UserControl
         var dt = Math.Min(Stopwatch.GetElapsedTime(_lastTick, now).TotalSeconds, 0.05);
         _lastTick = now;
         var settled = Step(dt);
-        // 只剩水面在流时降到约 30 帧，省电
-        _sinceDraw += dt;
-        if (!settled.OnlyWater || _sinceDraw >= 1 / 30.0)
-        {
-            _sinceDraw = 0;
-            _canvas.Invalidate();
-        }
-        if (settled.Done) Stop();
+        _canvas.Invalidate();
+        if (settled) Stop();
     }
 
-    private (bool Done, bool OnlyWater) Step(double dt)
+    private bool Step(double dt)
     {
         // 图标：欠阻尼弹簧，带一点过冲
         const double stiffness = 420, damping = 24;
@@ -188,7 +181,7 @@ public sealed class PlayOrb : UserControl
         var busy = morphMoving || _ripple < 1 || Math.Abs(_hover - hoverTarget) > 0.002 || Math.Abs(_press - pressTarget) > 0.002;
         var flowing = _water > 0.002;
         if (!flowing) _water = 0;
-        return (!busy && !flowing, !busy && flowing);
+        return !busy && !flowing;
     }
 
     private static double Approach(double value, double target, double rate, double dt)
@@ -207,6 +200,7 @@ public sealed class PlayOrb : UserControl
     private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
         var ds = args.DrawingSession;
+        ds.Antialiasing = CanvasAntialiasing.Antialiased;
         var size = (float)Math.Min(sender.ActualWidth, sender.ActualHeight);
         if (size < 8) return;
         var center = new Vector2((float)sender.ActualWidth / 2, (float)sender.ActualHeight / 2);

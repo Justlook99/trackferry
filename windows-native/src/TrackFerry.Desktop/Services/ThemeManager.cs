@@ -60,7 +60,7 @@ public sealed class ThemeManager
         return palette with
         {
             Ink3 = Color.FromArgb(palette.IsDark ? (byte)158 : (byte)171, palette.Ink.R, palette.Ink.G, palette.Ink.B),
-            Line = Color.FromArgb(palette.IsDark ? (byte)34 : (byte)30, palette.Ink.R, palette.Ink.G, palette.Ink.B)
+            Line = Color.FromArgb(palette.IsDark ? (byte)44 : (byte)38, palette.Ink.R, palette.Ink.G, palette.Ink.B)
         };
     }
 
@@ -275,6 +275,13 @@ public sealed class ThemeManager
 
         ApplyPaletteToDictionary(root, p, Backdrop);
         ApplyWinUiControlAccents(root, p);
+        if (root["TfSheetBrush"] is AcrylicBrush sheet)
+        {
+            sheet.TintColor = sheet.FallbackColor = p.SheetSolid with { A = 255 };
+            sheet.TintOpacity = WindowMaterial.SheetTint(Backdrop, p.IsDark);
+            sheet.TintLuminosityOpacity = p.IsDark ? 0.28 : 0.25;
+            sheet.AlwaysUseFallback = Backdrop == WindowBackdropPreference.Solid;
+        }
     }
 
     private static void ApplyWinUiControlAccents(ResourceDictionary res, TrackFerryPalette p)

@@ -23,16 +23,18 @@ var ErrAdminProtected = errors.New("admin protected")
 
 // User 表示服务端持久化账号（id=1 为管理员，其余为家庭成员）。
 type User struct {
-	ID           int64  `json:"id"`
-	Username     string `json:"username"`
-	DisplayName  string `json:"display_name"`
-	Role         string `json:"role"`
-	PasswordHash []byte `json:"-"`
-	Salt         []byte `json:"-"`
-	Iterations   int    `json:"-"`
-	Disabled     bool   `json:"disabled"`
-	CreatedAt    string `json:"created_at"`
-	UpdatedAt    string `json:"updated_at"`
+	ID               int64  `json:"id"`
+	Username         string `json:"username"`
+	DisplayName      string `json:"display_name"`
+	Role             string `json:"role"`
+	ExperiencePolicy string `json:"-"`
+	ExperienceMode   string `json:"-"`
+	PasswordHash     []byte `json:"-"`
+	Salt             []byte `json:"-"`
+	Iterations       int    `json:"-"`
+	Disabled         bool   `json:"disabled"`
+	CreatedAt        string `json:"created_at"`
+	UpdatedAt        string `json:"updated_at"`
 }
 
 // UserSession 表示单个网页会话摘要（ID 为 token_hash 十六进制，不暴露原始 Cookie）。
@@ -56,7 +58,7 @@ func scanUser(row interface{ Scan(dest ...any) error }) (User, error) {
 	err := row.Scan(
 		&u.ID, &u.Username, &u.DisplayName, &u.Role,
 		&u.PasswordHash, &u.Salt, &u.Iterations,
-		&disabled, &u.CreatedAt, &u.UpdatedAt,
+		&disabled, &u.CreatedAt, &u.UpdatedAt, &u.ExperiencePolicy,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
@@ -68,28 +70,28 @@ func scanUser(row interface{ Scan(dest ...any) error }) (User, error) {
 // UserByID 按 ID 查询账号。
 func (s *Store) UserByID(ctx context.Context, id int64) (User, error) {
 	return scanUser(s.rd.QueryRowContext(ctx, `
-		SELECT id, username, display_name, role, password_hash, salt, iterations, disabled, created_at, updated_at
+		SELECT id, username, display_name, role, password_hash, salt, iterations, disabled, created_at, updated_at, experience_policy
 		FROM users WHERE id = ?`, id))
 }
 
 // UserByUsername 按用户名（忽略大小写）查询账号。
 func (s *Store) UserByUsername(ctx context.Context, username string) (User, error) {
 	return scanUser(s.rd.QueryRowContext(ctx, `
-		SELECT id, username, display_name, role, password_hash, salt, iterations, disabled, created_at, updated_at
+		SELECT id, username, display_name, role, password_hash, salt, iterations, disabled, created_at, updated_at, experience_policy
 		FROM users WHERE username = ? COLLATE NOCASE`, strings.TrimSpace(username)))
 }
 
 // AdminUser 返回管理员账号，未初始化时返回 ErrNotFound。
 func (s *Store) AdminUser(ctx context.Context) (User, error) {
 	return scanUser(s.rd.QueryRowContext(ctx, `
-		SELECT id, username, display_name, role, password_hash, salt, iterations, disabled, created_at, updated_at
+		SELECT id, username, display_name, role, password_hash, salt, iterations, disabled, created_at, updated_at, experience_policy
 		FROM users WHERE role = 'admin' LIMIT 1`))
 }
 
 // ListUsers 返回全部账号（管理员置顶，成员按 ID 升序）。
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := s.rd.QueryContext(ctx, `
-		SELECT id, username, display_name, role, password_hash, salt, iterations, disabled, created_at, updated_at
+		SELECT id, username, display_name, role, password_hash, salt, iterations, disabled, created_at, updated_at, experience_policy
 		FROM users ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, id ASC`)
 	if err != nil {
 		return nil, err
@@ -117,11 +119,18 @@ func (s *Store) HasMembers(ctx context.Context) (bool, error) {
 
 // CreateMember 创建新的家庭成员账号。
 func (s *Store) CreateMember(ctx context.Context, username, displayName string, cred AdminCredential) (User, error) {
+	return s.CreateMemberWithPolicy(ctx, username, displayName, cred, Switchable)
+}
+
+func (s *Store) CreateMemberWithPolicy(ctx context.Context, username, displayName string, cred AdminCredential, policy string) (User, error) {
+	if !ValidPolicy(policy) {
+		return User{}, ErrExperience
+	}
 	now := ts(time.Now())
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO users(username, display_name, role, password_hash, salt, iterations, disabled, created_at, updated_at)
-		VALUES (?, ?, 'member', ?, ?, ?, 0, ?, ?)`,
-		strings.TrimSpace(username), strings.TrimSpace(displayName), cred.Hash, cred.Salt, cred.Iterations, now, now)
+		INSERT INTO users(username, display_name, role, password_hash, salt, iterations, disabled, created_at, updated_at, experience_policy)
+		VALUES (?, ?, 'member', ?, ?, ?, 0, ?, ?, ?)`,
+		strings.TrimSpace(username), strings.TrimSpace(displayName), cred.Hash, cred.Salt, cred.Iterations, now, now, policy)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return User{}, ErrDuplicateUsername
@@ -138,20 +147,36 @@ func (s *Store) CreateMember(ctx context.Context, username, displayName string, 
 // UpdateUser 更新账号用户名、显示名与停用状态；用户名不区分大小写地去重。
 // 停用成员时在同一事务内立即吊销其所有网页会话和原生端设备。
 func (s *Store) UpdateUser(ctx context.Context, id int64, username, displayName *string, disabled *bool) (User, error) {
+	change, err := s.UpdateUserWithPolicy(ctx, id, username, displayName, disabled, "")
+	return change.User, err
+}
+
+func (s *Store) UpdateUserWithPolicy(ctx context.Context, id int64, username, displayName *string, disabled *bool, policy string) (PolicyChange, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return User{}, err
+		return PolicyChange{}, err
 	}
 	defer tx.Rollback()
 
 	cur, err := scanUser(tx.QueryRowContext(ctx, `
-		SELECT id, username, display_name, role, password_hash, salt, iterations, disabled, created_at, updated_at
+		SELECT id, username, display_name, role, password_hash, salt, iterations, disabled, created_at, updated_at, experience_policy
 		FROM users WHERE id = ?`, id))
 	if err != nil {
-		return User{}, err
+		return PolicyChange{}, err
 	}
-	if cur.Role == RoleAdmin && disabled != nil && *disabled {
-		return User{}, ErrAdminProtected
+	if cur.Role == RoleAdmin && (policy != "" || disabled != nil && *disabled) {
+		return PolicyChange{}, ErrAdminProtected
+	}
+	change := PolicyChange{Previous: cur.ExperiencePolicy}
+	if policy == "" {
+		policy = cur.ExperiencePolicy
+	}
+	if !ValidPolicy(policy) {
+		return PolicyChange{}, ErrExperience
+	}
+	if policy == cur.ExperiencePolicy && username == nil && displayName == nil && disabled == nil {
+		change.User = cur
+		return change, nil
 	}
 
 	nextUsername := cur.Username
@@ -171,26 +196,45 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, username, displayName 
 		disInt = 1
 	}
 	now := time.Now().UTC()
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET username = ?, display_name = ?, disabled = ?, updated_at = ? WHERE id = ?`,
-		nextUsername, nextName, disInt, ts(now), id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET username = ?, display_name = ?, disabled = ?, updated_at = ?, experience_policy = ? WHERE id = ?`,
+		nextUsername, nextName, disInt, ts(now), policy, id); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
-			return User{}, ErrDuplicateUsername
+			return PolicyChange{}, ErrDuplicateUsername
 		}
-		return User{}, err
+		return PolicyChange{}, err
+	}
+	if policy == LocalOnly && change.Previous != LocalOnly {
+		for _, query := range []string{
+			`UPDATE sessions SET experience_mode = 'local_player' WHERE user_id = ? AND experience_mode <> 'local_player'`,
+			`UPDATE client_devices SET experience_mode = 'local_player' WHERE user_id = ? AND revoked_at = '' AND experience_mode <> 'local_player'`,
+		} {
+			result, err := tx.ExecContext(ctx, query, id)
+			if err != nil {
+				return PolicyChange{}, err
+			}
+			count, err := result.RowsAffected()
+			if err != nil {
+				return PolicyChange{}, err
+			}
+			change.Affected += count
+		}
 	}
 	if nextDisabled {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, id); err != nil {
-			return User{}, err
+			return PolicyChange{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE client_devices SET revoked_at = ? WHERE user_id = ? AND revoked_at = ''`,
 			now.Format(time.RFC3339), id); err != nil {
-			return User{}, err
+			return PolicyChange{}, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return User{}, err
+		return PolicyChange{}, err
 	}
-	return s.UserByID(ctx, id)
+	cur.Username, cur.DisplayName, cur.Disabled = nextUsername, nextName, nextDisabled
+	cur.UpdatedAt, cur.ExperiencePolicy = ts(now), policy
+	change.User = cur
+	return change, nil
 }
 
 // SetUserPassword 更新指定用户的密码哈希；若为管理员同时写回旧 admin 表便于回滚。
@@ -272,14 +316,14 @@ func (s *Store) SessionUser(ctx context.Context, token string, now time.Time) (U
 	var exp, sessName string
 	err := s.rd.QueryRowContext(ctx, `
 		SELECT u.id, u.username, u.display_name, u.role, u.password_hash, u.salt, u.iterations, u.disabled, u.created_at, u.updated_at,
-		       s.expires_at, s.name
+		       s.expires_at, s.name, u.experience_policy, s.experience_mode
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = ?`, hashToken(token)).Scan(
 		&u.ID, &u.Username, &u.DisplayName, &u.Role,
 		&u.PasswordHash, &u.Salt, &u.Iterations,
 		&disabled, &u.CreatedAt, &u.UpdatedAt,
-		&exp, &sessName,
+		&exp, &sessName, &u.ExperiencePolicy, &u.ExperienceMode,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, "", ErrNotFound

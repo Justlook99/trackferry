@@ -23,9 +23,10 @@ const maxPending = 24
 const maxPendingPerAddress = 4
 
 var (
-	ErrInvalid = errors.New("配对信息无效")
-	ErrExpired = errors.New("配对码已失效，请在电视上重试")
-	ErrBusy    = errors.New("配对请求太多，请稍后再试")
+	ErrInvalid  = errors.New("配对信息无效")
+	ErrExpired  = errors.New("配对码已失效，请在电视上重试")
+	ErrBusy     = errors.New("配对请求太多，请稍后再试")
+	ErrPassword = errors.New("请在管理网页输入管理员密码，确认远程电视配对")
 )
 
 type pairing struct {
@@ -34,6 +35,7 @@ type pairing struct {
 	expires               time.Time
 	code                  string
 	approved              bool
+	requiresPassword      bool
 }
 
 type PairPrompt struct {
@@ -81,7 +83,7 @@ func secretHex(raw string) ([]byte, bool) {
 	return b, err == nil
 }
 
-func (p *Pairer) Start(address, name, commitment, tokenHash string) (string, error) {
+func (p *Pairer) Start(address, name, commitment, tokenHash string, requiresPassword bool) (string, error) {
 	name = strings.TrimSpace(name)
 	committed, cOK := secretHex(commitment)
 	token, tOK := secretHex(tokenHash)
@@ -109,7 +111,8 @@ func (p *Pairer) Start(address, name, commitment, tokenHash string) (string, err
 	if len(p.pending) >= maxPending || from >= maxPendingPerAddress {
 		return "", ErrBusy
 	}
-	p.pending[id] = &pairing{id: id, name: name, address: address, commitment: committed, tokenHash: token, expires: now.Add(PairTTL)}
+	p.pending[id] = &pairing{id: id, name: name, address: address, commitment: committed, tokenHash: token,
+		expires: now.Add(PairTTL), requiresPassword: requiresPassword}
 	return id, nil
 }
 
@@ -155,7 +158,7 @@ func (p *Pairer) Cancel(id, seed string) {
 	}
 }
 
-func (p *Pairer) Approve(ctx context.Context, code string) (store.TVDevice, error) {
+func (p *Pairer) Approve(ctx context.Context, code string, passwordVerified bool) (store.TVDevice, error) {
 	if len(code) != 6 || strings.Trim(code, "0123456789") != "" {
 		return store.TVDevice{}, ErrInvalid
 	}
@@ -174,6 +177,9 @@ func (p *Pairer) Approve(ctx context.Context, code string) (store.TVDevice, erro
 	}
 	if hit == nil {
 		return store.TVDevice{}, ErrExpired
+	}
+	if hit.requiresPassword && !passwordVerified {
+		return store.TVDevice{}, ErrPassword
 	}
 	d, err := p.Store.AddTV(ctx, hit.id, hit.name, now.UTC().Format(time.RFC3339), hit.tokenHash)
 	if err != nil {

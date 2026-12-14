@@ -42,6 +42,51 @@ func (*tvTestLists) Playlists(context.Context) ([]feiniu.Playlist, error) { retu
 func (*tvTestLists) PlaylistSongs(context.Context, string) ([]feiniu.Song, error) {
 	return nil, nil
 }
+
+func TestRemoteTVPairingRequiresAdminPassword(t *testing.T) {
+	server, admin := newServer(t)
+	pin := strings.Repeat("ab", 32)
+	server.TV = tv.NewPairer(pin, "演示服务", server.Store)
+	web := server.Handler()
+	account := browser{t: t, h: web}
+	if result, _ := account.call("POST", "/api/setup", `{"setup_code":"ABCD2345","password":"demo-password"}`, true); result.Code != 200 {
+		t.Fatal(result.Code)
+	}
+	hash := func(value string) string {
+		digest := sha256.Sum256([]byte(value))
+		return hex.EncodeToString(digest[:])
+	}
+	for index, entry := range []http.Handler{web, server.TVHandler()} {
+		seed := strings.Repeat("12", 32)
+		token := hash([]string{"demo-proxy", "demo-direct"}[index])
+		req := httptest.NewRequest("POST", tvAPI+"/pair", strings.NewReader(`{"name":"演示电视","commitment":"`+hash(seed)+`","token_hash":"`+hash(token)+`"}`))
+		if index == 0 {
+			req.RemoteAddr = "127.0.0.1:3456"
+		}
+		start := httptest.NewRecorder()
+		entry.ServeHTTP(start, req)
+		var pairing struct{ ID string }
+		if start.Code != 201 || json.Unmarshal(start.Body.Bytes(), &pairing) != nil || pairing.ID == "" {
+			t.Fatal("pairing failed", start.Code)
+		}
+		status := `{"id":"` + pairing.ID + `","seed":"` + seed + `"}`
+		if result := call(entry, "POST", tvAPI+"/pair/status", "", status); result.Code != 200 {
+			t.Fatal(result.Code)
+		}
+		code := tv.Code(pin, pairing.ID, seed, hash(token))
+		for _, password := range []string{"", "invalid", "demo-password"} {
+			body := `{"code":"` + code + `","password":"` + password + `"}`
+			result := call(web, "POST", "/api/tv/devices", admin, body)
+			if password == "demo-password" {
+				if result.Code != 201 || !strings.Contains(call(web, "POST", tvAPI+"/pair/status", "", status).Body.String(), "approved") {
+					t.Fatal("approval failed", result.Code)
+				}
+			} else if result.Code != 403 || call(web, "GET", tvAPI+"/tracks", token, "").Code != 401 {
+				t.Fatal("missing password check", result.Code)
+			}
+		}
+	}
+}
 func (x *tvTestLists) Favorite(_ context.Context, _ string, on bool) error {
 	x.favorite = on
 	return nil
@@ -91,7 +136,10 @@ func TestTVPairingScopeAndRevocation(t *testing.T) {
 	}
 	hash := func(text string) string { h := sha256.Sum256([]byte(text)); return hex.EncodeToString(h[:]) }
 	seed, token := strings.Repeat("12", 32), strings.Repeat("34", 32)
-	started := check(television, "POST", tvAPI+"/pair", "", `{"name":"客厅电视","commitment":"`+hash(seed)+`","token_hash":"`+hash(token)+`"}`, 201)
+	start := httptest.NewRequest("POST", tvAPI+"/pair", strings.NewReader(`{"name":"客厅电视","commitment":"`+hash(seed)+`","token_hash":"`+hash(token)+`"}`))
+	start.RemoteAddr = "192.168.1.42:12345"
+	started := httptest.NewRecorder()
+	television.ServeHTTP(started, start)
 	var out struct {
 		ID string `json:"id"`
 	}
@@ -225,5 +273,6 @@ func TestTVPairingScopeAndRevocation(t *testing.T) {
 	check(web, "DELETE", "/api/tv/devices/"+out.ID, admin, "", 204)
 	check(web, "PUT", devPath, admin, `{"name":"客厅电视"}`, 404)
 	check(television, "GET", tvAPI+"/audio?track=1", token, "", 401)
+	check(web, "GET", tvAPI+"/audio?track=1", token, "", 401)
 	check(television, "POST", tvAPI+"/pair/status", "", status, 410)
 }

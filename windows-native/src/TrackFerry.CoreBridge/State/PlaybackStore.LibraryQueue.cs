@@ -44,6 +44,30 @@ public sealed partial class PlaybackStore
     public bool HasNextQueuePage => _libraryQueue is not null && _libraryOffset + _queue.Count < _libraryCount;
     public int QueueRevision => _queueRevision;
 
+    public sealed record UpcomingEntry(int Revision, int Index, TrackItem Track);
+
+    public IReadOnlyList<UpcomingEntry> PeekUpcoming(int limit = 3)
+    {
+        var result = new List<UpcomingEntry>();
+        if (limit <= 0 || CurrentTrack is null || ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop) return result;
+        var current = _libraryQueue is null ? CurrentQueueIndex : _libraryIndex;
+        foreach (var index in ListRules.Upcoming(QueueTotalCount, current, PlaybackModeWire))
+        {
+            var track = _libraryQueue is null ? _queue[index] : _libraryQueue.Read(index, 1).Rows.FirstOrDefault();
+            if (track is null || track.IsMissing || string.IsNullOrWhiteSpace(track.Id)) continue;
+            result.Add(new(QueueRevision, index, track));
+            if (result.Count >= limit) break;
+        }
+        return result;
+    }
+
+    public Task PlayUpcomingAsync(UpcomingEntry entry)
+    {
+        if (entry.Revision != QueueRevision || ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop) return Task.CompletedTask;
+        return _libraryQueue is null ? PlayQueueIndexAsync(entry.Index)
+            : PlayLibraryIndexAsync(entry.Index, null, CancellationToken.None);
+    }
+
     private static ulong NewShuffleSeed() => unchecked((ulong)Random.Shared.NextInt64());
 
     private Task RunOnUiAsync(Action action)

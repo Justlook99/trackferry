@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { playerScope } from '../experience';
+import { useSession } from '../session';
 import { api, ApiError, type LayerName } from '../api';
 import { stopLabel } from '../route';
 import { SourceIcon } from './SourceIcon';
@@ -19,6 +21,8 @@ function mark(el: HTMLElement | undefined, name: string, value: string) {
 
 export function useWords(trackID?: number, online?: string): Words | null {
   const key = trackID ? `t${trackID}` : online ?? '';
+  const { isAdmin } = useSession();
+  const localOffset = playerScope() && !isAdmin ? `trackferry.offset.${playerScope()}.${key}` : '';
   const [got, setGot] = useState<{ id: string; lines: Line[]; timed: boolean; offset: number; from: string } | null>(null);
   const writes = useRef(new Map<number, { timer?: ReturnType<typeof setTimeout>; pending?: number; saving: boolean }>());
   const [saveError, setSaveError] = useState<number>();
@@ -31,7 +35,9 @@ export function useWords(trackID?: number, online?: string): Words | null {
       // 按歌名找的歌：开头那会儿还不知道放的是哪一份，空着回来的过一会儿再问一次
       if (!r.lyrics?.trim() && online?.startsWith('name:') && n < 2) { timer = setTimeout(() => ask(2), 8_000); return; }
       const lines = parseLRC(r.lyrics ?? '');
-      setGot({ id: key, lines: lines.length ? lines : plainLyrics(r.lyrics ?? ''), timed: lines.length > 0, offset: r.offset_ms ?? 0, from: r.from ?? '' });
+      let offset = r.offset_ms ?? 0;
+      if (localOffset) { try { offset = Number(localStorage.getItem(localOffset) ?? offset); } catch {} }
+      setGot({ id: key, lines: lines.length ? lines : plainLyrics(r.lyrics ?? ''), timed: lines.length > 0, offset, from: r.from ?? '' });
     }).catch(() => { if (on && n < 3) timer = setTimeout(() => ask(n + 1), [3_000, 8_000, 20_000][n]); });
     ask(0);
     return () => { on = false; clearTimeout(timer); };
@@ -39,6 +45,7 @@ export function useWords(trackID?: number, online?: string): Words | null {
   const setOffset = useCallback((ms: number) => {
     const to = Math.max(-60000, Math.min(60000, ms));
     setGot((g) => g?.id === key ? { ...g, offset: to } : g);
+    if (localOffset) { try { localStorage.setItem(localOffset, String(to)); } catch {} return; }
     // An online song's lyrics move for this listen only: there is no song of the library to keep it on.
     if (!trackID) return;
     setSaveError(undefined);

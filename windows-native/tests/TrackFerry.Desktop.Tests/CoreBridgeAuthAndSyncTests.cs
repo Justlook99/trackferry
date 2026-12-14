@@ -177,20 +177,20 @@ public sealed class CoreBridgeAuthAndSyncTests
                         }
                         else if (phase == "full")
                         {
-                            if (!path.Contains("cursor="))
+                            if (!path.Contains("cursor=") || path.Split('&').Contains("cursor=0"))
                             {
-                                body = "{\"version\":10,\"has_more\":true,\"next_cursor\":2,\"catalog_tag\":\"cat-v1\",\"tracks\":[{\"id\":1,\"title\":\"夜航船\",\"artist\":\"青灯港\",\"album\":\"旧港\",\"duration_ms\":200000,\"favorite\":true}],\"albums\":[{\"id\":\"alb1\",\"name\":\"旧港\",\"artist\":\"青灯港\"}],\"artists\":[{\"name\":\"青灯港\"}]}";
+                                body = """{"version":10,"full_sync":true,"has_more":true,"next_cursor":2,"catalog_tag":"cat-v1","tracks":[{"id":1,"title":"夜航船","artist":"青灯港","album":"旧港","duration_ms":200000,"favorite":true}],"albums":[{"id":"alb1","name":"旧港","artist":"青灯港"}],"artists":[{"name":"青灯港"}]}""";
                             }
                             else
                             {
-                                body = "{\"version\":10,\"has_more\":false,\"next_cursor\":0,\"catalog_tag\":\"\",\"albums\":[],\"artists\":[],\"tracks\":[{\"id\":2,\"title\":\"潮汐\",\"artist\":\"青灯港\",\"album\":\"旧港\",\"duration_ms\":210000,\"favorite\":false}]}";
+                                body = """{"version":10,"full_sync":true,"has_more":false,"next_cursor":0,"catalog_tag":"","albums":[],"artists":[],"tracks":[{"id":2,"title":"潮汐","artist":"青灯港","album":"旧港","duration_ms":210000,"favorite":false}]}""";
                             }
                         }
                         else if (phase == "fail_midway")
                         {
-                            if (!path.Contains("cursor="))
+                            if (!path.Contains("cursor=") || path.Split('&').Contains("cursor=0"))
                             {
-                                body = "{\"version\":11,\"has_more\":true,\"next_cursor\":9,\"tracks\":[{\"id\":9,\"title\":\"残缺歌\",\"artist\":\"未知\",\"album\":\"\",\"duration_ms\":180000}]}";
+                                body = """{"version":11,"full_sync":true,"has_more":true,"next_cursor":9,"tracks":[{"id":9,"title":"残缺歌","artist":"未知","album":"","duration_ms":180000}]}""";
                             }
                             else
                             {
@@ -233,6 +233,7 @@ public sealed class CoreBridgeAuthAndSyncTests
             // 2. 全量分页同步
             var okFull = await repo.SyncLibraryNowAsync(forceFull: true);
             Assert.True(okFull);
+            Assert.Contains(syncRequests, path => path.Split('&').Contains("cursor=2"));
             var tracksAfterFull = await repo.GetLibraryTracksAsync();
             Assert.Equal(2, tracksAfterFull.Count);
             Assert.Equal(10, repo.SyncVersion);
@@ -244,6 +245,7 @@ public sealed class CoreBridgeAuthAndSyncTests
             phase = "fail_midway";
             var okFail = await repo.SyncLibraryNowAsync(forceFull: true);
             Assert.False(okFail);
+            Assert.Contains(syncRequests, path => path.Split('&').Contains("cursor=9"));
             var tracksAfterFail = await repo.GetLibraryTracksAsync();
             Assert.Equal(2, tracksAfterFail.Count);
             Assert.Equal(10, repo.SyncVersion);

@@ -12,9 +12,11 @@
             </ResourceDictionary.MergedDictionaries>
 
             <!-- 通用字体、圆角与扩展语义画刷（启动时由 ThemeManager 按 DesignTokens 动态刷新） -->
-            <FontFamily x:Key="TfSansFont">Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI</FontFamily>
+            <FontFamily x:Key="TfSansFont">ms-appx:///Assets/fonts/NotoSansSC.ttf#Noto Sans SC, Microsoft YaHei UI, Segoe UI Variable Text</FontFamily>
+            <StaticResource x:Key="ContentControlThemeFontFamily" ResourceKey="TfSansFont" />
             <Style TargetType="TextBlock">
                 <Setter Property="FontFamily" Value="{StaticResource TfSansFont}" />
+                <Setter Property="UseLayoutRounding" Value="True" />
             </Style>
             <FontFamily x:Key="TfMonoFont">Cascadia Mono, Consolas</FontFamily>
             <CornerRadius x:Key="TfCardRadius">12</CornerRadius>
@@ -28,6 +30,47 @@
             <SolidColorBrush x:Key="TfStoneHiBrush" Color="#FFF8D781" />
             <SolidColorBrush x:Key="TfTealBrush" Color="#FF8FD3D6" />
             <SolidColorBrush x:Key="TfSheetSolidBrush" Color="#FF1A262A" />
+            <AcrylicBrush x:Key="TfSheetBrush" TintColor="#1A262A" TintOpacity="0.43" TintLuminosityOpacity="0.28" FallbackColor="#1A262A" />
+            <CornerRadius x:Key="TfSheetRadius">20</CornerRadius>
+            <Style x:Key="TfSheetSurface" TargetType="Border">
+                <Setter Property="UseLayoutRounding" Value="True" />
+                <Setter Property="BackgroundSizing" Value="InnerBorderEdge" />
+                <Setter Property="Background" Value="{ThemeResource TfSheetBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource TfLineBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="{StaticResource TfSheetRadius}" />
+            </Style>
+            <Style TargetType="Border">
+                <Setter Property="UseLayoutRounding" Value="True" />
+                <Setter Property="BackgroundSizing" Value="InnerBorderEdge" />
+            </Style>
+            <StaticResource x:Key="ContentDialogBackground" ResourceKey="TfSheetBrush" />
+            <StaticResource x:Key="ContentDialogBorderBrush" ResourceKey="TfLineBrush" />
+            <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="Transparent" />
+            <Style TargetType="ContentDialog">
+                <Setter Property="UseLayoutRounding" Value="True" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Background" Value="{ThemeResource TfSheetBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource TfLineBrush}" />
+                <Setter Property="CornerRadius" Value="{StaticResource TfSheetRadius}" />
+            </Style>
+            <Style TargetType="FlyoutPresenter">
+                <Setter Property="UseLayoutRounding" Value="True" />
+                <Setter Property="BorderBrush" Value="{ThemeResource TfLineBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Background" Value="{ThemeResource TfSheetBrush}" />
+                <Setter Property="CornerRadius" Value="{StaticResource TfSheetRadius}" />
+            </Style>
+            <Style TargetType="MenuFlyoutPresenter">
+                <Setter Property="UseLayoutRounding" Value="True" />
+                <Setter Property="BorderBrush" Value="{ThemeResource TfLineBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Background" Value="{ThemeResource TfSheetBrush}" />
+                <Setter Property="CornerRadius" Value="14" />
+            </Style>
+            <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="TfSheetBrush" />
+            <StaticResource x:Key="FlyoutPresenterBackground" ResourceKey="TfSheetBrush" />
+            <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="TfSheetBrush" />
 
             <!-- 控件质感用：按钮浅底、悬停薄纱、石黄上的字（ThemeManager 按配色刷新） -->
             <SolidColorBrush x:Key="TfFillBrush" Color="#14F6F3EC" />

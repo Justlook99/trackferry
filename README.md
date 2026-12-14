@@ -251,7 +251,7 @@ iPhone 用 Safari 打开，分享 → 添加到主屏幕。
 > 接管前，先让 xiaomusic 等程序退出对这台音箱的控制。一只喇叭只能有一个神。
 
 > [!TIP]
-> 管理页打不开或音箱不出声，多半是防火墙没放行 TCP 18561。用电视端还要放行 18562/TCP 和 5353/UDP，投放到 DLNA 还要放行 1900/UDP。见[部署教程](docs/deployment.md#第四步放行端口)。
+> 管理页打不开或音箱不出声，先检查 TCP 18561。电视可用 HTTPS 反代这个端口，局域网直连用 TCP 18562。UDP 5353 用于自动发现，不能组播时仍可手动连接。DLNA 搜索使用 UDP 1900。见[部署教程](docs/deployment.md#第四步放行端口)。
 
 <details>
 <summary><b>更新</b></summary>

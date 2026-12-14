@@ -24,19 +24,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +91,19 @@ val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
 
 /** 弹窗专用整屏模糊采样源（包含底部 Dock 与迷你播放条，仅弹窗打开时生效，平时零开销）。 */
 val LocalSheetHazeState = staticCompositionLocalOf<HazeState?> { null }
+val LocalDialogDepth = staticCompositionLocalOf<androidx.compose.runtime.MutableIntState?> { null }
+
+@Composable
+internal fun dialogBackdrop(visible: Boolean): Boolean {
+    val depth = LocalDialogDepth.current
+    val dialog = (LocalView.current.parent as? DialogWindowProvider)?.window
+    if (!visible || dialog == null || depth == null) return false
+    DisposableEffect(dialog, depth) {
+        depth.intValue++
+        onDispose { depth.intValue-- }
+    }
+    return true
+}
 
 /** 是否启用实时液态玻璃背景模糊（中/高画质档开启，省电档或低版本自动降级）。 */
 val LocalGlassBlurEnabled = staticCompositionLocalOf { true }
@@ -297,10 +316,11 @@ fun BottomGlassScrim(
 ) {
     val p = LocalPalette.current
     val base = if (p.isDark) p.bg else p.waterBot
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(height)
+            .height(height + navBottom)
             .background(
                 Brush.verticalGradient(
                     0.00f to Color.Transparent,
@@ -341,15 +361,11 @@ fun GlassBottomSheet(
     // 若位于 Dialog 窗口内，关闭 Android 系统默认深黑 dim，仅保留下方轻柔玻璃遮罩
     (LocalView.current.parent as? DialogWindowProvider)?.window?.setDimAmount(0f)
 
-    val hazeState = LocalSheetHazeState.current ?: LocalHazeState.current
-    val blurEnabled = LocalGlassBlurEnabled.current
-    val hasRealBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hazeState != null && blurEnabled
-    // 兼顾通透液态玻璃氛围与高对比可读性，彻底杜绝底层播控/Dock 清晰穿透干扰
-    val sheetTint = if (hasRealBlur) {
-        if (p.isDark) p.sheetSolid.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.78f)
-    } else {
-        if (p.isDark) p.sheetSolid.copy(alpha = 0.90f) else p.sheetSolid.copy(alpha = 0.94f)
-    }
+    val external = dialogBackdrop(visible)
+    val hazeState = if (external) null else LocalSheetHazeState.current
+    val hasRealBlur = external && LocalDialogDepth.current?.intValue == 1 ||
+        hazeState != null && LocalGlassBlurEnabled.current
+    val sheetTint = p.sheetSolid.copy(alpha = if (!hasRealBlur) 1f else if (p.isDark) 0.72f else 0.66f)
 
     AnimatedVisibility(
         visible = visible,
@@ -373,10 +389,7 @@ fun GlassBottomSheet(
                     shape = sheetShape,
                     elevation = 0.dp,
                     fillOverride = sheetTint,
-                    blurRadius = 18.dp,
-                    refraction = true,
-                    refractionRadius = DesignTokens.Layout.sheetHandleWidthDp,
-                    refractionTintAlpha = if (p.isDark) 0.56f else 0.62f,
+                    blurRadius = DesignTokens.Glass.sheetBlurRadius,
                     modifier = Modifier
                         .animateEnterExit(
                             enter = slideInVertically(
@@ -392,7 +405,7 @@ fun GlassBottomSheet(
                             ) + fadeOut(tween(150)),
                         )
                         .fillMaxWidth()
-                        .navigationBarsPadding()
+                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                         .padding(horizontal = DesignTokens.Layout.trackCoverRadiusDp, vertical = DesignTokens.Layout.trackCoverRadiusDp)
                         .heightIn(max = maxSheetHeight)
                         .offset { IntOffset(0, dragOffsetY.value.roundToInt().coerceAtLeast(0)) }

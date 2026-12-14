@@ -59,6 +59,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     private double _remoteSnapshotBaseSeconds;
     private int _remoteRefreshBusy;
     private long _playRequestGeneration;
+    private long _pendingHistory = -1;
     private bool _engineStopped;
 
     [ObservableProperty] private TrackItem? _currentTrack;
@@ -78,6 +79,89 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     [ObservableProperty] private int _activeLyricLineIndex = -1;
     [ObservableProperty] private double _activeLyricLineProgress;
     [ObservableProperty] private string _statusBanner = string.Empty;
+
+    private volatile bool _homeAllowed = true;
+    private CancellationTokenSource _remoteOperations = new();
+    private PlaybackMode _savedMode;
+    private float _savedVolume;
+    private string? _savedPlaylistId;
+    private double _savedPosition;
+    private bool _savedEngineStopped;
+
+    public async Task ResetAccountAsync()
+    {
+        SetHomeControlAllowed(false);
+        Interlocked.Increment(ref _queueRequest);
+        Interlocked.Increment(ref _playRequestGeneration);
+        Interlocked.Increment(ref _lyricsLoadGeneration);
+        var stop = _audioEngine.StopAsync();
+        await RunOnUiAsync(() =>
+        {
+            _engineStopped = true;
+            _savedLocalTrack = null;
+            _savedLocalQueue = null;
+            _savedPlaylistId = null;
+            _savedLibraryQueue?.Dispose();
+            _savedLibraryQueue = null;
+            _savedLocalPlaying = false;
+            _hasPendingSeek = _isUserScrubbing = false;
+            CloseLibraryQueue();
+            ApplyExplicitQueue([], -1);
+            ActiveOutputTarget = new OutputTarget("local", "本机高解析输出 (WASAPI)", OutputTargetKind.LocalDesktop,
+                "Windows 桌面端", true, true);
+            ActiveRemoteSnapshot = null;
+            ActivePlaylistId = null;
+            CurrentTrack = null;
+            CurrentLyrics = null;
+            ActiveLyricLineIndex = -1;
+            IsPlaying = IsBuffering = IsSwitchingTrack = false;
+            PositionSeconds = BufferedSeconds = DurationSeconds = 0;
+            StatusBanner = "";
+            CurrentTrackChanged?.Invoke(this, null);
+            PlaybackStateChanged?.Invoke(this, false);
+            NotifyQueueChanged();
+        });
+        await stop;
+    }
+
+    public void SetHomeControlAllowed(bool allowed)
+    {
+        if (_homeAllowed == allowed) return;
+        if (allowed)
+        {
+            _remoteOperations = new CancellationTokenSource();
+            _homeAllowed = true;
+            return;
+        }
+        _homeAllowed = false;
+        _remoteOperations.Cancel();
+    }
+
+    public void ForceLocalExperience()
+    {
+        SetHomeControlAllowed(false);
+        if (ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop) return;
+        Interlocked.Increment(ref _queueRequest);
+        Interlocked.Increment(ref _playRequestGeneration);
+        Interlocked.Increment(ref _lyricsLoadGeneration);
+        EndRemoteSwitch();
+        _isUserScrubbing = _hasPendingSeek = IsBuffering = false;
+        CurrentLyrics = null;
+        ActiveLyricLineIndex = -1;
+        ActiveLyricLineProgress = 0;
+        _remotePicks = null;
+        _savedLocalQueue ??= [];
+        PlaybackMode = _savedMode;
+        ActivePlaylistId = _savedPlaylistId;
+        Volume = _savedVolume;
+        _engineStopped = _savedEngineStopped || _savedLocalTrack is null;
+        PositionSeconds = _savedPosition;
+        _savedLocalPlaying = !_engineStopped && _audioEngine.ReadClockSnapshot().IsPlaying != 0;
+        _ = SelectOutputTargetAsync(new OutputTarget("local", "本机高解析输出 (WASAPI)",
+            OutputTargetKind.LocalDesktop, "Windows 桌面端", true, true));
+        if (CurrentTrack is { } localTrack) ReloadLyricsFor(localTrack);
+        StatusBanner = "";
+    }
 
     partial void OnStatusBannerChanged(string value)
     {
@@ -101,6 +185,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         PositionSeconds;
 
     public event EventHandler<TrackItem?>? CurrentTrackChanged;
+    public event Action<TrackItem>? LocalPlaybackStarted;
     public event EventHandler<bool>? PlaybackStateChanged;
 
     public PlaybackStore(
@@ -530,6 +615,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             }
             await _audioEngine.PlayAsync(ct).ConfigureAwait(false);
             if (myGen != Volatile.Read(ref _playRequestGeneration)) return;
+            Interlocked.Exchange(ref _pendingHistory, myGen);
         }
         else
         {
@@ -770,7 +856,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
         if (QueueTotalCount == 0) return;
 
-        if (DisplayedPositionSeconds > 5.0)
+        if (DisplayedPositionSeconds > (_homeAllowed ? 5.0 : 4.0))
         {
             await CommitSeekAsync(TimeSpan.Zero, ct).ConfigureAwait(false);
             return;
@@ -994,9 +1080,15 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     public async Task SelectOutputTargetAsync(OutputTarget target, CancellationToken ct = default)
     {
+        if (!_homeAllowed && target.Kind != OutputTargetKind.LocalDesktop) return;
         var wasLocal = ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop;
         if (wasLocal && target.Kind != OutputTargetKind.LocalDesktop)
         {
+            _savedMode = PlaybackMode;
+            _savedVolume = Volume;
+            _savedPlaylistId = ActivePlaylistId;
+            _savedPosition = DisplayedPositionSeconds;
+            _savedEngineStopped = _engineStopped;
             _savedLocalTrack = CurrentTrack;
             _savedLocalQueue = _queue.ToList();
             _savedLocalQueueIndex = CurrentQueueIndex;
@@ -1027,6 +1119,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 _libraryOffset = _savedLibraryOffset;
                 _libraryIndex = _savedLibraryIndex;
                 _shuffleSeed = _savedShuffleSeed;
+                if (!_homeAllowed && _savedLocalQueue.Count == 0) _savedLocalQueueIndex = -1;
                 if (_libraryQueue is null) ApplyExplicitQueue(_savedLocalQueue, _savedLocalQueueIndex);
                 else ApplyLibraryPage(new(_libraryCount, _libraryOffset, _savedLocalQueue));
                 CurrentTrack = _savedLocalTrack;
@@ -1131,7 +1224,9 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     public async Task RefreshActiveRemoteSnapshotAsync(CancellationToken ct = default)
     {
         var target = ActiveOutputTarget;
-        if (target.Kind == OutputTargetKind.LocalDesktop || _apiClient is null) return;
+        if (!_homeAllowed || target.Kind == OutputTargetKind.LocalDesktop || _apiClient is null) return;
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct, _remoteOperations.Token);
+        ct = operation.Token;
         if (Interlocked.Exchange(ref _remoteRefreshBusy, 1) == 1) return;
         try
         {
@@ -1141,7 +1236,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             // S1：通过 UI 线程派发器统一更新 ObservableCollection 与 ObservableProperty，杜绝 WinUI 3 RPC_E_WRONG_THREAD 崩溃
             RunOnUi(() =>
             {
-                if (ActiveOutputTarget.Id != target.Id || ActiveOutputTarget.Kind != target.Kind) return;
+                if (ct.IsCancellationRequested || ActiveOutputTarget.Id != target.Id || ActiveOutputTarget.Kind != target.Kind) return;
                 if (snap is null) return; // 读失败：保留现在显示的，下一轮再读
                 var waitingFor = _utcNowProvider() < _remoteExpectUntilUtc && (
                     _remoteExpectTitle is { } expect && !string.Equals(snap.Title, expect, StringComparison.OrdinalIgnoreCase) ||
@@ -1259,6 +1354,15 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     /// </summary>
     public async Task<bool> HandoffCurrentToTargetAsync(OutputTarget target, CancellationToken ct = default)
     {
+        if (!_homeAllowed) return false;
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct, _remoteOperations.Token);
+        ct = operation.Token;
+        try { return await HandoffIfCurrentAsync(target, ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
+    }
+
+    private async Task<bool> HandoffIfCurrentAsync(OutputTarget target, CancellationToken ct)
+    {
         var previous = ActiveOutputTarget;
         if (target.Kind == OutputTargetKind.LocalDesktop && previous.Kind != OutputTargetKind.LocalDesktop)
             return await HandoffBackToLocalAsync(previous, target, ct).ConfigureAwait(false);
@@ -1289,12 +1393,13 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             queue = page.Rows.OfType<TrackItem>().ToArray();
             idx = 0;
         }
+        ct.ThrowIfCancellationRequested();
         var from = saved ? _audioEngine.ReadClockSnapshot().PositionSeconds : DisplayedPositionSeconds;
         StatusBanner = $"正在等待「{target.Name}」确认播放";
         var ok = await _repository.HandoffToRemoteAsync(
             target.Kind, target.Id, queue, idx, TimeSpan.FromSeconds(from),
             MapModeToApi(PlaybackMode), null, fromLocal ? ActivePlaylistId : sourceSnapshot?.PlaylistId, ct).ConfigureAwait(false);
-        if (generation != Volatile.Read(ref _playRequestGeneration) || ActiveOutputTarget.Id != previous.Id) return false;
+        if (ct.IsCancellationRequested || generation != Volatile.Read(ref _playRequestGeneration) || ActiveOutputTarget.Id != previous.Id) return false;
         if (!ok)
         {
             RunOnUi(() => StatusBanner = $"「{target.Name}」未确认接力，保留原播放设备");
@@ -1310,12 +1415,27 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
         await RunOnUiAsync(() =>
         {
+            ct.ThrowIfCancellationRequested();
+            if (previous.Kind == OutputTargetKind.LocalDesktop)
+            {
+                _savedMode = PlaybackMode;
+                _savedVolume = Volume;
+                _savedPlaylistId = ActivePlaylistId;
+                _savedPosition = from;
+                _savedEngineStopped = _engineStopped;
+                _savedLocalTrack = selected;
+                _savedLocalQueue = _queue.ToList();
+                _savedLocalQueueIndex = CurrentQueueIndex;
+                _savedLocalDuration = DurationSeconds;
+                _savedLocalPlaying = false;
+            }
             ActiveOutputTarget = target;
             ActiveRemoteSnapshot = null;
             RemoteQueueWanted = ListRules.Page;
             if (saved) _savedLocalPlaying = false;
             ExpectRemoteTitle(title);
         }).ConfigureAwait(false);
+        if (ct.IsCancellationRequested) return false;
         AfterRemotePush(target, true, title, from);
         if (releaseFailed) RunOnUi(() => StatusBanner = "目标已接力，原设备暂停失败");
         return true;
@@ -1339,11 +1459,15 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             await PlayQueueAsync(tracks, startIndex, playlistId, null, ct).ConfigureAwait(false);
             return true;
         }
+        if (!_homeAllowed) return false;
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct, _remoteOperations.Token);
+        ct = operation.Token;
         if (ActiveOutputTarget.Id == target.Id && ActiveOutputTarget.Kind == target.Kind)
             ExpectRemoteTitle(tracks[Math.Clamp(startIndex, 0, tracks.Count - 1)].Title);
         var ok = await _repository.HandoffToRemoteAsync(
             target.Kind, target.Id, tracks, Math.Clamp(startIndex, 0, tracks.Count - 1),
             TimeSpan.Zero, MapModeToApi(PlaybackMode), listName, playlistId, ct).ConfigureAwait(false);
+        if (ct.IsCancellationRequested) return false;
         if (ActiveOutputTarget.Id == target.Id && ActiveOutputTarget.Kind == target.Kind)
             AfterRemotePush(target, ok, tracks[Math.Clamp(startIndex, 0, tracks.Count - 1)].Title, 0);
         else
@@ -1368,7 +1492,9 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         try
         {
             var uri = await _repository.ResolveStreamUriAsync(track, _routeManager.ResolveEffectiveQuality(), ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
             await _audioEngine.LoadTrackAsync(track, uri, false, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
             if (at.TotalSeconds > 0.1) await _audioEngine.SeekAsync(at, ct).ConfigureAwait(false);
             if (resume)
             {
@@ -1393,7 +1519,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             RunOnUi(() => StatusBanner = "切回本机失败");
             return false;
         }
-        if (generation != Volatile.Read(ref _playRequestGeneration)) return false;
+        if (ct.IsCancellationRequested || generation != Volatile.Read(ref _playRequestGeneration)) return false;
         if (ActiveOutputTarget.Id != previous.Id || CurrentTrack?.Id != track.Id)
         {
             await _audioEngine.PauseAsync(ct).ConfigureAwait(false);
@@ -1405,6 +1531,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         await RunOnUiAsync(() =>
         {
             // 切回后就是本机在放这首：不再恢复切出去之前的本机队列
+            ct.ThrowIfCancellationRequested();
             _savedLocalQueue = null;
             _savedLocalTrack = null;
             ActiveOutputTarget = local;
@@ -1527,6 +1654,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     /// </summary>
     public void SyncFromClock()
     {
+        if (!_homeAllowed && (_engineStopped || ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop)) return;
         if (ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop)
         {
             var elapsed = (_utcNowProvider() - _remoteSnapshotSyncedUtc).TotalSeconds;
@@ -1548,6 +1676,9 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
 
         var snap = _audioEngine.ReadClockSnapshot();
+        if (snap.IsPlaying != 0 && !_engineStopped && CurrentTrack is { } heard &&
+            Interlocked.Exchange(ref _pendingHistory, -1) == Volatile.Read(ref _playRequestGeneration))
+            LocalPlaybackStarted?.Invoke(heard);
         BufferedSeconds = snap.BufferedSeconds;
         if (snap.DurationSeconds > 0.5)
         {
@@ -1680,6 +1811,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (_disposed) return;
         if (!_engineStopped) _ = ReportProgressAsync(force: true);
         _disposed = true;
+        _remoteOperations.Cancel();
+        _remoteOperations.Dispose();
         _clientQueue?.Dispose();
         CloseLibraryQueue();
         _savedLibraryQueue?.Dispose();

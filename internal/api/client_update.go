@@ -46,7 +46,7 @@ func (s *Server) clientUpdateView(r *http.Request) (clientUpdateView, error) {
 	server := s.Update.Status()
 	principal, _ := principalFromContext(r.Context())
 	var serverView any = clientServerVersion{server.Current, server.Latest, server.Newer}
-	if principal.IsAdmin() {
+	if principal.IsAdmin() && !principal.IsLocalPlayer() {
 		server.Proxy, server.URL = "", ""
 		serverView = server
 	}

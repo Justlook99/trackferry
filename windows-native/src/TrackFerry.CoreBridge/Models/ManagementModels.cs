@@ -196,6 +196,29 @@ public sealed record CommandFlowRecord(
     DateTimeOffset Timestamp,
     IReadOnlyList<FlowStageNode> Stages);
 
+public sealed class FlowHistory
+{
+    private readonly List<CommandFlowRecord> _items = new();
+    public IReadOnlyList<CommandFlowRecord> Items => _items;
+
+    public bool Merge(CommandFlowRecord record, bool historical = false)
+    {
+        var index = _items.FindIndex(item => item.Id == record.Id);
+        if (index >= 0)
+        {
+            var previous = _items[index];
+            if (historical || (previous with { Stages = record.Stages }) == record && previous.Stages.SequenceEqual(record.Stages))
+                return false;
+            _items[index] = record;
+            return true;
+        }
+        var before = _items.FindIndex(item => item.Timestamp <= record.Timestamp);
+        _items.Insert(before < 0 ? _items.Count : before, record);
+        if (_items.Count > 100) _items.RemoveAt(100);
+        return true;
+    }
+}
+
 /// <summary>
 /// 已配对的 Android TV 设备（合并 GET /api/tv/devices 与 GET /api/tv/outputs）。
 /// </summary>
@@ -624,7 +647,8 @@ public sealed record ServerSettingsSnapshot(
     /// <summary>取歌地址从哪来：page 在设置里填的、config 安装时写的、空串还没有。</summary>
     string PublicUrlFrom = "",
     /// <summary>安装时写的地址（TRACKFERRY_URL），「恢复安装地址」会回到它。</summary>
-    string PublicUrlConfig = "");
+    string PublicUrlConfig = "",
+    bool LibraryReported = false);
 
 /// <summary>
 /// 语音口令百科分类条目（「怎么说」页面）。

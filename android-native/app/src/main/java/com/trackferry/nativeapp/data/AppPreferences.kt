@@ -14,6 +14,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 class AppPreferences(private val context: Context) {
     private val prefs = context.getSharedPreferences("trackferry_native_prefs", Context.MODE_PRIVATE)
 
+    fun knowsExperience(server: String) = server.isNotBlank() && prefs.getBoolean("experience.$server", false)
+
+    fun rememberExperience(server: String) {
+        if (server.isNotBlank()) prefs.edit().putBoolean("experience.$server", true).apply()
+    }
+
     fun loadThemePreset(): ThemePreset {
         val key = prefs.getString("theme_preset", ThemePreset.Night.key)
         return ThemePreset.entries.firstOrNull { it.key == key } ?: ThemePreset.Night
@@ -203,15 +209,17 @@ class AppPreferences(private val context: Context) {
         prefs.edit().putString("lyric_font_size", name).apply()
     }
 
-    fun loadSearchHistory(): List<String> {
-        val raw = prefs.getString("search_history", "").orEmpty()
+    private fun historyKey(owner: String) = if (owner.isEmpty()) "search_history" else "search_history.$owner"
+
+    fun loadSearchHistory(owner: String = ""): List<String> {
+        val raw = prefs.getString(historyKey(owner), "").orEmpty()
         if (raw.isBlank()) return emptyList()
         // 去重：历史条目在搜索页里直接当列表 key，重复会闪退
         return raw.split("\u001F").map { it.trim() }.filter { it.isNotBlank() }.distinct().take(12)
     }
 
-    fun saveSearchHistory(items: List<String>) {
-        prefs.edit().putString("search_history", items.take(12).joinToString("\u001F")).apply()
+    fun saveSearchHistory(items: List<String>, owner: String = "") {
+        prefs.edit().putString(historyKey(owner), items.take(12).joinToString("\u001F")).apply()
     }
 
     fun loadRecentSentTracks(): List<com.trackferry.nativeapp.model.Track> {

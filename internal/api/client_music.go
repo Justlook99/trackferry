@@ -270,6 +270,14 @@ type clientOutputItem struct {
 
 // clientOutputs 返回当前可用的小爱音箱与电视/投屏输出设备列表。
 func (s *Server) clientOutputs(w http.ResponseWriter, r *http.Request) {
+	if p, ok := principalFromContext(r.Context()); ok && p.IsLocalPlayer() {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"speakers": []any{},
+			"tvs":      []any{},
+			"now_ms":   time.Now().UnixMilli(),
+		})
+		return
+	}
 	speakers := []clientOutputItem{}
 	if devs, err := s.Store.Devices(r.Context()); err == nil {
 		for _, d := range devs {
@@ -423,6 +431,9 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 			PlaylistID: req.PlaylistID,
 			SessionMS:  req.SessionMS,
 		}
+		if !s.requireHomeControl(w, r) {
+			return
+		}
 		st, err := s.Remote.Submit(targetID, cmd)
 		if err != nil {
 			writeError(w, http.StatusConflict, "tv_offline", err.Error())
@@ -460,6 +471,9 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 	if req.Drift != nil {
 		drift = *req.Drift
 	}
+	if !s.requireHomeControl(w, r) {
+		return
+	}
 	had := s.Dispatcher.By(d.DeviceID)
 	run, err := s.Dispatcher.ReceiveContinuation(r.Context(), d, items, req.Index, time.Duration(req.PositionMS)*time.Millisecond,
 		takeover.Continuation{Drift: drift, Mode: req.Mode, List: req.List, PlaylistID: req.PlaylistID, SessionMS: req.SessionMS})
@@ -486,6 +500,9 @@ func (s *Server) confirmTVHandoff(w http.ResponseWriter, r *http.Request, target
 	for {
 		status := s.Remote.Status(target, command)
 		if status.State == "done" {
+			if !s.requireHomeControl(w, r) {
+				return
+			}
 			writeJSON(w, http.StatusOK, map[string]any{"confirmed": true, "target_id": target, "command": status})
 			return
 		}

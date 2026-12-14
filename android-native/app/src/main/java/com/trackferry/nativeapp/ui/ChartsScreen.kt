@@ -233,7 +233,7 @@ fun ChartsScreen(
 
     val fling = rememberIosFlingBehavior()
     val actions = LocalTrackFerryActions.current
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + DesignTokens.Layout.gutterDp + navBarBottom()
+    val bottomClearance = contentBottomClearance(hasNowBar = currentTrackId != null, extra = DesignTokens.Layout.gutterDp)
 
     val totalCount = activeBoard?.summary?.total ?: activeBoard?.items?.size ?: 0
     val libraryHitCount = remember(activeBoard, libraryTrackIds) {

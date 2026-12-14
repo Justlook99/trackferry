@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from 'react';
 import type { LayerName } from '../api';
+import library from '../assets/brand/fish-mark.webp';
 import feiniu from '../assets/sources/feiniu.jpg';
 import kuwo from '../assets/sources/kuwo.jpg';
 import kugou from '../assets/sources/kugou.jpg';
@@ -23,6 +24,7 @@ import { badgeOf, brandOf, resolveOrigin } from '../route';
 import { useServersNamed } from '../servers-said';
 
 const src: Record<string, string> = {
+  library,
   feiniu,
   kuwo,
   kugou,
@@ -41,11 +43,6 @@ type TileSpec = { from: string; to: string; glyph: ReactNode };
 
 // 自有功能标识与矢量品牌色块。
 const tiles: Record<string, TileSpec> = {
-  library: {
-    from: '#6fc3d6',
-    to: '#2c6a86',
-    glyph: <><rect x="6.6" y="6.4" width="2.6" height="11.2" rx=".7" /><rect x="10.3" y="6.4" width="2.6" height="11.2" rx=".7" /><path d="m14.1 7.6 2.3-.6a.6.6 0 0 1 .73.43l2.4 9.2a.6.6 0 0 1-.43.73l-2.3.6a.6.6 0 0 1-.73-.43l-2.4-9.2a.6.6 0 0 1 .43-.73z" /></>,
-  },
   server: {
     from: '#8fdcc0',
     to: '#2b7a66',

@@ -31,6 +31,8 @@ public sealed partial class LibraryPage : Page
     public LibraryPage()
     {
         InitializeComponent();
+        LibrarySleeve.Source = BrandAssets.PlaylistCover(null);
+        LibraryFish.Source = BrandAssets.FishMark();
         TrackTable.CommentsRequested += OnCommentsRequested;
         FeaturedAlbumWall.AlbumClicked += (_, album) => Frame.Navigate(typeof(AlbumDetailPage), album);
         Loaded += (_, _) =>
@@ -101,11 +103,18 @@ public sealed partial class LibraryPage : Page
 
     private async Task LoadModeAsync(string mode)
     {
+        if (!_services.CanUseHomeControl)
+        {
+            TabMissingBtn.Visibility = Visibility.Collapsed;
+            if (mode == "missing") mode = "wall";
+        }
         _mode = mode;
+        LibraryEmblem.Visibility = mode == "wall" ? Visibility.Visible : Visibility.Collapsed;
         SyncSubTabButtons(mode);
         var listMode = mode is "tracks" or "favorites";
         LocalFilterBox.Visibility = listMode ? Visibility.Visible : Visibility.Collapsed;
         PlayAllButton.Visibility = listMode || mode == "wall" ? Visibility.Visible : Visibility.Collapsed;
+        RandomAllButton.Visibility = mode == "tracks" ? Visibility.Visible : Visibility.Collapsed;
 
         LoadingRing.IsActive = true;
         LoadingPanel.Visibility = Visibility.Visible;
@@ -229,7 +238,7 @@ public sealed partial class LibraryPage : Page
         _ = DrawWallRandomPicksAsync();
         _ = LoadAllSongsAsync(_allSongsPage);
 
-        WallFavCountText.Text = total?.ToString() ?? "—";
+        WallFavCountText.Text = total is int count ? $"{count:N0} 首" : "";
         WallFavPreviewLeft.Children.Clear();
         WallFavPreviewRight.Children.Clear();
         var previewTracks = favs.Where(track => !track.IsMissing).ToList();
@@ -240,7 +249,7 @@ public sealed partial class LibraryPage : Page
             else WallFavPreviewRight.Children.Add(card);
         }
 
-        WallPlaylistCountText.Text = playlists.Count.ToString();
+        WallPlaylistCountText.Text = $"{playlists.Count:N0} 张";
         WallPlaylistsRail.Children.Clear();
         for (var i = 0; i < playlists.Count; i++)
         {
@@ -252,7 +261,7 @@ public sealed partial class LibraryPage : Page
                 Height = 156,
                 CornerRadius = new CornerRadius(10),
                 Background = new SolidColorBrush(p.Elevated),
-                Child = new Image { Source = BrandAssets.CoverFor(pl.CoverUri, pl.Name, i), Stretch = Stretch.UniformToFill }
+                Child = new Image { Source = BrandAssets.PlaylistCover(pl.CoverUri), Stretch = Stretch.UniformToFill }
             });
             card.Children.Add(new TextBlock { Text = pl.Name, FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(p.Ink), TextTrimming = TextTrimming.CharacterEllipsis });
             card.Children.Add(new TextBlock { Text = $"{pl.DisplayTrackCount} 首", FontSize = 11.5, Foreground = new SolidColorBrush(p.Ink3) });
@@ -552,6 +561,20 @@ public sealed partial class LibraryPage : Page
         if (page != _allSongsPage) await LoadAllSongsAsync(page, scrollToTop: true);
     }
 
+    private async void OnRandomLibraryClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || !button.IsEnabled) return;
+        button.IsEnabled = false;
+        try
+        {
+            var tracks = await _services.CoreRepository.GetRandomLibraryTracksAsync();
+            if (!IsLoaded) return;
+            if (tracks.Count == 0) _services.MainWindow?.ShowToast("暂时没有可随机播放的歌曲");
+            else await _services.PlaybackStore.PlayQueueAsync(tracks);
+        }
+        finally { button.IsEnabled = true; }
+    }
+
     private async void OnAllSongsPlayClick(object sender, RoutedEventArgs e)
     {
         if (_allSongsItems.Count > 0) await _services.PlaybackStore.PlayQueueAsync(_allSongsItems, 0);
@@ -829,7 +852,7 @@ public sealed partial class LibraryPage : Page
         if (args.ItemContainer?.ContentTemplateRoot is DependencyObject root)
         {
             var img = FindDescendant<Image>(root, "LibPlaylistCover");
-            if (img is not null) img.Source = BrandAssets.CoverFor(pl.CoverUri, pl.Name, args.ItemIndex + 4);
+            if (img is not null) img.Source = BrandAssets.PlaylistCover(pl.CoverUri);
         }
     }
 

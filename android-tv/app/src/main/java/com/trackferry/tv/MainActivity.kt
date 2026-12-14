@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
                 val previous = saved
                 if (previous != null) {
                     try {
-                        val server = withContext(Dispatchers.IO) { TvClient.probe(previous.server.address, previous.server.pin) }
+                        val server = withContext(Dispatchers.IO) { TvClient.probe(previous.server.address, previous.server.pin, previous.server.web) }
                         useLink(previous.copy(server = server))
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { page = Page.Setup }

@@ -36,6 +36,7 @@ public sealed partial class SayPage : Page
     public SayPage()
     {
         InitializeComponent();
+        WhereLibraryImg.Source = BrandAssets.SourceIcon("library");
         WhereKuwoImg.Source = BrandAssets.SourceIcon("kuwo");
         WhereKugouImg.Source = BrandAssets.SourceIcon("kugou");
         WhereMiguImg.Source = BrandAssets.SourceIcon("migu");
@@ -175,7 +176,7 @@ public sealed partial class SayPage : Page
             var flow = await _services.ApiClient.SimulateVoiceCommandAsync(devId, spoken);
             WayRouteResultText.Text = flow.Decision == "native"
                 ? $"交给小爱处理：{flow.IntentSummary}"
-                : $"命中 {flow.MatchedSource} → 将播放《{flow.MatchedTitle}》· {flow.MatchedArtist}（{flow.TotalMs} ms）";
+                : $"命中 {SourceNames.Of(flow.MatchedSource)} → 将播放《{flow.MatchedTitle}》· {flow.MatchedArtist}（{flow.TotalMs} ms）";
             WayRouteResultText.Visibility = Visibility.Visible;
         }
         finally
@@ -232,11 +233,11 @@ public sealed partial class SayPage : Page
         ExplainTokensPanel.Children.Clear();
         AddTokenChip("原话", text, palette.Ink);
         AddTokenChip("意图", ok ? summary : flow.IntentSummary, palette.Stone);
-        AddTokenChip("路由", flow.Decision == "native" ? "交回小爱" : $"{flow.MatchedSource} ({flow.TotalMs} ms)", palette.Ink2);
+        AddTokenChip("路由", flow.Decision == "native" ? "交回小爱" : $"{SourceNames.Of(flow.MatchedSource)} ({flow.TotalMs} ms)", palette.Ink2);
 
         ExplainVerdictText.Text = flow.Decision == "native"
             ? $"{detail} — 不会拦截，交由小爱原生处理。"
-            : $"{detail} — 命中 {flow.MatchedSource}：《{flow.MatchedTitle}》{flow.MatchedArtist}（{flow.TotalMs} ms）。";
+            : $"{detail} — 命中 {SourceNames.Of(flow.MatchedSource)}：《{flow.MatchedTitle}》{flow.MatchedArtist}（{flow.TotalMs} ms）。";
         ExplainResultBox.Visibility = Visibility.Visible;
     }
 

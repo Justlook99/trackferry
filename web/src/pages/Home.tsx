@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import type { Command, Device, LayerName, ObserverStatus, Route, TakeoverRun } from '../api';
 import { api, ApiError } from '../api';
 import { useSession } from '../session';
+import { localPlayer } from '../experience';
+import { DesktopList, HistoryButton, RandomButton, SourceChip, TimerButton } from '../local-player/PlayerTools';
 import { Cover } from '../components/Cover';
 import { AcquireButton } from '../components/Acquire';
 import { AddTo } from '../components/AddTo';
@@ -151,11 +153,12 @@ function again(r?: Route | null): Playback | null {
 }
 
 export function Home({ devices, navigate, onRelink }: HomeProps) {
+  const listen = localPlayer();
   const water = useWater();
-  const [obs, setObs] = useState<ObserverStatus | null>(known?.obs ?? null);
-  const [cmds, setCmds] = useState<Command[] | null>(known?.cmds ?? null);
-  const [runs, setRuns] = useState<TakeoverRun[]>(known?.runs ?? []);
-  const [more, setMore] = useState(known?.more ?? false);
+  const [obs, setObs] = useState<ObserverStatus | null>(listen ? null : known?.obs ?? null);
+  const [cmds, setCmds] = useState<Command[] | null>(listen ? [] : known?.cmds ?? null);
+  const [runs, setRuns] = useState<TakeoverRun[]>(listen ? [] : known?.runs ?? []);
+  const [more, setMore] = useState(listen ? false : known?.more ?? false);
   const [activeSources, setActiveSources] = useState<LayerName[] | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [card, setCard] = useState<Scene | null>(null);
@@ -175,7 +178,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
   const tvPositionRef = useRef(playback);
   tvPositionRef.current = playback;
   const readTVPosition = useRef(() => tvPositionRef.current ? tvPosition(tvPositionRef.current) : 0).current;
-  const listen = local || tv ? '' : ear; // whose requests are shown
+  const speakerFilter = local || tv ? '' : ear;
   const h = useHere(), mineHere = hereSong(h);
   const phone = usePhone();
   const [history, setHistory] = useState(false);
@@ -224,10 +227,11 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
     }
   }, [canSettings]);
   useEffect(() => {
+    if (listen) return;
     refresh();
     const t = setInterval(() => { if (!document.hidden) refresh(); }, 8000);
     return () => clearInterval(t);
-  }, [refresh]);
+  }, [refresh, listen]);
   const flows = useLive().flows;
   const beat = flows.filter((f) => f.kind !== 'try').at(-1);
   useEffect(() => { if (beat) refresh(); }, [beat?.id, !!beat?.route, beat?.run?.steps?.length, beat?.done, refresh]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -238,7 +242,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
     const oldest = more ? list.at(-1)?.at ?? 0 : 0;
     return [...list, ...runs.filter((r) => r.kind === 'push' && r.song && r.started_ms >= oldest).map(sceneOfPush)].sort((x, y) => y.at! - x.at!);
   }, [cmds, runs, more]);
-  const mine = useMemo(() => listen ? items.filter((x) => x.deviceId === listen) : items, [items, listen]);
+  const mine = useMemo(() => speakerFilter ? items.filter((x) => x.deviceId === speakerFilter) : items, [items, speakerFilter]);
   const locally = useMemo<Scene | null>(() => mineHere && { key: `h${mineHere.key}`, said: '', route: { preview: false, decision: 'local', source: mineHere.online ? onlineFrom(mineHere.online, mineHere.source) : 'library', origin: mineHere.origin, online: mineHere.online, ms: 0, layers: [], track_id: mineHere.track_id, title: mineHere.title, artist: mineHere.artist, album: mineHere.album, cover: mineHere.cover, duration_ms: mineHere.duration_ms } as unknown as Route }, [mineHere]);
   const tvTrack = playback ? tvItems?.[playback.index] : undefined;
   const tvTitle = tvTrack?.title || playback?.current.title;
@@ -264,7 +268,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
 
   const native = !scene?.route || scene.route.decision === 'native';
   const pic = native ? fishPicture : playingPicture(scene.route!, 1024);
-  const ready = !!tv || !!obs && !!cmds;
+  const ready = listen || !!tv || !!obs && !!cmds;
   useEffect(() => { if (ready) water?.show(pic); }, [water, pic.src, ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onlineKey = native ? undefined : isHere ? hereSong(h)?.online : tv ? tvTrack?.online || playback?.current.online : scene?.run?.song?.online;
@@ -362,7 +366,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
       setLoading(false);
     }
   };
-  const shown = items.filter((c) => (!kind || kindOf(c) === kind) && (!listen || c.deviceId === listen));
+  const shown = items.filter((c) => (!kind || kindOf(c) === kind) && (!speakerFilter || c.deviceId === speakerFilter));
   const lastPage = Math.max(0, Math.ceil(shown.length / ROWS) - 1);
   const at = Math.min(page, lastPage);
   // A page that needs older records fetches them, and one ahead so that 更早 is known.
@@ -397,11 +401,11 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
     days.at(-1)!.items.push(c);
   }
   const ownDevice = tv?.name ?? (local ? hereName : '');
-  const t = scene ? title(scene) : ownDevice ? `在${ownDevice}上听` : '说一声就来';
+  const t = scene ? title(scene) : listen ? '今天听点什么？' : ownDevice ? `在${ownDevice}上听` : '说一声就来';
   const r = scene?.route;
   const flowOf: Place = { page: 'flow', id: scene?.command ? String(scene.command.id) : scene?.run ? `r${scene.run.id}` : undefined };
   const speakers = connected(devices);
-  const deck = ownDevice ? undefined : speakers.find((d) => d.device_id === (listen || (now && scene?.deviceId))) ?? speakers.find((d) => onSpeaker(flows, d.device_id)) ?? speakers.find((d) => d.device_id === scene?.deviceId) ?? speakers[0];
+  const deck = ownDevice ? undefined : speakers.find((d) => d.device_id === (speakerFilter || (now && scene?.deviceId))) ?? speakers.find((d) => onSpeaker(flows, d.device_id)) ?? speakers.find((d) => d.device_id === scene?.deviceId) ?? speakers[0];
   const o = scene?.run && outcome(scene.run);
   const total = isHere ? h.total || r?.duration_ms : r?.duration_ms;
   const where = isHere ? '' : scene?.at ? `${scene.device || '音箱'} ${day(scene.at) === '今天' ? '' : `${day(scene.at)} `}${clock(scene.at).slice(0, 5)}` : '试一句';
@@ -423,12 +427,12 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
   };
   const sign = (d: string) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
   const tail = <>
-    {tv ? <SwitchOutput key={ear} source={tvTarget(tv.id)} devices={devices} /> : isHere ? <SwitchOutput key={ear} source={HERE} devices={devices} /> : deck ? <SwitchOutput key={ear} source={deck.device_id} devices={devices} /> : null}
+    {listen ? <TimerButton /> : tv ? <SwitchOutput key={ear} source={tvTarget(tv.id)} devices={devices} /> : isHere ? <SwitchOutput key={ear} source={HERE} devices={devices} /> : deck ? <SwitchOutput key={ear} source={deck.device_id} devices={devices} /> : null}
     {scene && !tv && !isHere && <button type="button" className="foot-btn foot-flow" onClick={() => navigate(flowOf)} aria-label="看它怎么走" title="流转">{sign('M4 7h7c3 0 3 10 6 10h3M4 17h5M16 7h4M17.5 4.5 20 7l-2.5 2.5M17.5 14.5 20 17l-2.5 2.5')}</button>}
     {talk && <button type="button" className={`foot-btn foot-talk ${bubbles ? 'on' : ''}`} aria-pressed={bubbles} onClick={() => setBubbles(!bubbles)} aria-label={bubbles ? '收起热评气泡' : '飘出热评气泡'} title={bubbles ? '收起热评' : '热评'}>{sign('M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20.5V17H5a1.5 1.5 0 0 1-1.5-1.5V7A1.5 1.5 0 0 1 5 5.5ZM8 10h8M8 13h5')}</button>}
-    {phone && !tv && <button type="button" className="foot-btn" onClick={() => { setPage(0); setHistory(true); }} aria-haspopup="dialog" aria-label="点歌记录" title="点歌记录">{sign('M12 7.5V12l3 2M4.6 9.5A8 8 0 1 1 4 12M4 5.5v4.2h4.2')}</button>}
+    {listen ? <HistoryButton /> : phone && !tv && <button type="button" className="foot-btn" onClick={() => { setPage(0); setHistory(true); }} aria-haspopup="dialog" aria-label="点歌记录" title="点歌记录">{sign('M12 7.5V12l3 2M4.6 9.5A8 8 0 1 1 4 12M4 5.5v4.2h4.2')}</button>}
   </>;
-  const chip = <>
+  const chip = listen ? <SourceChip navigate={navigate} /> : <>
     <SpeakerChip devices={devices} value={ear} onChange={setEar} title="播放设备" bare={ownDevice || (deck ? deviceTitle(deck) : hereName)} televisions />
   </>;
   const record: ReactNode = <>
@@ -489,16 +493,17 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
         <div className="raft" ref={raft}>{native && <Fish water mood={trying ? 'searching' : 'idle'} />}</div>
         <div className="words">
           <div className="title" key={`t${scene?.key}`}>
-          <p className="said">{isHere ? [`在${hereName}放`, h.list].filter(Boolean).join('　') : onTV ? `在${tv!.name}放` : scene ? <>{scene.said ? `“${scene.said}”` : sentBy(scene.route, byOf(flows, scene.run?.id))}<span>{where}</span></> : ownDevice ? '从曲库或搜索里选一首' : '对音箱说“小爱同学，播放晴天”'}</p>
+          <p className="said">{listen ? isHere ? h.waiting ? '正在缓冲…' : h.on ? '正在播放' : `上次听到 ${length(h.at) || '0:00'}` : '从曲库或搜索里选一首' : isHere ? [`在${hereName}放`, h.list].filter(Boolean).join('　') : onTV ? `在${tv!.name}放` : scene ? <>{scene.said ? `“${scene.said}”` : sentBy(scene.route, byOf(flows, scene.run?.id))}<span>{where}</span></> : ownDevice ? '从曲库或搜索里选一首' : '对音箱说“小爱同学，播放晴天”'}</p>
           <h1 style={{ '--n': Math.max(3, [...t].reduce((a, c) => a + (c.charCodeAt(0) < 256 ? 0.55 : 1), 0)) } as React.CSSProperties}>{t}</h1>
-          {!scene && <button className="link say-link" onClick={() => navigate({ page: ownDevice ? 'search' : 'say' })}>{ownDevice ? '去找歌' : '看看都能怎么说'}</button>}
+          {!scene && (listen ? <div className="listen-idle"><RandomButton idle /><button className="link" onClick={() => navigate({ page: 'library' })}>去曲库</button></div>
+            : <button className="link say-link" onClick={() => navigate({ page: ownDevice ? 'search' : 'say' })}>{ownDevice ? '去找歌' : '看看都能怎么说'}</button>)}
           {r && !native && <p className="by">{[singer(r.artist), singer(r.album)].filter(Boolean).join('　')}</p>}
           {qref && !native && <p className="by tech-line"><Quality key={qref.track ?? qref.online} song={qref} source={r?.source} onFrom={setPlayedFrom} onPick={swap} rate={isHere ? { value: h.kbps, rates: hereRates, pick: here.quality, codec: h.codec } : undefined} /></p>}
           {r && native && <p className="by">{r.reason || '由小爱处理'}</p>}
           {r && !native && (r.track_id || r.online) ? <div className="acts">
             <Heart key={`h${r.track_id || r.online}/${kept?.key}`} trackID={r.track_id} online={r.online} title={t} />
             <AddTo song={r.track_id ? { track_id: r.track_id } : { key: r.online! }} title={t} />
-            {!r.track_id && r.online && <AcquireButton song={{ key: r.online, title: t, artist: singer(r.artist), album: singer(r.album) }} />}
+            {!listen && !r.track_id && r.online && <AcquireButton song={{ key: r.online, title: t, artist: singer(r.artist), album: singer(r.album) }} />}
           </div> : null}
           </div>
           {words && <LyricSheet key={`l${scene?.key}`} words={words} now={now} big={wide} seek={now ? seek : undefined} own={playedFrom} />}
@@ -511,8 +516,8 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
             : local ? <HereButtons foot={chip} tail={tail} /> : deck ? <Buttons key={deck.device_id} device={deck} foot={chip} tail={tail} /> : <div className="deck-foot"><span className="foot-who">{chip}</span><span className="foot-acts">{tail}</span></div>}
         </div>
         {talk && bubbles && <Bubbles key={`b${talkSong?.title}/${talkSong?.artist}`} page={talk} paused={!!reading} onOpen={(id) => setReading({ at: id })} />}
-        {!tv && <Crossing scene={scene} trying={trying} activeSources={activeSources} />}
-        {!tv && <div className="below">
+        {!listen && !tv && <Crossing scene={scene} trying={trying} activeSources={activeSources} />}
+        {!listen && !tv && <div className="below">
           <div className="verdict" key={scene?.key}>
             {o ? <span className={`tag tag-${now ? (now.phase === 'playing' ? 'ok' : 'warn') : o.tone}`}>{now ? phaseText[now.phase] : o.text}</span> : scene && !isHere && !native && <span className="tag">{scene.command ? (r?.preview ? '只记录，没有出声' : '没有接管') : `${sourceDisplayName(r!.source ?? 'library', r!.origin)}，${ms(r!.ms)} 找到`}</span>}
             {r && !native && r.duration_ms ? <span className="num">{length(r.duration_ms)}</span> : null}
@@ -536,7 +541,8 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
         </div>}
       </section>
 
-      {!tv && !phone && <section className="log">
+      {listen && !phone && <DesktopList navigate={navigate} />}
+      {!listen && !tv && !phone && <section className="log">
         {alerts.length > 0 && <div className="alerts">{alerts.map((a) => <Notice key={a.text} tone={a.tone} title={a.text}>{(a.act || a.dismissible) && <div className="notice-actions">{a.act && <button className="btn btn-small" onClick={a.go}>{a.act}</button>}{a.dismissible && <button className="btn btn-quiet btn-small" onClick={() => setDismissModal(true)}>关闭</button>}</div>}</Notice>)}</div>}
         {record}
       </section>}

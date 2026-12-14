@@ -114,6 +114,9 @@ fun SearchScreen(
     val palette = LocalPalette.current
     val app = LocalContext.current.applicationContext as? TrackFerryApp
     val actions = LocalTrackFerryActions.current
+    val listen = LocalListening.current
+    val owner = if (listen) app?.playbackController?.listening?.partition.orEmpty() else ""
+    val recent = if (listen) app?.playbackController?.listening?.recent?.collectAsState()?.value.orEmpty() else emptyList()
     val searchScope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var scopeTab by remember { mutableIntStateOf(0) } // 0 = 曲库, 1 = 在线音源
@@ -139,12 +142,12 @@ fun SearchScreen(
     var onlineSearchError by remember { mutableStateOf<String?>(null) }
     val history = remember(app) {
         mutableStateListOf<String>().apply {
-            addAll(app?.preferences?.loadSearchHistory().orEmpty())
+            addAll(app?.preferences?.loadSearchHistory(owner).orEmpty())
         }
     }
     val recentSent = remember(app) {
         mutableStateListOf<Track>().apply {
-            addAll(app?.preferences?.loadRecentSentTracks().orEmpty())
+            if (!listen) addAll(app?.preferences?.loadRecentSentTracks().orEmpty())
         }
     }
 
@@ -489,10 +492,11 @@ fun SearchScreen(
             history.remove(w)
             history.add(0, w)
             if (history.size > 12) history.removeAt(history.lastIndex)
-            app?.preferences?.saveSearchHistory(history.toList())
+            app?.preferences?.saveSearchHistory(history.toList(), owner)
         }
     }
-    val recordSent: (Track) -> Unit = { track ->
+    val recordSent: (Track) -> Unit = record@{ track ->
+        if (listen) return@record
         recentSent.removeAll { it.id == track.id }
         recentSent.add(0, track)
         if (recentSent.size > 12) recentSent.removeAt(recentSent.lastIndex)
@@ -622,7 +626,10 @@ fun SearchScreen(
     }
 
     val fling = rememberIosFlingBehavior()
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
+    val bottomClearance = maxOf(
+        contentBottomClearance(hasNowBar = currentTrackId != null),
+        imeBottom() + DesignTokens.Layout.gutterDp,
+    )
     val inputStyle = TextStyle(color = palette.inkBright, fontSize = DesignTokens.TypeSize.bodyLarge)
     val sectionTitleStyle = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
 
@@ -655,7 +662,8 @@ fun SearchScreen(
                         .spec(id = "search.outputChip", radius = DesignTokens.Layout.chipRadiusDp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    OutputPillBadge(activeOutput = activeOutput, onClick = onOpenOutputSheet)
+                    if (listen) ListenPill("最近播放", "M12 7v5l4 2M4 9a8 8 0 1 1 0 6M4 4v5h5", "listen.search.history", onOpenOutputSheet)
+                    else OutputPillBadge(activeOutput = activeOutput, onClick = onOpenOutputSheet)
                 }
             }
 
@@ -752,6 +760,21 @@ fun SearchScreen(
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
+                    if (recent.isNotEmpty()) item {
+                        Column {
+                            Row(Modifier.fillMaxWidth().height(DesignTokens.Layout.chipHeightDp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("最近播放", color = palette.inkBright, fontWeight = FontWeight.SemiBold, fontSize = DesignTokens.TypeSize.versionNumber)
+                                Text("查看全部", color = palette.ink2, fontSize = DesignTokens.TypeSize.body,
+                                    modifier = Modifier.clickable(onClick = onOpenOutputSheet).padding(vertical = DesignTokens.Layout.spaceXlDp))
+                            }
+                            val active = recent.indexOfFirst { it.track.id == currentTrackId }
+                            recent.take(5).forEachIndexed { index, entry ->
+                                RecentSongRow(entry, index == active, app?.playbackStore?.state?.value?.isPlaying == true,
+                                    first = index == 0, preview = true) { onPlayTrack(entry.track) }
+                            }
+                        }
+                    }
                     if (history.isNotEmpty()) {
                         item {
                             Column {
@@ -774,7 +797,7 @@ fun SearchScreen(
                                             .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
                                             .clickable {
                                                 history.clear()
-                                                app?.preferences?.saveSearchHistory(emptyList())
+                                                app?.preferences?.saveSearchHistory(emptyList(), owner)
                                             }
                                             .padding(horizontal = 6.dp, vertical = 3.dp),
                                     )

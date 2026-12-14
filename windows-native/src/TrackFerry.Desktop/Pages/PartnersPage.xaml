@@ -8,23 +8,6 @@
     <Grid>
         <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel Spacing="32" Padding="32,10,32,120" HorizontalAlignment="Stretch">
-                <!-- 顶部导航：返回更多 / 凭单号修改我的名片 -->
-                <Grid>
-                    <Button Style="{StaticResource TfIconButtonStyle}" Click="OnBackClick" Padding="8,5" HorizontalAlignment="Left">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <controls:MorphIcon Kind="Back" Size="12" />
-                            <TextBlock Text="更多 / 同路人" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" />
-                        </StackPanel>
-                    </Button>
-
-                    <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnOpenClaimClick" HorizontalAlignment="Right">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <controls:MorphIcon Kind="Edit" Size="12" Foreground="{ThemeResource TfStoneHiBrush}" />
-                            <TextBlock Text="凭单号修改我的名片" FontSize="12" Foreground="{ThemeResource TfInkBrush}" />
-                        </StackPanel>
-                    </Button>
-                </Grid>
-
                 <!-- 1:1 Web Hero：HALL OF FERRY · 同路人 -->
                 <Border CornerRadius="24" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="30,28">
                     <Grid ColumnSpacing="28">
@@ -58,7 +41,7 @@
                         <Grid Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Width="220" Height="220">
                             <Ellipse Width="216" Height="216" Stroke="{ThemeResource TfLineBrush}" StrokeThickness="1" Opacity="0.7" />
                             <Ellipse Width="162" Height="162" Stroke="{ThemeResource TfLineBrush}" StrokeThickness="1" Opacity="0.85" />
-                            <Ellipse Width="114" Height="114" Stroke="{ThemeResource TfStoneBrush}" StrokeThickness="1.2" Opacity="0.45" />
+                            <Ellipse Width="114" Height="114" Stroke="{ThemeResource TfStoneBrush}" StrokeThickness="1" Opacity="0.45" />
                             <Image x:Name="BrandFishImage" Width="92" Height="92" Stretch="Uniform" />
                         </Grid>
                     </Grid>
@@ -181,10 +164,7 @@
                 Width="380"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
-                CornerRadius="24"
-                Background="{ThemeResource TfSheetSolidBrush}"
-                BorderBrush="{ThemeResource TfStoneBrush}"
-                BorderThickness="1.2"
+                Style="{StaticResource TfSheetSurface}"
                 Padding="26,22">
                 <StackPanel Spacing="14">
                     <Grid>

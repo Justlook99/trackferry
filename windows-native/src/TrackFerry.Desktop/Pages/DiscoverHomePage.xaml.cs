@@ -28,6 +28,7 @@ public sealed partial class DiscoverHomePage : Page
     private IReadOnlyList<PlaylistItem> _playlists = Array.Empty<PlaylistItem>();
     private int _trackCount;
     private int _albumCount;
+    private bool _showRecent;
 
     private readonly global::Windows.UI.ViewManagement.UISettings _ui = new();
     private (string Id, string? Uri)? _heroArt;
@@ -36,14 +37,21 @@ public sealed partial class DiscoverHomePage : Page
     public DiscoverHomePage()
     {
         InitializeComponent();
+        if (!_services.CanUseHomeControl)
+        {
+            DevicesTitle.Text = "接下来";
+            DevicesAction.Text = "查看完整队列";
+        }
         ApplyPaletteBrushes();
         Loaded += async (_, _) =>
         {
+            _services.Recent.Changed += OnHistoryChanged;
             _ui.AnimationsEnabledChanged += OnMotionPreferenceChanged;
             await LoadAsync();
         };
         Unloaded += (_, _) =>
         {
+            _services.Recent.Changed -= OnHistoryChanged;
             _picksRequest++;
             _picksPending = false;
             _pickHearts.Clear();
@@ -196,6 +204,8 @@ public sealed partial class DiscoverHomePage : Page
 
     private void OnPlaybackChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (_services.IsLocalPlayer && e.PropertyName is nameof(PlaybackStore.QueueRevision) or nameof(PlaybackStore.PlaybackMode))
+            DispatcherQueue.TryEnqueue(() => { if (IsLoaded && _services.IsLocalPlayer) RenderUpcoming(); });
         if (e.PropertyName is nameof(PlaybackStore.CurrentTrack) or nameof(PlaybackStore.IsPlaying) or nameof(PlaybackStore.ActiveOutputTarget))
         {
             DispatcherQueue.TryEnqueue(() =>
@@ -217,6 +227,19 @@ public sealed partial class DiscoverHomePage : Page
     private void SyncHeroCard()
     {
         var store = _services.PlaybackStore;
+        if (_services.IsLocalPlayer && store.CurrentTrack is null)
+        {
+            HeroTrackTitle.Text = "今天听点什么？";
+            HeroTrackMeta.Text = "从曲库或搜索里选一首";
+            HeroTrackMeta.Visibility = Visibility.Visible;
+            HeroStateLabel.Text = "此刻";
+            HeroSpecChip.Visibility = Visibility.Collapsed;
+            HeroPlayText.Text = _trackCount > 0 ? "随机播放" : "去搜索";
+            HeroPlayIcon.SetActive(false);
+            HeroCoverImage.Source = BrandAssets.FishMark();
+            _heroArt = null;
+            return;
+        }
         var track = store.CurrentTrack ?? _allTracks.FirstOrDefault();
         if (track is null) return;
 
@@ -236,7 +259,7 @@ public sealed partial class DiscoverHomePage : Page
         HeroSpecChip.Visibility = string.IsNullOrWhiteSpace(spec) ? Visibility.Collapsed : Visibility.Visible;
         var output = store.ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop ? "本机" : store.ActiveOutputTarget.Name;
         var state = store.IsPlaying ? "正在播放" : store.DisplayedPositionSeconds > 0 ? "已暂停" : "待播放";
-        HeroStateLabel.Text = $"{state} · {output}";
+        HeroStateLabel.Text = _services.IsLocalPlayer ? state : $"{state} · {output}";
         HeroPlayIcon.SetActive(store.IsPlaying);
         HeroPlayText.Text = store.IsPlaying ? "暂停" : store.DisplayedPositionSeconds > 0 ? "继续播放" : "播放";
 
@@ -302,11 +325,134 @@ public sealed partial class DiscoverHomePage : Page
         };
     }
 
+    private void RenderUpcoming()
+    {
+        var palette = _services.ThemeManager.CurrentPalette;
+        var store = _services.PlaybackStore;
+        HomeDevicesStack.Children.Clear();
+        RecentLink.Visibility = Visibility.Visible;
+        RecentLabel.Text = _showRecent ? "接下来" : "最近播放";
+        DevicesTitle.Text = _showRecent ? "最近播放" : "接下来";
+        DevicesAction.Text = _showRecent ? "清空记录" : "查看完整队列";
+        DevicesLink.Visibility = _showRecent && _services.Recent.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        DevicesSummaryText.Text = _showRecent ? $"{_services.Recent.Items.Count} 条" : $"{store.QueueTotalCount} 首";
+        DevicesSummaryDot.Fill = B(palette.Stone);
+        DevicesSummaryChip.Background = B(A(palette.Stone, 0x1E));
+        if (_showRecent)
+        {
+            RenderRecent(palette);
+            return;
+        }
+        foreach (var entry in store.PeekUpcoming())
+        {
+            var track = entry.Track;
+            var row = new Grid { ColumnSpacing = 12 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.Children.Add(new Image { Width = 40, Height = 40, Source = BrandAssets.CoverFor(track.CoverUri, track.Title) });
+            var label = new StackPanel { Spacing = 2 };
+            label.Children.Add(new TextBlock { Text = track.Title, Foreground = B(palette.Ink), TextTrimming = TextTrimming.CharacterEllipsis });
+            label.Children.Add(new TextBlock { Text = track.ArtistName, Foreground = B(palette.Ink2), FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
+            Grid.SetColumn(label, 1);
+            row.Children.Add(label);
+            var button = new Button { Style = (Style)Resources["GhostButton"], Content = row, MinHeight = 58,
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            button.Click += async (_, _) => { if (_services.IsLocalPlayer) await store.PlayUpcomingAsync(entry); };
+            HomeDevicesStack.Children.Add(button);
+        }
+        if (HomeDevicesStack.Children.Count != 0) return;
+        RenderEmpty(palette);
+    }
+
+    private void RenderEmpty(TrackFerryPalette palette)
+    {
+        var empty = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 0) };
+        empty.Children.Add(new Image { Source = BrandAssets.FishFull(), Width = 80, Height = 66, Stretch = Stretch.Uniform });
+        empty.Children.Add(new TextBlock { Text = _showRecent ? "还没有播放记录" : "接下来想听什么？",
+            FontSize = 15, Foreground = B(palette.Ink), TextAlignment = TextAlignment.Center });
+        empty.Children.Add(new TextBlock { Text = _showRecent ? "在这台设备上听过的歌会留在这里" : "从曲库选一首，加入播放列表",
+            FontSize = 12, Foreground = B(palette.Ink2), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap });
+        var pick = PillButton("去曲库选歌", palette.Stone, A(palette.Stone, 20), true);
+        pick.HorizontalAlignment = HorizontalAlignment.Center;
+        pick.Click += (_, _) => _services.MainWindow?.NavigateToSection("library");
+        empty.Children.Add(pick);
+        HomeDevicesStack.Children.Add(empty);
+    }
+
+    private void OnRecentClick(object sender, RoutedEventArgs args)
+    {
+        if (!_services.IsLocalPlayer) return;
+        _showRecent = !_showRecent;
+        HomeDeviceScroll.ChangeView(null, 0, null, true);
+        RenderUpcoming();
+    }
+
+    private void OnHistoryChanged()
+    {
+        if (IsLoaded && _services.IsLocalPlayer && _showRecent) RenderUpcoming();
+    }
+
+    private void RenderRecent(TrackFerryPalette palette)
+    {
+        var history = _services.Recent.Items;
+        if (history.Count == 0) { RenderEmpty(palette); return; }
+        var identity = _services.CurrentMe;
+        DateTime? previous = null;
+        var current = _services.PlaybackStore.CurrentTrack?.Id;
+        foreach (var entry in history)
+        {
+            var time = entry.Time.LocalDateTime;
+            if (previous != time.Date)
+            {
+                previous = time.Date;
+                HomeDevicesStack.Children.Add(new TextBlock
+                {
+                    Text = time.Date == DateTime.Today ? "今天" : time.Date == DateTime.Today.AddDays(-1) ? "昨天" : time.ToString("M月d日"),
+                    FontSize = 12, Foreground = B(palette.Ink2), Margin = new Thickness(10, 8, 0, 4)
+                });
+            }
+            var song = entry.Track(_services.RouteManager.ActiveBaseUrl);
+            var row = new Grid { ColumnSpacing = 12 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(new Border { Width = 40, Height = 40, CornerRadius = new CornerRadius(8),
+                Background = new ImageBrush { ImageSource = BrandAssets.CoverFor(song.CoverUri, song.Title), Stretch = Stretch.UniformToFill } });
+            var label = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            label.Children.Add(new TextBlock { Text = entry.Title, Foreground = B(current == entry.Id ? palette.Stone : palette.Ink),
+                TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            if (current == entry.Id) current = null;
+            label.Children.Add(new TextBlock { Text = string.Join(" · ", new[] { entry.Artist, entry.Album }.Where(value => !string.IsNullOrWhiteSpace(value))),
+                FontSize = 12, Foreground = B(palette.Ink2), TextTrimming = TextTrimming.CharacterEllipsis });
+            Grid.SetColumn(label, 1);
+            row.Children.Add(label);
+            var clock = new TextBlock { Text = time.ToString("HH:mm"), Foreground = B(palette.Ink2), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(clock, 2);
+            row.Children.Add(clock);
+            var button = new Button { Style = (Style)Resources["GhostButton"], Content = row,
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            button.Click += async (_, _) =>
+            {
+                if (!_services.IsLocalPlayer || identity.ServerId != _services.CurrentMe.ServerId || identity.User.Id != _services.CurrentMe.User.Id) return;
+                try { await _services.PlaybackStore.PlayQueueAsync([song]); }
+                catch (Exception) { _services.MainWindow?.ShowToast("暂时无法播放这首歌"); }
+            };
+            HomeDevicesStack.Children.Add(button);
+        }
+    }
+
     private async Task RenderHomeDevicesAsync()
     {
+        if (!_services.CanUseHomeControl)
+        {
+            if (_services.IsLocalPlayer) RenderUpcoming();
+            return;
+        }
         var p = _services.ThemeManager.CurrentPalette;
         var speakers = await _services.ApiClient.GetSpeakersAsync();
+        if (!_services.CanUseHomeControl || !IsLoaded) return;
         var targets = await _services.ActiveRepository.GetOutputTargetsAsync();
+        if (!_services.CanUseHomeControl || !IsLoaded) return;
         var onlineCount = speakers.Count(s => s.Presence == "online");
         DevicesSummaryText.Text = speakers.Count == 0 ? "暂无音箱" : $"{onlineCount}/{speakers.Count} 在线";
         DevicesSummaryDot.Fill = B(onlineCount > 0 ? p.Ok : p.Ink3);
@@ -348,9 +494,7 @@ public sealed partial class DiscoverHomePage : Page
                 CornerRadius = new CornerRadius(11),
                 Opacity = isOnline ? 1 : 0.45,
                 Background = B(Color.FromArgb(p.IsDark ? (byte)0x1F : (byte)0x14, p.Ink.R, p.Ink.G, p.Ink.B)),
-                Child = string.IsNullOrWhiteSpace(s.CurrentTrackTitle)
-                    ? new FontIcon { Glyph = "\uE7F5", FontSize = 18, Foreground = B(p.Ink2) }
-                    : new Image { Source = BrandAssets.CoverFor(null, s.CurrentTrackTitle), Stretch = Stretch.UniformToFill },
+                Child = new Image { Source = BrandAssets.Speaker(), Stretch = Stretch.Uniform, Margin = new Thickness(2) },
             });
             // 右下角的在线圆点，描一圈面板底色，像贴在头像上
             tile.Children.Add(new Ellipse
@@ -750,7 +894,7 @@ public sealed partial class DiscoverHomePage : Page
         {
             var pl = _playlists[i];
             PlaylistsRail.Children.Add(CoverTile(
-                BrandAssets.CoverFor(pl.CoverUri, pl.Name, i),
+                BrandAssets.PlaylistCover(pl.CoverUri),
                 pl.Name,
                 $"{pl.TrackIds.Count} 首",
                 () => Frame.Navigate(typeof(PlaylistDetailPage), pl)));
@@ -779,6 +923,15 @@ public sealed partial class DiscoverHomePage : Page
 
     private async void OnHeroPlayToggleClick(object sender, RoutedEventArgs e)
     {
+        if (_services.IsLocalPlayer && _services.PlaybackStore.CurrentTrack is null)
+        {
+            if (_trackCount == 0) { _services.MainWindow?.NavigateToSection("search"); return; }
+            var random = await _services.CoreRepository.GetRandomLibraryTracksAsync();
+            if (!IsLoaded || !_services.IsLocalPlayer) return;
+            if (random.Count > 0) await _services.PlaybackStore.PlayQueueAsync(random);
+            else _services.MainWindow?.ShowToast("暂时无法读取随机歌曲");
+            return;
+        }
         if (_services.PlaybackStore.CurrentTrack is null && _allTracks.Count > 0)
         {
             await _services.PlaybackStore.PlayQueueAsync(_allTracks, 0);
@@ -798,7 +951,21 @@ public sealed partial class DiscoverHomePage : Page
         }
     }
 
-    private void OnOpenSpeakersClick(object sender, RoutedEventArgs e) => _services.MainWindow?.NavigateToSection("speakers");
+    private async void OnOpenSpeakersClick(object sender, RoutedEventArgs e)
+    {
+        if (_services.IsLocalPlayer && _showRecent)
+        {
+            var identity = _services.CurrentMe;
+            var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "清空最近播放？", Content = "只清空这台电脑上的记录，当前播放列表会保留。",
+                PrimaryButtonText = "确认清空", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary && _services.IsLocalPlayer &&
+                _services.CurrentMe.ServerId == identity.ServerId && _services.CurrentMe.User.Id == identity.User.Id)
+                await _services.Recent.ClearAsync();
+            return;
+        }
+        if (_services.IsLocalPlayer) _services.MainWindow?.ToggleQueueDrawer();
+        else if (_services.CanUseHomeControl) _services.MainWindow?.NavigateToSection("speakers");
+    }
     private void OnViewAllTracksClick(object sender, RoutedEventArgs e) => Frame.Navigate(typeof(LibraryPage), "tracks");
     private void OnViewAllAlbumsClick(object sender, RoutedEventArgs e) => Frame.Navigate(typeof(LibraryPage), "albums");
     private void OnViewAllPlaylistsClick(object sender, RoutedEventArgs e) => Frame.Navigate(typeof(LibraryPage), "playlists");

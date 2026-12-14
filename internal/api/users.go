@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -137,15 +138,16 @@ func (s *Server) usersList(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	type userView struct {
-		ID           int64    `json:"id"`
-		Username     string   `json:"username"`
-		DisplayName  string   `json:"display_name"`
-		Role         string   `json:"role"`
-		Disabled     bool     `json:"disabled"`
-		CreatedAt    string   `json:"created_at"`
-		DeviceCount  int      `json:"device_count"`
-		ListIDs      []string `json:"list_ids"`
-		AlarmDevices []string `json:"alarm_devices"`
+		ID               int64    `json:"id"`
+		Username         string   `json:"username"`
+		DisplayName      string   `json:"display_name"`
+		Role             string   `json:"role"`
+		Disabled         bool     `json:"disabled"`
+		CreatedAt        string   `json:"created_at"`
+		DeviceCount      int      `json:"device_count"`
+		ListIDs          []string `json:"list_ids"`
+		AlarmDevices     []string `json:"alarm_devices"`
+		ExperiencePolicy string   `json:"experience_policy,omitempty"`
 	}
 	out := make([]userView, 0, len(users))
 	for _, u := range users {
@@ -159,26 +161,34 @@ func (s *Server) usersList(w http.ResponseWriter, r *http.Request) {
 		if aids == nil {
 			aids = []string{}
 		}
+		var policy string
+		if experienceNegotiated(r) {
+			policy = u.ExperiencePolicy
+		}
 		out = append(out, userView{
-			ID:           u.ID,
-			Username:     u.Username,
-			DisplayName:  u.DisplayName,
-			Role:         u.Role,
-			Disabled:     u.Disabled,
-			CreatedAt:    u.CreatedAt,
-			DeviceCount:  len(sess) + len(devs),
-			ListIDs:      lids,
-			AlarmDevices: aids,
+			ID:               u.ID,
+			Username:         u.Username,
+			DisplayName:      u.DisplayName,
+			Role:             u.Role,
+			Disabled:         u.Disabled,
+			CreatedAt:        u.CreatedAt,
+			DeviceCount:      len(sess) + len(devs),
+			ListIDs:          lids,
+			AlarmDevices:     aids,
+			ExperiencePolicy: policy,
 		})
 	}
+	w.Header().Add("Vary", experienceHeader)
+	w.Header().Set("Cache-Control", "private, no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"users": out})
 }
 
 func (s *Server) userCreate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Username    string `json:"username"`
-		DisplayName string `json:"display_name"`
-		Password    string `json:"password"`
+		Username         string          `json:"username"`
+		DisplayName      string          `json:"display_name"`
+		Password         string          `json:"password"`
+		ExperiencePolicy json.RawMessage `json:"experience_policy"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -200,14 +210,18 @@ func (s *Server) userCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_name", msg)
 		return
 	}
+	policy, ok := policyInput(w, req.ExperiencePolicy, store.Switchable)
+	if !ok {
+		return
+	}
 	hash, salt, err := auth.Hash(req.Password)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "weak_password", "密码至少 8 位")
 		return
 	}
-	u, err := s.Store.CreateMember(r.Context(), username, displayName, store.AdminCredential{
+	u, err := s.Store.CreateMemberWithPolicy(r.Context(), username, displayName, store.AdminCredential{
 		Hash: hash, Salt: salt, Iterations: auth.Iterations,
-	})
+	}, policy)
 	if isDuplicateUsernameErr(err) {
 		writeError(w, http.StatusConflict, "duplicate_username", "这个用户名已经有人用了")
 		return
@@ -218,9 +232,9 @@ func (s *Server) userCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	p, _ := principalFromContext(r.Context())
 	if s.Log != nil {
-		s.Log.Info("成员　添加家庭成员", "操作人", p.DisplayName, "成员", u.Username, "显示名", u.DisplayName)
+		s.Log.Info("成员　添加家庭成员", "操作人", p.DisplayName, "成员", u.Username, "显示名", u.DisplayName, "播放体验", policy)
 	}
-	writeJSON(w, http.StatusCreated, u)
+	writeUser(w, r, http.StatusCreated, u)
 }
 
 func (s *Server) userUpdate(w http.ResponseWriter, r *http.Request) {
@@ -230,9 +244,10 @@ func (s *Server) userUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Username    *string `json:"username"`
-		DisplayName *string `json:"display_name"`
-		Disabled    *bool   `json:"disabled"`
+		Username         *string         `json:"username"`
+		DisplayName      *string         `json:"display_name"`
+		Disabled         *bool           `json:"disabled"`
+		ExperiencePolicy json.RawMessage `json:"experience_policy"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -258,7 +273,12 @@ func (s *Server) userUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		cleanName = &n
 	}
-	u, err := s.Store.UpdateUser(r.Context(), id, cleanUsername, cleanName, req.Disabled)
+	policy, ok := policyInput(w, req.ExperiencePolicy, "")
+	if !ok {
+		return
+	}
+	change, err := s.Store.UpdateUserWithPolicy(r.Context(), id, cleanUsername, cleanName, req.Disabled, policy)
+	u := change.User
 	if errors.Is(err, store.ErrDuplicateUsername) {
 		writeError(w, http.StatusConflict, "duplicate_username", "这个用户名已经有人用了")
 		return
@@ -268,7 +288,15 @@ func (s *Server) userUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errors.Is(err, store.ErrAdminProtected) {
-		writeError(w, http.StatusBadRequest, "admin_protected", "管理员账号不能停用")
+		if policy != "" {
+			writeError(w, http.StatusConflict, "admin_protected", "管理员账号不能锁定为纯听模式")
+		} else {
+			writeError(w, http.StatusBadRequest, "admin_protected", "管理员账号不能停用")
+		}
+		return
+	}
+	if errors.Is(err, store.ErrExperience) {
+		writeError(w, http.StatusBadRequest, "bad_experience_policy", "播放体验设置无效")
 		return
 	}
 	if err != nil {
@@ -276,10 +304,13 @@ func (s *Server) userUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, _ := principalFromContext(r.Context())
-	if s.Log != nil {
-		s.Log.Info("成员　修改成员信息", "操作人", p.DisplayName, "成员", u.Username, "显示名", u.DisplayName, "停用", u.Disabled)
+	if u.Disabled || change.Previous != u.ExperiencePolicy && u.ExperiencePolicy == store.LocalOnly {
+		s.experience.invalidate(u.ID, [32]byte{})
 	}
-	writeJSON(w, http.StatusOK, u)
+	if s.Log != nil {
+		s.Log.Info("成员　修改成员信息", "操作人", p.DisplayName, "成员", u.Username, "显示名", u.DisplayName, "停用", u.Disabled, "原播放权限", change.Previous, "播放权限", u.ExperiencePolicy, "切换设备数", change.Affected)
+	}
+	writeUser(w, r, http.StatusOK, u)
 }
 
 func (s *Server) userResetPassword(w http.ResponseWriter, r *http.Request) {
@@ -316,6 +347,7 @@ func (s *Server) userResetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Store.DeleteUserSessions(r.Context(), id)
 	_ = s.Store.RevokeUserClientDevices(r.Context(), id, time.Now().UTC())
+	s.experience.invalidate(id, [32]byte{})
 	p, _ := principalFromContext(r.Context())
 	if s.Log != nil {
 		s.Log.Info("成员　重置密码并踢出全部设备", "操作人", p.DisplayName, "成员", target.Username)
@@ -343,6 +375,7 @@ func (s *Server) userDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
+	s.experience.invalidate(id, [32]byte{})
 	p, _ := principalFromContext(r.Context())
 	if s.Log != nil {
 		s.Log.Info("成员　删除家庭成员", "操作人", p.DisplayName, "成员", target.Username)

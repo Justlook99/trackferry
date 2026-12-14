@@ -30,6 +30,9 @@ public sealed class WindowMaterialTests
     [InlineData(false)]
     public void WindowsStayTranslucentWhileTextPanelsHaveMoreTint(bool dark)
     {
+        Assert.InRange(WindowMaterial.SheetTint(WindowBackdropPreference.Acrylic, dark), 0.35, 0.46);
+        Assert.Equal(WindowMaterial.SheetTint(WindowBackdropPreference.Acrylic, dark), WindowMaterial.SheetTint(WindowBackdropPreference.Mica, dark));
+        Assert.Equal(1, WindowMaterial.SheetTint(WindowBackdropPreference.Solid, dark));
         foreach (var backdrop in new[] { WindowBackdropPreference.Acrylic, WindowBackdropPreference.Mica })
         {
             var shell = WindowMaterial.ShellAlpha(backdrop, dark);
@@ -39,5 +42,48 @@ public sealed class WindowMaterialTests
         }
         Assert.Equal(255, WindowMaterial.ShellAlpha(WindowBackdropPreference.Solid, dark));
         Assert.Equal(255, WindowMaterial.PanelAlpha(WindowBackdropPreference.Solid, dark));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
+    [InlineData(1.75)]
+    [InlineData(2)]
+    public void StrokeEdgesFallOnPhysicalPixels(double scale)
+    {
+        foreach (var width in new[] { 1, 1.25, 1.5, 2 })
+        {
+            var stroke = WindowMaterial.Stroke(width, scale);
+            var center = WindowMaterial.LineCenter(53.25, stroke, scale);
+            foreach (var edge in new[] { center - stroke / 2, center + stroke / 2 })
+                Assert.Equal(Math.Round(edge * scale), edge * scale, 6);
+        }
+    }
+
+    [Fact]
+    public void StagePreservesEveryAvailableSelection()
+    {
+        foreach (var group in new[] { StageStyles.Scenes, StageStyles.Waves, StageStyles.Covers, StageStyles.Lyrics })
+        {
+            Assert.Equal(group.Length, group.Select(option => option.Id).Distinct().Count());
+            foreach (var option in group) Assert.Equal(option.Id, StageStyles.Resolve(group, option.Id));
+        }
+        Assert.Equal("cover", StageStyles.Resolve(StageStyles.Covers, "orbit"));
+        Assert.Equal("classic", StageStyles.Resolve(StageStyles.Lyrics, "cards"));
+        Assert.Equal("print", StageStyles.Resolve(StageStyles.Covers, "print"));
+        Assert.Equal("glass", StageStyles.Resolve(StageStyles.Covers, "glass"));
+        Assert.Equal("left", StageStyles.Resolve(StageStyles.Lyrics, "left"));
+    }
+
+    [Fact]
+    public void SweepUsesWholeTextElementsWhenSeekingAcrossWrappedLyrics()
+    {
+        const string line = "清晨 e\u0301 🌊\n水面和月光";
+        var starts = System.Globalization.StringInfo.ParseCombiningCharacters(line);
+        Assert.Equal(0, StageStyles.HighlightLength(starts, line.Length, 0));
+        Assert.Equal(line.Length, StageStyles.HighlightLength(starts, line.Length, 1));
+        foreach (var progress in new[] { 0.15, 0.6, 0.9, 0.3, 0.01 })
+            Assert.Contains(StageStyles.HighlightLength(starts, line.Length, progress), starts.Append(line.Length));
     }
 }

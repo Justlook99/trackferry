@@ -7,7 +7,13 @@ internal static class ClientPolicy
 {
     private static bool _available = TfCoreNative.IsAvailable;
 
-    public static bool CheckContract() => Query("""{"op":"contract"}""") is { } data && data.TryGetInt32(out var version) && version == 3;
+    public static bool CheckContract() => Query("""{"op":"contract"}""") is { } data && data.TryGetInt32(out var version) && version == 4;
+
+    internal static JsonElement? Experience(bool confirmed, bool known, JsonElement root)
+    {
+        var present = root.TryGetProperty("experience", out var value);
+        return Call(new { op = "experience", confirmed, known, present, value = present ? value : (JsonElement?)null });
+    }
 
     internal static (int Changed, int Queued, string Error) WriteOutcome(JsonElement response, IReadOnlyList<string>? expected = null)
     {
@@ -64,10 +70,10 @@ internal static class ClientPolicy
 
     internal static bool AlarmAccess(bool all, IReadOnlyList<string> devices, string? device) =>
         Call(new { op = "alarm", all, devices, device })?.GetBoolean()
-        ?? (!TfCoreNative.IsAvailable && (all || (device is null ? devices.Count > 0 : devices.Contains(device, StringComparer.Ordinal))));
+        ?? (all || (device is null ? devices.Count > 0 : devices.Contains(device, StringComparer.Ordinal)));
 
     internal static bool PlaylistAccess(bool? canManage) =>
-        Call(new { op = "playlist", can_manage = canManage })?.GetBoolean() ?? (!TfCoreNative.IsAvailable && (canManage ?? true));
+        Call(new { op = "playlist", can_manage = canManage })?.GetBoolean() ?? (canManage ?? true);
 
     internal static string? Quality(bool weak, string? requested, string? manual, string route, string lan, string wan) =>
         Call(new { op = "quality", weak, requested, manual, route, lan, wan })?.GetString();

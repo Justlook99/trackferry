@@ -28,6 +28,8 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string, Button> _navButtons = new(StringComparer.OrdinalIgnoreCase);
 
     private NowPlayingImmersivePage? _immersiveOverlayPage;
+    private readonly List<Window> _lyricDisplays = new();
+    internal bool IsStageFullScreen => _vm.IsImmersiveFullScreen;
     private bool _isSyncingVolume;
     private bool _isSyncingSeek;
     private bool _isUserSeekingBar;
@@ -52,6 +54,7 @@ public sealed partial class MainWindow : Window
 
         ConfigureWindowChrome();
         _services.AttachMainWindow(this, _hwnd);
+        ApplyShortcuts();
         _services.NativeUpdates.Changed += OnNativeUpdaterChanged;
         Closed += (_, _) => _services.NativeUpdates.Changed -= OnNativeUpdaterChanged;
         // 启动时多半还没连上服务端：连上、换服务端或曲库与歌单有变化时，侧边栏歌单跟着重读
@@ -83,7 +86,6 @@ public sealed partial class MainWindow : Window
             }
         };
 
-        RootShell.KeyDown += OnRootShellKeyDown;
         _seekTimer.Tick += async (_, _) => await CommitBarSeekAsync();
         Closed += (_, _) => _seekTimer.Stop();
         BarSeekSlider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnBarSeekPressed), handledEventsToo: true);
@@ -97,8 +99,13 @@ public sealed partial class MainWindow : Window
         _clockSyncTimer.Start();
 
         ApplyThemePreset(_services.ThemeManager.CurrentPreset);
-        NavigateToSection("home");
-        _ = LoadSidebarPlaylistsAsync();
+        SidebarCard.Visibility = Visibility.Collapsed;
+        FloatingPlayerCapsule.Visibility = Visibility.Collapsed;
+        Activated += async (_, args) =>
+        {
+            if (args.WindowActivationState != WindowActivationState.Deactivated && _services.IsLocalPlayer && !_experienceOpen)
+                await _services.RefreshIdentityAsync();
+        };
     }
 
     private CancellationTokenSource? _toastCts;
@@ -176,9 +183,33 @@ public sealed partial class MainWindow : Window
         Title = "TrackFerry";
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarDragRegion);
-        _appWindow.Resize(new SizeInt32(1320, 840));
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            WindowHeader.Loaded += (_, _) =>
+            {
+                AlignCaptionButtons();
+                WindowHeader.XamlRoot.Changed += (_, _) => AlignCaptionButtons();
+            };
+            WindowHeader.SizeChanged += (_, _) => AlignCaptionButtons();
+        }
+        var scale = Math.Max(1, SystemIntegration.Win32Interop.GetDpiForWindow(_hwnd) / 96.0);
+        var work = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        _appWindow.Resize(new SizeInt32(Math.Min(work.Width, (int)Math.Round(1320 * scale)),
+            Math.Min(work.Height, (int)Math.Round(840 * scale))));
         BrandAssets.ApplyWindowIcon(_appWindow, _hwnd);
     }
+
+    private void AlignCaptionButtons()
+    {
+        if (WindowHeader.XamlRoot is not { } root) return;
+        var titleBar = _appWindow.TitleBar;
+        var height = Math.Max(38, titleBar.Height > 0 ? titleBar.Height / root.RasterizationScale : 38);
+        var inset = titleBar.RightInset > 0 ? titleBar.RightInset / root.RasterizationScale : 138;
+        if (WindowHeader.Height != height) WindowHeader.Height = height;
+        if (CaptionInset.Width.Value != inset) CaptionInset.Width = new GridLength(inset);
+    }
+
+    private void OnToggleMiniPlayerClick(object sender, RoutedEventArgs e) => _services.ToggleMiniPlayer();
 
     private void OnSidebarSourceChanged(object? sender, EventArgs e)
         => DispatcherQueue.TryEnqueue(() => _ = LoadSidebarPlaylistsAsync());
@@ -199,6 +230,7 @@ public sealed partial class MainWindow : Window
         }
         // 连着来了几次刷新时只画最后一次，避免列表被画两遍
         if (request != _sidebarPlaylistsRequest) return;
+        _sourceLists = playlists;
         SidebarPlaylistsStack.Children.Clear();
         var palette = _services.ThemeManager.CurrentPalette;
 
@@ -232,7 +264,7 @@ public sealed partial class MainWindow : Window
                             BorderThickness = new Thickness(1),
                             Child = new Image
                             {
-                                Source = BrandAssets.CoverFor(pl.CoverUri, pl.Name),
+                                Source = BrandAssets.PlaylistCover(pl.CoverUri),
                                 Stretch = Stretch.UniformToFill
                             }
                         }
@@ -356,6 +388,15 @@ public sealed partial class MainWindow : Window
     /// <summary>没登录（首次、设备被移除、令牌失效）时整窗显示登录界面。</summary>
     public void ShowLoginGate()
     {
+        SidebarCard.Visibility = FloatingPlayerCapsule.Visibility = Visibility.Collapsed;
+        DeviceSwitchDrawer.Visibility = RightDrawerBorder.Visibility = Visibility.Collapsed;
+        GlobalPlaylistSheet.Close();
+        GlobalCommentsDrawer.Close();
+        ContentFrame.Content = null;
+        ContentFrame.BackStack.Clear();
+        SidebarPlaylistsStack.Children.Clear();
+        _sidebarPlaylistsRequest++;
+        _sleepTimerEndUtc = null;
         CloseImmersiveOverlay();
         NativeUpdateGate.Visibility = Visibility.Collapsed;
         NativeUpdateReminder.Visibility = Visibility.Collapsed;
@@ -367,15 +408,21 @@ public sealed partial class MainWindow : Window
     /// <summary>登录成功：收起登录界面，进首页。</summary>
     public void HideLoginGate()
     {
+        SidebarCard.Visibility = _isSidebarCollapsed ? Visibility.Collapsed : Visibility.Visible;
+        FloatingPlayerCapsule.Visibility = Visibility.Visible;
         LoginGateHost.Visibility = Visibility.Collapsed;
         LoginGateFrame.Content = null;
         NavigateToSection("home");
+        ContentFrame.BackStack.Clear();
         RefreshNativeUpdateSurfaces();
+        if (OpenExperienceAfterLogin) _ = OpenExperienceDialogAsync();
     }
 
     public void NavigateToSection(string tag, object? parameter = null)
     {
         if (NativeUpdateGate.Visibility == Visibility.Visible) return;
+        if (!_services.CanUseHomeControl && tag is "speakers" or "tv" or "flow" or "say" or "connection" or "diagnostics")
+            tag = "home";
         _currentSection = tag;
         TrackFerry.CoreBridge.Diagnostics.DiagLog.I("页面", parameter is string p && p != tag ? $"{tag} / {p}" : tag);
         RefreshNativeUpdateSurfaces();
@@ -403,8 +450,6 @@ public sealed partial class MainWindow : Window
                 ContentFrame.Navigate(typeof(ConsoleHubPage), parameter as string ?? "more");
                 break;
             case "partners":
-                ContentFrame.Navigate(typeof(PartnersPage));
-                break;
             case "speakers":
             case "tv":
             case "flow":
@@ -440,6 +485,7 @@ public sealed partial class MainWindow : Window
 
     public void CloseImmersiveOverlay()
     {
+        if (IsStageFullScreen) ToggleImmersiveFullScreen();
         ImmersiveOverlayHost.Visibility = Visibility.Collapsed;
         if (_immersiveOverlayPage is not null)
         {
@@ -449,18 +495,57 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    public void ToggleImmersiveFullScreen()
+    public void ToggleImmersiveFullScreen(bool allDisplays = false)
     {
-        _vm.IsImmersiveFullScreen = !_vm.IsImmersiveFullScreen;
-        if (_vm.IsImmersiveFullScreen)
+        if (!IsStageFullScreen)
         {
+            if (LoginGateHost.Visibility == Visibility.Visible || NativeUpdateGate.Visibility == Visibility.Visible) return;
+            if (_immersiveOverlayPage == null) OpenImmersiveOverlay();
             _appWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
-            OpenImmersiveOverlay();
+            _vm.IsImmersiveFullScreen = true;
+            _immersiveOverlayPage?.SetFullScreen(true);
+            if (!allDisplays) return;
+            var current = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Nearest);
+            try
+            {
+                foreach (var area in DisplayArea.FindAll().Where(display => display.DisplayId.Value != current.DisplayId.Value))
+                {
+                    var lyrics = new NowPlayingImmersivePage
+                    {
+                        RequestedTheme = _services.ThemeManager.CurrentPalette.IsDark ? ElementTheme.Dark : ElementTheme.Light
+                    };
+                    lyrics.SetFullScreen(true, secondary: true);
+                    var display = new Window { Title = "TrackFerry · 歌词", Content = lyrics };
+                    var exit = new KeyboardAccelerator { Key = VirtualKey.Escape };
+                    exit.Invoked += (_, args) => { args.Handled = true; if (IsStageFullScreen) ToggleImmersiveFullScreen(); };
+                    lyrics.KeyboardAccelerators.Add(exit);
+                    _lyricDisplays.Add(display);
+                    display.Closed += (_, _) => _lyricDisplays.Remove(display);
+                    display.AppWindow.MoveAndResize(new RectInt32(0, 0, area.WorkArea.Width, area.WorkArea.Height), area);
+                    display.AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+                    display.Activate();
+                }
+                Activate();
+            }
+            catch (Exception)
+            {
+                CloseLyricDisplays();
+                ShowToast("副屏暂时无法全屏，已保留当前屏幕播放");
+            }
         }
         else
         {
-            _appWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
+            CloseLyricDisplays();
+            _appWindow.SetPresenter(AppWindowPresenterKind.Default);
+            _vm.IsImmersiveFullScreen = false;
+            _immersiveOverlayPage?.SetFullScreen(false);
         }
+    }
+
+    private void CloseLyricDisplays()
+    {
+        foreach (var display in _lyricDisplays.ToArray()) display.Close();
+        _lyricDisplays.Clear();
     }
 
     private void UpdateNavSelectionVisual()
@@ -557,10 +642,21 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        OutputTargetChipIcon.Kind = MorphIcon.Output(store.ActiveOutputTarget.Kind);
-        OutputTargetChipLabel.Text = store.ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop
-            ? "本机"
-            : store.ActiveOutputTarget.Name;
+        if (_services.IsLocalPlayer)
+        {
+            var (icon, label, tip) = DescribeLocalSource(store);
+            OutputTargetChipIcon.Kind = icon;
+            if (OutputTargetChipLabel.Text != label) OutputTargetChipLabel.Text = label;
+            if (ToolTipService.GetToolTip(OutputTargetChip) as string != tip)
+                ToolTipService.SetToolTip(OutputTargetChip, tip);
+        }
+        else
+        {
+            OutputTargetChipIcon.Kind = MorphIcon.Output(store.ActiveOutputTarget.Kind);
+            OutputTargetChipLabel.Text = store.ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop
+                ? "本机"
+                : store.ActiveOutputTarget.Name;
+        }
 
         VolumeIcon.SetActive(IconAction.ShowMuted(store.IsMuted, store.Volume));
         if (!_isSyncingVolume && Math.Abs(VolumeSlider.Value - store.Volume * 100.0) > 0.5)
@@ -592,10 +688,138 @@ public sealed partial class MainWindow : Window
 
     public void OpenSettings() => NavigateToSection("settings");
 
+    public async Task OpenExperienceDialogAsync(bool members = false)
+    {
+        if (_experienceOpen) return;
+        if (LoginGateHost.Visibility == Visibility.Visible)
+        {
+            OpenExperienceAfterLogin = true;
+            if (LoginGateFrame.Content is ConnectionPage login) login.ShowModeIntent();
+            return;
+        }
+        OpenExperienceAfterLogin = false;
+        _experienceOpen = true;
+        try
+        {
+            await _services.RefreshIdentityAsync();
+            if (!members) await ShowExperienceChoicesAsync();
+            else if (_services.LiveApiClient is { } client) await ShowPlaybackMembersAsync(client, returnToMode: false);
+        }
+        finally { _experienceOpen = false; }
+    }
+
+    private async Task ShowExperienceChoicesAsync()
+    {
+        var me = _services.CurrentMe;
+        if (me.User.Id <= 0 || me.ExperienceMode is "unconfirmed")
+        {
+            ShowToast("暂时无法确认播放权限");
+            return;
+        }
+
+        if (me.ExperienceMode == "legacy") { ShowToast("请先更新服务端"); return; }
+        if (!me.CanChangeMode) { NavigateToSection("home"); return; }
+        var client = _services.LiveApiClient;
+        if (client is null) return;
+        var local = new RadioButton
+        {
+            Content = new StackPanel
+            {
+                Spacing = 2,
+                Children =
+                {
+                    new TextBlock { Text = "纯听模式", FontSize = 14 },
+                    new TextBlock { Text = "只在这台设备上听歌", FontSize = 12, Opacity = 0.72 },
+                }
+            },
+            Tag = "local_player",
+            IsChecked = me.IsLocalPlayer,
+            GroupName = "experience",
+            IsEnabled = me.CanChangeMode,
+            Margin = new Thickness(0, 0, 0, 10),
+        };
+        var home = new RadioButton
+        {
+            Content = new StackPanel
+            {
+                Spacing = 2,
+                Children =
+                {
+                    new TextBlock { Text = "全功能模式", FontSize = 14 },
+                    new TextBlock { Text = "使用账号已获授权的全部功能", FontSize = 12, Opacity = 0.72 },
+                }
+            },
+            Tag = "home_control",
+            IsChecked = !me.IsLocalPlayer,
+            GroupName = "experience",
+            IsEnabled = me.CanChangeMode,
+        };
+        var panel = new StackPanel { Spacing = 8, MinWidth = 360 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "选择这台电脑的使用方式。正在播放的本机音乐会继续。",
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.78,
+            Margin = new Thickness(0, 0, 0, 8),
+        });
+        panel.Children.Add(local);
+        panel.Children.Add(home);
+
+        var dialog = new ContentDialog
+        {
+            Title = "使用模式",
+            Content = panel,
+            CloseButtonText = "取消",
+            PrimaryButtonText = me.CanChangeMode ? "保存" : "",
+            DefaultButton = me.CanChangeMode ? ContentDialogButton.Primary : ContentDialogButton.Close,
+            XamlRoot = RootShell.XamlRoot,
+        };
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        panel.Children.Add(status);
+        var busy = false;
+        var members = false;
+        dialog.IsPrimaryButtonEnabled = false;
+        local.Checked += (_, _) => dialog.IsPrimaryButtonEnabled = !me.IsLocalPlayer;
+        home.Checked += (_, _) => dialog.IsPrimaryButtonEnabled = me.IsLocalPlayer;
+        if (_services.CanSettings && me.User.IsAdmin)
+        {
+            var open = new Button { Content = "成员播放权限", HorizontalAlignment = HorizontalAlignment.Stretch };
+            open.Click += (_, _) => { if (!busy) { members = true; dialog.Hide(); } };
+            panel.Children.Add(open);
+        }
+        dialog.Closing += (_, args) => args.Cancel = busy;
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            args.Cancel = true;
+            if (busy || !ReferenceEquals(client, _services.LiveApiClient)) return;
+            busy = true;
+            panel.IsHitTestVisible = dialog.IsPrimaryButtonEnabled = false;
+            var deferral = args.GetDeferral();
+            try
+            {
+                status.Text = "正在保存…";
+                var result = await _services.SetExperienceAsync(local.IsChecked == true ? "local_player" : "home_control");
+                args.Cancel = !result.Ok && _services.CurrentMe.CanChangeMode;
+                status.Text = result.Message;
+                if (!args.Cancel && !result.Ok) ShowToast(result.Message);
+            }
+            finally
+            {
+                busy = false;
+                panel.IsHitTestVisible = dialog.IsPrimaryButtonEnabled = true;
+                deferral.Complete();
+            }
+        };
+        await dialog.ShowAsync();
+        if (members && _services.CanSettings && ReferenceEquals(client, _services.LiveApiClient))
+            await ShowPlaybackMembersAsync(client);
+    }
+
     private bool _closePromptOpen;
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        CloseLyricDisplays();
         if (_services.IsExiting) return;
         switch (_services.CloseAction)
         {
@@ -615,6 +839,7 @@ public sealed partial class MainWindow : Window
 
     private void HideToTray()
     {
+        if (IsStageFullScreen) ToggleImmersiveFullScreen();
         _services.TrayIcon?.MinimizeToTray();
         if (_services.ConsumeTrayHint())
             _services.TrayIcon?.ShowBalloon("TrackFerry 还在后台", "音乐会接着放。点托盘图标打开窗口，右键可以切歌或退出。");
@@ -794,7 +1019,7 @@ public sealed partial class MainWindow : Window
         await GlobalPlaylistSheet.OpenAddToAsync(track);
     }
 
-    public void OpenNewPlaylistSheet(string initialDestId = "local")
+    public async void OpenNewPlaylistSheet(string initialDestId = "local")
     {
         RightDrawerBorder.Visibility = Visibility.Collapsed;
         DeviceSwitchDrawer.Visibility = Visibility.Collapsed;
@@ -803,11 +1028,14 @@ public sealed partial class MainWindow : Window
         GlobalThemePanel.Close();
         GlobalPlaylistSheet.PlaylistsMutated -= OnPlaylistsMutatedFromSheet;
         GlobalPlaylistSheet.PlaylistsMutated += OnPlaylistsMutatedFromSheet;
-        GlobalPlaylistSheet.OpenNewPlaylist(initialDestId);
+        await GlobalPlaylistSheet.OpenNewPlaylistAsync(initialDestId);
     }
 
-    private async void OnPlaylistsMutatedFromSheet(object? sender, EventArgs e)
-        => await LoadSidebarPlaylistsAsync();
+    private void OnPlaylistsMutatedFromSheet(object? sender, EventArgs e)
+    {
+        if (_services.IsSandboxMode) _ = LoadSidebarPlaylistsAsync();
+        else _services.CoreRepository.NotifyPlaylistsChanged();
+    }
 
     private void OnOpenNewPlaylistClick(object sender, RoutedEventArgs e) => OpenNewPlaylistSheet("local");
 
@@ -827,7 +1055,7 @@ public sealed partial class MainWindow : Window
                                 !string.Equals(playlist.SourceKind, "local", StringComparison.OrdinalIgnoreCase))
                                || playlist.Id.Contains('~');
 
-        if (track.IsOnlineSource && isServerPlaylist && !track.IsCachedOffline)
+        if (!_services.IsLocalPlayer && track.IsOnlineSource && isServerPlaylist && !track.IsCachedOffline)
         {
             ShowToast($"正在提交转存《{track.Title}》，入库后将自动写入「{playlist.Name}」…");
             var res = await _services.ApiClient.AcquireTrackForPlaylistsAsync(track, new[] { playlist.Id });
@@ -917,6 +1145,18 @@ public sealed partial class MainWindow : Window
         var error = await _services.PlaybackStore.ToggleCurrentFavoriteAsync();
         ShowToast(error ?? (want ? $"已收藏《{track.Title}》" : $"已取消收藏《{track.Title}》"), error is null ? ToastKind.Success : ToastKind.Error);
     }
+    private void OnPlayerCapsuleSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var w = e.NewSize.Width;
+        var compact = w < 840;
+        var tight = w < 680;
+        BarEqBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        BarTimerBtn.Visibility = compact && _sleepTimerEndUtc is null ? Visibility.Collapsed : Visibility.Visible;
+        BarAddToPlaylistBtn.Visibility = tight ? Visibility.Collapsed : Visibility.Visible;
+        VolumeSlider.Visibility = tight ? Visibility.Collapsed : Visibility.Visible;
+        VolumeSlider.Width = compact ? 62 : 84;
+    }
+
     private void OnToggleMuteClick(object sender, RoutedEventArgs e) => _services.PlaybackStore.ToggleMute();
 
     private void OnCyclePlayModeClick(object sender, RoutedEventArgs e)
@@ -946,6 +1186,8 @@ public sealed partial class MainWindow : Window
 
     private async void OnOpenOutputTargetMenuClick(object sender, RoutedEventArgs e)
     {
+        if (_services.IsLocalPlayer) { OpenLocalSource(); return; }
+        if (!_services.CanUseHomeControl) return;
         if (DeviceSwitchDrawer.Visibility == Visibility.Visible)
         {
             DeviceSwitchDrawer.Visibility = Visibility.Collapsed;
@@ -957,6 +1199,13 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnCloseDeviceDrawerClick(object sender, RoutedEventArgs e) => DeviceSwitchDrawer.Visibility = Visibility.Collapsed;
+
+    private void OnDismissDrawers(object sender, TappedRoutedEventArgs e)
+    {
+        RightDrawerBorder.Visibility = Visibility.Collapsed;
+        DeviceSwitchDrawer.Visibility = Visibility.Collapsed;
+        e.Handled = true;
+    }
 
     private void OnGoSpeakersFromDrawerClick(object sender, RoutedEventArgs e)
     {
@@ -972,10 +1221,13 @@ public sealed partial class MainWindow : Window
 
     private async Task RenderDeviceSwitchDrawerAsync()
     {
+        if (!_services.CanUseHomeControl) return;
         var palette = _services.ThemeManager.CurrentPalette;
         var store = _services.PlaybackStore;
         var targets = await _services.ActiveRepository.GetOutputTargetsAsync();
+        if (!_services.CanUseHomeControl) return;
         var speakers = await _services.ApiClient.GetSpeakersAsync();
+        if (!_services.CanUseHomeControl) return;
 
         DeviceCardsPanel.Children.Clear();
         // 分两组：正在输出的设备单独一组，其余设备一组；每台设备一行，不再是一张张大卡
@@ -1049,7 +1301,8 @@ public sealed partial class MainWindow : Window
                 {
                     CornerRadius = new CornerRadius(8),
                     Background = new SolidColorBrush(WithAlpha(palette.Ink, 0.06)),
-                    Child = new MorphIcon { Kind = MorphIcon.Output(t.Kind), Size = 17, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(t.IsOnline || t.Kind == OutputTargetKind.LocalDesktop ? palette.Ink2 : palette.Ink3) }
+                    Child = t.Kind == OutputTargetKind.XiaoAiSpeaker ? new Image { Source = BrandAssets.Speaker(), Stretch = Stretch.Uniform }
+                        : new MorphIcon { Kind = MorphIcon.Output(t.Kind), Size = 17, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(t.IsOnline || t.Kind == OutputTargetKind.LocalDesktop ? palette.Ink2 : palette.Ink3) }
                 });
             }
             if (isPlayingNow)
@@ -1310,7 +1563,7 @@ public sealed partial class MainWindow : Window
             Height = 40,
             CornerRadius = new CornerRadius(8),
             BorderBrush = new SolidColorBrush(isCurrent ? palette.Stone : palette.Line),
-            BorderThickness = new Thickness(isCurrent ? 1.5 : 1),
+            BorderThickness = new Thickness(1),
             Child = new Image { Source = BrandAssets.CoverFor(track.CoverUri, track.AlbumTitle ?? track.Title, index), Stretch = Stretch.UniformToFill }
         };
         grid.Children.Add(cover);
@@ -1403,24 +1656,31 @@ public sealed partial class MainWindow : Window
     private void OnDetachDrawerClick(object sender, RoutedEventArgs e) => _services.OpenDetachedQueueWindow();
     private void OnCloseDrawerClick(object sender, RoutedEventArgs e) => RightDrawerBorder.Visibility = Visibility.Collapsed;
 
-    private async void OnRootShellKeyDown(object sender, KeyRoutedEventArgs e)
+    public void ApplyShortcuts(bool enabled = true)
     {
-        if (NativeUpdateGate.Visibility == Visibility.Visible) return;
-        if (FocusOwnsPlaybackKey()) return;
-        if (e.Key == VirtualKey.Space)
+        var keys = RootShell.KeyboardAccelerators;
+        while (keys.Count > 1) keys.RemoveAt(keys.Count - 1);
+        if (!enabled) return;
+        foreach (var binding in Shortcut.Window)
         {
-            e.Handled = true;
-            await _services.PlaybackStore.TogglePlayPauseAsync();
-        }
-        else if (e.Key == VirtualKey.Left)
-        {
-            e.Handled = true;
-            await _services.PlaybackStore.PreviousAsync();
-        }
-        else if (e.Key == VirtualKey.Right)
-        {
-            e.Handled = true;
-            await _services.PlaybackStore.NextAsync();
+            var shortcut = _services.BindingFor(binding.Id);
+            var accelerator = new KeyboardAccelerator { Key = shortcut.Key, Modifiers = shortcut.Modifiers };
+            accelerator.Invoked += binding.Id switch
+            {
+                "search" => OnFocusSearchAccelerator,
+                "stage" => OnToggleImmersiveAccelerator,
+                "queue" => OnToggleQueueDrawerAccelerator,
+                "mute" => OnToggleMuteAccelerator,
+                "lyrics" => OnToggleDesktopLyricsAccelerator,
+                "prev" => OnPrevTrackAccelerator,
+                "next" => OnNextTrackAccelerator,
+                "up" => OnVolumeUpAccelerator,
+                "down" => OnVolumeDownAccelerator,
+                "play" => OnPlayPauseAccelerator,
+                "full" => OnToggleFullScreenAccelerator,
+                _ => throw new InvalidOperationException(binding.Id)
+            };
+            keys.Add(accelerator);
         }
     }
 
@@ -1494,7 +1754,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnPlayPauseAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (FocusOwnsPlaybackKey()) return;
+        if (sender.Key == VirtualKey.Space && sender.Modifiers == VirtualKeyModifiers.None && FocusOwnsPlaybackKey()) return;
         args.Handled = true;
         await _services.PlaybackStore.TogglePlayPauseAsync();
     }
@@ -1507,7 +1767,11 @@ public sealed partial class MainWindow : Window
 
     private void OnEscapeAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (GlobalPlaylistSheet.IsOpen)
+        if (_immersiveOverlayPage?.CloseStagePanel() == true)
+        {
+            args.Handled = true;
+        }
+        else if (GlobalPlaylistSheet.IsOpen)
         {
             GlobalPlaylistSheet.Close();
             args.Handled = true;

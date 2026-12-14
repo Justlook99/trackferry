@@ -19,7 +19,22 @@ public static class SourceNames
         "disabled" => "没开",
         "error" => "出错",
         "timeout" => "超时",
-        null or "" => "",
-        _ => state,
+        "restricted" => "需要会员",
+        "open" => "暂时停用",
+        "asking" => "正在查找",
+        "arrived" => "已命中",
+        "done" => "已完成",
+        _ => "等待结果",
+    };
+
+    public static string Outcome(string? outcome, bool done) => outcome switch
+    {
+        "running" => "正在接管",
+        "confirmed" => "已确认播放",
+        "fetched" => "音箱已取流，待确认播放",
+        "dispatched" => "已下发，待确认",
+        "failed" => "播放失败",
+        "cancelled" => "已被新指令取代",
+        _ => done ? "已完成" : "进行中",
     };
 }

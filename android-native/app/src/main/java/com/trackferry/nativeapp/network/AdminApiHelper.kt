@@ -159,6 +159,7 @@ internal object AdminApiHelper {
         method: String,
         path: String,
         body: JSONObject? = null,
+        experience: Boolean = false,
     ): Result<JSONObject> = withContext(Dispatchers.IO) {
         val cfg = app?.serverConfig?.value
             ?: return@withContext Result.failure(IllegalStateException("sandbox"))
@@ -171,6 +172,7 @@ internal object AdminApiHelper {
                 .url("$base$normalizedPath")
                 .header("X-Requested-With", "trackferry")
                 .apply {
+                    if (experience) header("X-TrackFerry-Experience", "1")
                     if (cfg.deviceToken.isNotBlank()) {
                         header("Authorization", "Bearer ${cfg.deviceToken}")
                     }

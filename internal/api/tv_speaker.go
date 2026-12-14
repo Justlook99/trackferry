@@ -84,6 +84,9 @@ func (s *Server) speakerPauseRun(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	if !s.requireHomeControl(w, r) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 	defer cancel()
 	if err := s.Engine.PauseRun(ctx, d.DeviceID, d.Hardware, req.RunID); errors.Is(err, takeover.ErrSeekMoved) {
@@ -143,6 +146,9 @@ func (s *Server) speakerReceive(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if !s.requireHomeControl(w, r) {
+		return
+	}
 	me, had := s.who(r), s.Dispatcher.By(d.DeviceID)
 	drift := len(items) == 1
 	if req.Drift != nil {
@@ -177,6 +183,9 @@ func (s *Server) confirmSpeakerHandoff(w http.ResponseWriter, r *http.Request, d
 		if ok && f.Player != nil && f.Player.Phase == "playing" && f.Player.Ours {
 			for _, step := range cur.Steps {
 				if step.Step == takeover.StepConfirmed && step.OK && ctx.Err() == nil {
+					if !s.requireHomeControl(w, r) {
+						return
+					}
 					confirmed = true
 					s.Dispatcher.Tag(d.DeviceID, me)
 					writeJSON(w, 200, map[string]any{"run_id": run.ID, "took": took(me, had), "confirmed": true})

@@ -17,6 +17,8 @@ class ServerGate(
     private val config: () -> ServerConfig,
     private val activeBaseUrl: () -> String,
     private val onTokenRejected: (token: String) -> Unit,
+    private val allowHome: () -> Boolean = { true },
+    private val onExperienceChanged: (String) -> Unit = {},
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -31,9 +33,14 @@ class ServerGate(
             if (carriesOwnToken && !toOwnServer) removeHeader("Authorization")
         }.build()
 
+        if (toOwnServer && !allowHome() && homePath(url.encodedPath))
+            throw java.io.IOException("当前无法使用家庭控制")
         val response = chain.proceed(request)
         if (carriesOwnToken && toOwnServer && isTokenRejection(response.code, response.header("WWW-Authenticate"))) {
             onTokenRejected(ownToken)
+        } else if (carriesOwnToken && toOwnServer && response.code == 403 && allowHome() &&
+            runCatching { org.json.JSONObject(response.peekBody(2048).string()).optString("error") == "local_only" }.getOrDefault(false)) {
+            onExperienceChanged(ownToken)
         }
         return response
     }
@@ -47,6 +54,8 @@ class ServerGate(
     }
 
     companion object {
+        private val homeRoute = Regex("""/api/(?:devices|commands|live|alarms|cast|tv|observer|takeover|xiaomi|acquire|sources|feiniu|listening|playing|logs|hooks|home|ai-mode|users|storage|config|intent|route|status|public-url|library/missing(?:\.csv)?|lists/playlist-writes|client/v1/(?:live|outputs|handoff|update/server))(?:/|$)""")
+        internal fun homePath(path: String) = homeRoute.containsMatchIn(path)
         private val MEDIA_PATHS = listOf("/api/client/v1/stream/", "/api/client/v1/cover/")
         private val LOCAL_SUFFIXES = listOf(".local", ".lan", ".home.arpa", ".localhost")
 

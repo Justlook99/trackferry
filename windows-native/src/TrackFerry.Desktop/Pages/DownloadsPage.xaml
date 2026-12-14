@@ -14,10 +14,10 @@
 
         <Grid>
             <StackPanel Spacing="4">
-                <TextBlock Text="离线下载与缓存池" FontSize="26" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
-                <TextBlock Text="tf-core 统一音频缓存池 · LRU 自动淘汰 · 边听边存与离线秒播" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" />
+                <TextBlock Text="本机下载与缓存" FontSize="26" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
+                <TextBlock Text="清理播放缓存会保留已下载的歌曲" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" />
             </StackPanel>
-            <Button HorizontalAlignment="Right" VerticalAlignment="Center" Content="清空缓存池" Click="OnClearCacheClick" />
+            <Button HorizontalAlignment="Right" VerticalAlignment="Center" Content="清理播放缓存" Click="OnClearCacheClick" />
         </Grid>
 
         <!-- 缓存池容量状态卡 -->
@@ -40,6 +40,18 @@
                         Toggled="OnWifiOnlyToggled" />
                 </Grid>
                 <ProgressBar x:Name="CacheUsageBar" Minimum="0" Maximum="100" Value="18" Height="6" Foreground="{ThemeResource TfStoneBrush}" />
+                <TextBlock Text="保存位置" FontWeight="SemiBold" />
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="MediaPathText" TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" Foreground="{ThemeResource TfInk2Brush}" />
+                    <Button Grid.Column="1" Content="更改位置" Click="OnChooseFolder" />
+                    <Button Grid.Column="2" Content="恢复默认" Click="OnResetFolder" />
+                </Grid>
+                <TextBlock Text="更改后，新下载和播放缓存放在所选目录的 TrackFerry 文件夹中。原有下载留在原处，仍可播放。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
             </StackPanel>
         </Border>
 
@@ -64,7 +76,7 @@
                                 <TextBlock Text="{x:Bind ArtistName}" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
                             </StackPanel>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
-                                <TextBlock Text="{x:Bind Status}" FontSize="12" HorizontalAlignment="Right" Foreground="{ThemeResource TfStoneBrush}" />
+                                <TextBlock Text="{x:Bind StatusLabel}" FontSize="12" HorizontalAlignment="Right" Foreground="{ThemeResource TfStoneBrush}" />
                                 <ProgressBar Minimum="0" Maximum="1" Value="{x:Bind Progress}" Foreground="{ThemeResource TfStoneBrush}" />
                             </StackPanel>
                         </Grid>

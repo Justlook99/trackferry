@@ -222,9 +222,7 @@ private fun ColumnScope.LoginForm(app: TrackFerryApp, server: ServerCheck.Ready)
                 deviceName = phoneName(),
                 username = username.trim().ifBlank { null },
             )
-            if (result.ok) {
-                app.refreshCurrentMe()
-            } else {
+            if (!result.ok) {
                 error = result.error ?: "登录失败"
                 password = ""
             }
@@ -240,6 +238,11 @@ private fun ColumnScope.LoginForm(app: TrackFerryApp, server: ServerCheck.Ready)
         if (busy) "正在登录…" else "登录",
         enabled = !busy && password.isNotBlank(),
     ) { submit() }
+    val chooseMode by app.openExperienceSheet.collectAsState()
+    Text(if (chooseMode) "登录后选择使用模式 · 取消" else "使用模式", color = LocalPalette.current.ink2,
+        fontSize = DesignTokens.TypeSize.body, modifier = Modifier.clickable(enabled = !busy) {
+            if (chooseMode) app.consumeExperience() else app.openExperience()
+        }.padding(vertical = DesignTokens.Layout.spaceMdDp))
     ConnectHint(
         if (server.multiUser) "忘记密码：成员可请管理员重置；管理员可在 NAS 上运行 docker exec trackferry /trackferry reset-admin 重设。"
         else "忘记密码：在 NAS 上运行 docker exec trackferry /trackferry reset-admin，再用它给出的新初始化码重设。",

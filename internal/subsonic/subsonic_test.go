@@ -318,6 +318,49 @@ func TestPlayersGetTheirForm(t *testing.T) {
 	}
 }
 
+func TestChartFallbackKeepsSongIDForLyricsAndReplay(t *testing.T) {
+	const songID = "disc:7/track+2"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rest/search3.view" && r.URL.Query().Get("id") != songID {
+			t.Errorf("unexpected song ID on %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		switch r.URL.Path {
+		case "/rest/search3.view":
+			io.WriteString(w, `{"subsonic-response":{"status":"ok","version":"1.16.1","searchResult3":{"song":[{"id":"disc:7/track+2","title":"潮汐来信","artist":"示例歌手","duration":200}]}}}`)
+		case "/rest/stream.view":
+			w.Header().Set("Content-Type", "audio/mpeg")
+			w.WriteHeader(http.StatusPartialContent)
+		case "/rest/getLyricsBySongId.view":
+			io.WriteString(w, `{"subsonic-response":{"status":"ok","version":"1.16.1","lyricsList":{"structuredLyrics":[{"synced":true,"line":[{"start":1000,"value":"示例歌词"}]}]}}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	base, err := Base(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := &Source{name: Prefix + "test", c: NewClient(base, "test", "test", srv.Client())}
+	service := online.New(slog.New(slog.DiscardHandler), srv.Client(), source)
+	found, err := service.TakeOr(t.Context(), "kuwo:missing", "潮汐来信", "示例歌手")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := found.Candidate.Key
+	if key != source.Name()+":"+songID {
+		t.Fatalf("unexpected playback key %q", key)
+	}
+	if lyrics, err := service.Lyrics(t.Context(), key); err != nil || lyrics != "[00:01.00]示例歌词" {
+		t.Fatalf("lyrics %q, err %v", lyrics, err)
+	}
+	if _, err := service.Take(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCoverIDKeepsSignInOff(t *testing.T) {
 	id := coverID("ab12cd34", "al-9/x?y")
 	if !strings.HasPrefix(id, CoverPrefix+"ab12cd34-") || strings.ContainsAny(id, "/?=&") {

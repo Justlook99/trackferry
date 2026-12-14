@@ -13,14 +13,10 @@ public sealed partial class PlaylistSheetControl : UserControl
 {
     private sealed record DestSource(string Id, string Name, string Hint, int MaxLen);
 
-    private static readonly DestSource[] DestSources =
-    {
-        new("local", "TrackFerry 本地", "存在这台 NAS 上，曲库的歌、在线的歌都能放；榜单存成歌单也用它。", 40),
-        new("feiniu", "飞牛音乐", "保存到飞牛音乐服务器歌单（歌单名最多 32 字）。", 32),
-        new("navidrome", "Navidrome", "保存到 Navidrome 曲库歌单。", 40),
-        new("jellyfin", "Jellyfin", "保存到 Jellyfin 曲库歌单。", 40),
-        new("emby", "Emby", "保存到 Emby 曲库歌单。", 40),
-    };
+    private static readonly DestSource Local = new("local", "TrackFerry 本地", "保存在这台 NAS 上，可加入曲库和在线歌曲。", 40);
+    private readonly List<DestSource> _destinations = [Local];
+    private int _request;
+    private bool _loading;
 
     private readonly AppServices _services = AppServices.Instance;
     private readonly List<(PlaylistItem Playlist, string SourceId, string SourceName)> _allPlaylists = new();
@@ -42,31 +38,41 @@ public sealed partial class PlaylistSheetControl : UserControl
 
     public async Task OpenAddToAsync(TrackItem track)
     {
+        var request = ++_request;
         _pendingTrack = track;
         _createOnlyMode = false;
         _filterSource = "all";
         _newListDestId = "local";
 
         SheetTitleText.Text = $"把《{track.Title}》加入";
-        OnlineNoteText.Visibility = IsOnlineTrack(track) ? Visibility.Visible : Visibility.Collapsed;
+        OnlineNoteText.Visibility = _services.CanUseHomeControl && IsOnlineTrack(track) ? Visibility.Visible : Visibility.Collapsed;
 
-        await ReloadPlaylistsAsync();
+        var list = await _services.ActiveRepository.GetPlaylistsAsync();
+        if (request != _request) return;
+        _allPlaylists.Clear();
+        foreach (var playlist in list.Where(item => !item.IsReadOnly && item.CanManage))
+        {
+            var id = ResolvePlaylistSourceId(playlist);
+            _allPlaylists.Add((playlist, id, id == "local" ? Local.Name : SourceNames.Of(id)));
+        }
         ShowPickView();
         Visibility = Visibility.Visible;
     }
 
-    public void OpenNewPlaylist(string initialDestId = "local")
+    public async Task OpenNewPlaylistAsync(string initialDestId = "local")
     {
         _pendingTrack = null;
         _createOnlyMode = true;
-        _newListDestId = DestSources.Any(d => d.Id == initialDestId) ? initialDestId : "local";
-
         SheetTitleText.Text = "新建歌单";
-        ShowNewListForm();
         Visibility = Visibility.Visible;
+        await ShowNewListFormAsync(initialDestId);
     }
 
-    public void Close() => Visibility = Visibility.Collapsed;
+    public void Close()
+    {
+        ++_request;
+        Visibility = Visibility.Collapsed;
+    }
 
     public void RefreshTheme()
     {
@@ -80,49 +86,6 @@ public sealed partial class PlaylistSheetControl : UserControl
     }
 
     private static bool IsOnlineTrack(TrackItem track) => track.IsOnlineSource;
-
-    private HashSet<string> _enabledDestIds = new(StringComparer.OrdinalIgnoreCase) { "local" };
-
-    private async Task ReloadPlaylistsAsync()
-    {
-        var list = await _services.ActiveRepository.GetPlaylistsAsync();
-        _allPlaylists.Clear();
-        _enabledDestIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "local" };
-        foreach (var pl in list)
-        {
-            if (pl.IsReadOnly) continue;
-            var srcId = ResolvePlaylistSourceId(pl);
-            var srcName = DestSources.FirstOrDefault(d => d.Id == srcId)?.Name ?? srcId;
-            _allPlaylists.Add((pl, srcId, srcName));
-            _enabledDestIds.Add(srcId);
-        }
-        // 同时按真实服务端已启用曲库动态补充可选建单目标（过滤未启用的曲库）
-        if (!_services.IsSandboxMode)
-        {
-            try
-            {
-                var snap = await _services.ApiClient.GetServerSettingsAsync();
-                if (snap.FeiniuEnabled) _enabledDestIds.Add("feiniu");
-                if (snap.MediaServers is not null)
-                {
-                    foreach (var ms in snap.MediaServers.Where(m => m.Linked && m.Ready))
-                    {
-                        _enabledDestIds.Add(ms.Kind.ToLowerInvariant());
-                    }
-                }
-            }
-            catch { }
-        }
-        else
-        {
-            _enabledDestIds.Add("feiniu");
-            _enabledDestIds.Add("navidrome");
-        }
-        if (!_enabledDestIds.Contains(_newListDestId))
-        {
-            _newListDestId = "local";
-        }
-    }
 
     private static string ResolvePlaylistSourceId(PlaylistItem pl)
     {
@@ -146,16 +109,46 @@ public sealed partial class PlaylistSheetControl : UserControl
         RenderPickList();
     }
 
-    private void ShowNewListForm()
+    private async Task ShowNewListFormAsync(string initialDestId)
     {
+        var request = ++_request;
         PickerHeaderStack.Visibility = Visibility.Collapsed;
         PickListScroll.Visibility = Visibility.Collapsed;
         NewListForm.Visibility = Visibility.Visible;
         NewListNameBox.Text = string.Empty;
         NewListErrorText.Visibility = Visibility.Collapsed;
         CreateListSubmitBtn.Content = _pendingTrack is not null ? "创建并加入" : "创建歌单";
-        RenderNewListDestChips();
+        _loading = true;
+        CreateListSubmitBtn.IsEnabled = false;
+        NewListDestBar.IsHitTestVisible = true;
+        NewListNameBox.MaxLength = Local.MaxLen;
+        NewListDestBar.Children.Clear();
+        NewListDestHint.Text = "正在读取可用曲库…";
         NewListNameBox.Focus(FocusState.Programmatic);
+        IReadOnlyList<(string Id, string Name)> sources = _services.IsSandboxMode
+            ? [("local", Local.Name), ("feiniu", "飞牛音乐"), ("navidrome", "Navidrome")]
+            : await _services.CoreRepository.GetPlaylistDestinationsAsync();
+        if (request != _request) return;
+        _loading = false;
+        _destinations.Clear();
+        foreach (var (id, name) in sources)
+        {
+            _destinations.Add(id switch
+            {
+                "local" => Local,
+                "feiniu" => new(id, name, $"保存到{name}，歌单名最多 32 个字。", 32),
+                _ => new(id, name, $"保存到{name}的歌单。", 40)
+            });
+        }
+        if (_destinations.Count == 0)
+        {
+            _destinations.Add(Local);
+            NewListErrorText.Text = "暂时读不到服务器歌单来源，重新打开可重试。";
+            NewListErrorText.Visibility = Visibility.Visible;
+        }
+        _newListDestId = initialDestId;
+        RenderNewListDestChips();
+        CreateListSubmitBtn.IsEnabled = true;
     }
 
     private void RenderSourceFilterChips()
@@ -164,13 +157,7 @@ public sealed partial class PlaylistSheetControl : UserControl
         SourceFilterBar.Children.Clear();
 
         var items = new List<(string Id, string Name)> { ("all", "全部歌单") };
-        foreach (var d in DestSources)
-        {
-            if (d.Id == "local" || _allPlaylists.Any(x => x.SourceId == d.Id))
-            {
-                items.Add((d.Id, d.Name));
-            }
-        }
+        items.AddRange(_allPlaylists.Select(entry => (entry.SourceId, entry.SourceName)).DistinctBy(entry => entry.SourceId));
 
         foreach (var item in items)
         {
@@ -231,11 +218,7 @@ public sealed partial class PlaylistSheetControl : UserControl
         };
         newCard.PointerEntered += (_, _) => { addIcon.SetActive(true); newCard.BorderBrush = new SolidColorBrush(p.Stone); };
         newCard.PointerExited += (_, _) => { addIcon.SetActive(false); newCard.BorderBrush = new SolidColorBrush(p.Line); };
-        newCard.Tapped += (_, _) =>
-        {
-            _newListDestId = _filterSource == "all" ? "local" : _filterSource;
-            ShowNewListForm();
-        };
+        newCard.Tapped += async (_, _) => await ShowNewListFormAsync(_filterSource == "all" ? "local" : _filterSource);
         PickListStack.Children.Add(newCard);
 
         // 过滤后的现有歌单
@@ -270,7 +253,7 @@ public sealed partial class PlaylistSheetControl : UserControl
                 CornerRadius = new CornerRadius(9),
                 BorderBrush = new SolidColorBrush(p.Line),
                 BorderThickness = new Thickness(1),
-                Child = new Image { Source = BrandAssets.CoverFor(entry.Playlist.CoverUri, entry.Playlist.Name, i), Stretch = Stretch.UniformToFill }
+                Child = new Image { Source = BrandAssets.PlaylistCover(entry.Playlist.CoverUri), Stretch = Stretch.UniformToFill }
             });
 
             var meta = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
@@ -299,17 +282,22 @@ public sealed partial class PlaylistSheetControl : UserControl
         var p = _services.ThemeManager.CurrentPalette;
         NewListDestBar.Children.Clear();
 
-        var visibleDests = DestSources.Where(d => _enabledDestIds.Contains(d.Id)).ToList();
-        if (visibleDests.Count == 0) visibleDests.Add(DestSources[0]);
-        if (!visibleDests.Any(d => d.Id == _newListDestId)) _newListDestId = visibleDests[0].Id;
+        if (_loading) return;
+        if (!_destinations.Any(dest => dest.Id == _newListDestId)) _newListDestId = _destinations[0].Id;
+        NewListDestBar.ColumnDefinitions.Clear();
+        NewListDestBar.RowDefinitions.Clear();
+        var columns = Math.Min(_destinations.Count, 3);
+        for (var column = 0; column < columns; column++)
+            NewListDestBar.ColumnDefinitions.Add(new ColumnDefinition());
 
-        foreach (var dest in visibleDests)
+        foreach (var dest in _destinations)
         {
             var target = dest;
             var active = _newListDestId == target.Id;
             var btn = new Button
             {
-                Content = target.Name,
+                Content = new TextBlock { Text = target.Name, TextTrimming = TextTrimming.CharacterEllipsis },
+                HorizontalAlignment = HorizontalAlignment.Stretch,
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(12, 5, 12, 5),
                 FontSize = 12,
@@ -325,10 +313,15 @@ public sealed partial class PlaylistSheetControl : UserControl
                 NewListDestHint.Text = target.Hint;
                 RenderNewListDestChips();
             };
+            var index = NewListDestBar.Children.Count;
+            if (index % columns == 0) NewListDestBar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(btn, index / columns);
+            Grid.SetColumn(btn, index % columns);
+            ToolTipService.SetToolTip(btn, dest.Name);
             NewListDestBar.Children.Add(btn);
         }
 
-        var current = DestSources.First(d => d.Id == _newListDestId);
+        var current = _destinations.First(dest => dest.Id == _newListDestId);
         NewListNameBox.MaxLength = current.MaxLen;
         NewListDestHint.Text = current.Hint;
     }
@@ -339,7 +332,7 @@ public sealed partial class PlaylistSheetControl : UserControl
         if (track is null) return;
 
         Close();
-        if (IsOnlineTrack(track) && destSourceId != "local")
+        if (_services.CanUseHomeControl && IsOnlineTrack(track) && destSourceId != "local")
         {
             _services.MainWindow?.ShowToast($"正在提交转存《{track.Title}》，入库后将自动写入「{playlist.Name}」…");
             var res = await _services.ApiClient.AcquireTrackForPlaylistsAsync(track, new[] { playlist.Id });
@@ -359,6 +352,7 @@ public sealed partial class PlaylistSheetControl : UserControl
 
     private async void OnConfirmCreateListClick(object sender, RoutedEventArgs e)
     {
+        if (!CreateListSubmitBtn.IsEnabled) return;
         var name = NewListNameBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -367,7 +361,10 @@ public sealed partial class PlaylistSheetControl : UserControl
             return;
         }
 
-        var dest = DestSources.First(d => d.Id == _newListDestId);
+        var dest = _destinations.First(item => item.Id == _newListDestId);
+        var request = _request;
+        CreateListSubmitBtn.IsEnabled = false;
+        NewListDestBar.IsHitTestVisible = false;
         PlaylistItem? created;
         if (_services.IsSandboxMode)
         {
@@ -376,15 +373,18 @@ public sealed partial class PlaylistSheetControl : UserControl
         else
         {
             var (ok, srvPl, msg) = await _services.ApiClient.CreateServerPlaylistAsync(name, dest.Id);
+            if (request != _request) return;
             if (!ok || srvPl is null)
             {
+                NewListDestBar.IsHitTestVisible = true;
+                CreateListSubmitBtn.IsEnabled = true;
                 NewListErrorText.Text = msg;
                 NewListErrorText.Visibility = Visibility.Visible;
                 return;
             }
             created = srvPl;
         }
-        PlaylistsMutated?.Invoke(this, EventArgs.Empty);
+        if (request != _request) return;
 
         if (_pendingTrack is not null)
         {
@@ -393,6 +393,7 @@ public sealed partial class PlaylistSheetControl : UserControl
         else
         {
             Close();
+            PlaylistsMutated?.Invoke(this, EventArgs.Empty);
             _services.MainWindow?.ShowToast($"已新建{dest.Name}歌单「{created.Name}」");
         }
     }
@@ -400,7 +401,7 @@ public sealed partial class PlaylistSheetControl : UserControl
     private void OnCancelNewListClick(object sender, RoutedEventArgs e)
     {
         if (_createOnlyMode) Close();
-        else ShowPickView();
+        else { ++_request; ShowPickView(); }
     }
 
     private void OnNewListNameKeyDown(object sender, KeyRoutedEventArgs e)

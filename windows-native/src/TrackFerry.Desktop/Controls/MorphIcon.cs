@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.Desktop.Services;
 using Windows.Foundation;
 using Windows.UI.ViewManagement;
 using VectorPath = Microsoft.UI.Xaml.Shapes.Path;
@@ -35,6 +36,8 @@ public sealed class MorphIcon : UserControl
     private bool _rendering;
     private IconKind _kind;
     private double _size = 14;
+    private XamlRoot? _root;
+    private double _lastScale;
 
     public bool Active { get => _active == true; set => SetActive(value); }
     internal string? ActionSubject { get; init; }
@@ -105,6 +108,8 @@ public sealed class MorphIcon : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs args)
     {
+        _root = XamlRoot;
+        if (_root != null) _root.Changed += OnRootChanged;
         for (var ancestor = VisualTreeHelper.GetParent(this); ancestor != null; ancestor = VisualTreeHelper.GetParent(ancestor))
         {
             if (ancestor is Expander expander)
@@ -129,6 +134,8 @@ public sealed class MorphIcon : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs args)
     {
+        if (_root != null) _root.Changed -= OnRootChanged;
+        _root = null;
         Stop();
         _expander?.UnregisterPropertyChangedCallback(Expander.IsExpandedProperty, _expandToken);
         _expander = null;
@@ -224,11 +231,17 @@ public sealed class MorphIcon : UserControl
         Draw();
     }
 
+    private void OnRootChanged(XamlRoot root, XamlRootChangedEventArgs args)
+    {
+        if (root.RasterizationScale != _lastScale) Draw();
+    }
+
     private void Draw()
     {
-        var scale = Size / 24;
+        var pixels = _lastScale = XamlRoot?.RasterizationScale ?? 1;
+        var scale = Math.Round(Size * pixels) / (24 * pixels);
         var paths = IconPaths.For(Kind);
-        _path.StrokeThickness = paths.Filled ? 0 : Math.Max(1.25, scale * 2.15);
+        _path.StrokeThickness = paths.Filled ? 0 : WindowMaterial.Stroke(Math.Max(1.25, scale * 2.2), pixels);
         for (var index = 0; index < _geometry.Figures.Count; index++)
         {
             var figure = _geometry.Figures[index];

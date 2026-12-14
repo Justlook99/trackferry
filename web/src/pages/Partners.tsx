@@ -201,7 +201,7 @@ function Pass({ m, of, onClose }: { m: Mate; of: number; onClose: () => void }) 
 }
 
 /** 同路人: everyone who tipped, given the room they deserve. */
-export function Partners({ navigate }: { navigate: (p: Place) => void }) {
+export function Partners({ navigate, backLabel = '设置' }: { navigate: (p: Place) => void; backLabel?: string }) {
   const { f, failed } = useFunding();
   const [q, setQ] = useState('');
   const [by, setBy] = useState<'amount' | 'boarded'>('amount');
@@ -248,7 +248,7 @@ export function Partners({ navigate }: { navigate: (p: Place) => void }) {
       <div className="pt-sky" aria-hidden="true"><i /><i /><i /></div>
       <nav className="pt-top">
         <button type="button" className="pt-back glass" onClick={back}>
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 6l-6 6 6 6" /></svg>设置
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 6l-6 6 6 6" /></svg>{backLabel}
         </button>
         <a className="pt-claim glass" href="https://tfapi.iuio.de/claim" target="_blank" rel="noreferrer">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>

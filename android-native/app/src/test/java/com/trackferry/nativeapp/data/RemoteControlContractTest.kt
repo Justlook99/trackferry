@@ -9,6 +9,7 @@ import com.trackferry.nativeapp.model.RouteStatus
 import com.trackferry.nativeapp.model.ServerConfig
 import com.trackferry.nativeapp.network.ClientApiService
 import com.trackferry.nativeapp.network.RouteSelector
+import com.trackferry.nativeapp.player.PlaybackStore
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -80,6 +81,20 @@ class RemoteControlContractTest {
         assertFalse(tvBody.has("position"))
 
         val speaker = OutputTarget("sp-1", "音箱", "", OutputKind.XiaoAi)
+        val store = PlaybackStore(initialQueue = emptyList())
+        assertEquals(null, store.remotePlayAction(true, sandbox = false))
+        store.setOutputTarget(speaker.id)
+        store.showRemoteIdle()
+        for (playing in listOf(true, false)) {
+            val action = requireNotNull(store.remotePlayAction(playing, sandbox = false))
+            assertTrue(repository.sendRemoteControl(speaker, action).isSuccess)
+            assertEquals(if (playing) "play" else "pause", JSONObject(lastBody.get()).getString("action"))
+            assertEquals(playing, store.state.value.isPlaying)
+        }
+        repository.setHomeControlAllowed(false)
+        assertTrue(repository.sendRemoteControl(speaker, "play").isFailure)
+        assertEquals("pause", JSONObject(lastBody.get()).getString("action"))
+        repository.setHomeControlAllowed(true)
         assertTrue(repository.sendRemoteControl(speaker, "seek", positionMs = 23_456L).isSuccess)
         val speakerBody = JSONObject(lastBody.get())
         assertEquals(23_456L, speakerBody.getLong("position"))

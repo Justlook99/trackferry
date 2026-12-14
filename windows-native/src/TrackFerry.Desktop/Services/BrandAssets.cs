@@ -72,6 +72,9 @@ public static class BrandAssets
     }
 
     public static ImageSource? AppTile() => Load("brand/app-tile.png");
+    public static ImageSource? Speaker() => Load("brand/speaker.png");
+    public static ImageSource? PlaylistCover(string? uri) => string.IsNullOrWhiteSpace(uri)
+        ? Load("covers/library.jpg") : CoverFor(uri, null, playlist: true);
     public static ImageSource? FishMark() => Load("brand/fish-mark.png");
     public static ImageSource? FishFull() => Load("brand/fish.png");
     public static ImageSource? CrewArt() => Load("brand/crew-art.png");
@@ -82,9 +85,9 @@ public static class BrandAssets
     /// <summary>
     /// 优先加载真实服务端封面 URL（对受鉴权路径自动携带 Token/Cookie 异步填充），无 URL 时按专辑/歌单/歌手名稳定映射到本地高清艺术封面。
     /// </summary>
-    public static ImageSource? CoverFor(string? coverUrl, string? titleOrKey, int fallbackIndex = 0)
+    public static ImageSource? CoverFor(string? coverUrl, string? titleOrKey, int fallbackIndex = 0, bool playlist = false)
     {
-        var fallbackRelative = ResolveFallbackCoverPath(titleOrKey, fallbackIndex);
+        var fallbackRelative = playlist ? "covers/library.jpg" : ResolveFallbackCoverPath(titleOrKey, fallbackIndex);
         var fallbackFull = Path.Combine(AppContext.BaseDirectory, "Assets", fallbackRelative.Replace('/', Path.DirectorySeparatorChar));
 
         if (!string.IsNullOrWhiteSpace(coverUrl))
@@ -126,6 +129,7 @@ public static class BrandAssets
     public static ImageSource? SourceIcon(string kindOrId)
     {
         var key = (kindOrId ?? string.Empty).ToLowerInvariant();
+        if (key is "library" or "曲库") return FishMark();
         if (key.Contains("feiniu")) return Load("sources/feiniu.jpg");
         if (key.Contains("kuwo")) return Load("sources/kuwo.jpg");
         if (key.Contains("kugou")) return Load("sources/kugou.jpg");

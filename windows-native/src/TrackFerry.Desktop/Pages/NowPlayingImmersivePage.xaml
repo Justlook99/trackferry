@@ -8,17 +8,14 @@
     Background="{ThemeResource TfBgBrush}">
 
     <Grid>
-        <!-- 底层：TrackFerry 独家实时水面舞台 -->
-        <controls:WaterStageCanvas x:Name="StageWaterCanvas" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+        <Image x:Name="Landscape" Stretch="UniformToFill" IsHitTestVisible="False" />
+        <controls:WaterStageCanvas x:Name="StageWaterCanvas" IsHitTestVisible="False" />
 
         <!-- 护眼柔光层：深色主题极轻暗角，浅色主题保持通透 -->
         <Border x:Name="ImmersiveScrim" IsHitTestVisible="False" Background="#24000000" Visibility="Collapsed" />
 
-        <!-- 底部音波（铺满整页，只在底部画） -->
-        <controls:StageVisualizer x:Name="StageWave" IsHitTestVisible="False" />
-
         <!-- 三段式清爽布局：顶极简切换 | 中宽松主舞台 | 底全宽经典小鱼播放条 + 一行满血底栏 -->
-        <Grid Padding="36,40,36,18" RowSpacing="8">
+        <Grid x:Name="StageLayout" Padding="36,40,36,18" RowSpacing="8">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -26,7 +23,7 @@
             </Grid.RowDefinitions>
 
             <!-- 1. 顶部极简栏：左收起 | 正中「封面 + 歌词 / 纯词」二段切换 | 右彻底留白 -->
-            <Grid>
+            <Grid x:Name="StageHeader">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -50,19 +47,35 @@
                         <Button x:Name="ModePureLyricsBtn" Content="歌词" Click="OnModePureLyricsClick" MinWidth="64" ToolTipService.ToolTip="只看歌词，字更大" />
                     </StackPanel>
                 </Border>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+                    <Button x:Name="StagePanelButton" Style="{StaticResource TfIconButtonStyle}" Click="OnOpenStagePanelClick" Padding="12,7" ToolTipService.ToolTip="舞台外观">
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                            <controls:MorphIcon Kind="Settings" Size="14" Foreground="{ThemeResource TfStoneBrush}" />
+                            <TextBlock Text="舞台" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="FullScreenButton" Style="{StaticResource TfIconButtonStyle}" Click="OnFullScreenClick" Padding="9,6" ToolTipService.ToolTip="全屏播放">
+                        <controls:MorphIcon Kind="Expand" Size="15" />
+                    </Button>
+                </StackPanel>
             </Grid>
 
             <!-- 2. 主舞台：左纯净浮水大封面 + 歌名 | 右大号沉浸歌词（纯词模式隐藏左列、歌词居中） -->
-            <Grid Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ColumnSpacing="56" Margin="12,0,12,0">
+            <Grid x:Name="StageBody" Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ColumnSpacing="56" Margin="12,0,12,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="LeftStageCol" Width="*" />
                     <ColumnDefinition x:Name="RightStageCol" Width="1.28*" />
                 </Grid.ColumnDefinitions>
 
                 <!-- 左侧：1:1 Web 风格纯净立体浮水大封面（无丑黑胶探边，可叠加 360° 星环频谱） -->
-                <StackPanel x:Name="LeftStageHost" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="18">
-                    <Grid Width="380" Height="380" HorizontalAlignment="Center">
-                        <!-- 封面后面：唱片盘、律动点环、涟漪、星轨后半圈 -->
+                <Grid x:Name="LeftStageHost" RowSpacing="16" MaxHeight="680" MaxWidth="600" VerticalAlignment="Center">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Viewbox Stretch="Uniform" MaxHeight="560" MaxWidth="560">
+                    <Grid Width="380" Height="380">
+                        <!-- 封面后面：封面取色的柔光与轻微律动 -->
                         <controls:StageVisualizer x:Name="CoverBackView" Width="380" Height="380" IsHitTestVisible="False" />
 
                         <!-- 纯净高清浮水大封面（立体投影 + 镜面微边） -->
@@ -73,25 +86,23 @@
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
                             CornerRadius="22"
-                            BorderBrush="#42FFFFFF"
+                            BorderBrush="{ThemeResource TfLineBrush}"
                             BorderThickness="1"
                             Background="{ThemeResource TfElevatedBrush}">
-                            <Image x:Name="AlbumArtImage" Stretch="UniformToFill" />
+                            <Image x:Name="AlbumArtImage" Stretch="UniformToFill" ImageOpened="OnAlbumArtOpened" />
                         </Border>
 
-                        <!-- 封面前面：唱臂、星轨前半圈、玻璃高光边 -->
+                        <!-- 封面前面：克制的柔光边缘 -->
                         <controls:StageVisualizer x:Name="CoverFrontView" Width="380" Height="380" IsHitTestVisible="False" />
                     </Grid>
 
-                    <StackPanel Spacing="5" HorizontalAlignment="Center" MaxWidth="360">
-                        <TextBlock x:Name="TitleText" Text="夜渡潮声" FontSize="24" FontWeight="Bold" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInkBrush}" />
-                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                            <TextBlock x:Name="SubtitleText" Text="林渡舟 — 潮汐手记" FontSize="13.5" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" />
-                            <TextBlock Text="·" FontSize="13" Foreground="{ThemeResource TfInk3Brush}" />
-                            <TextBlock x:Name="AudioSpecBadge" Text="FLAC 96k/24bit" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
-                        </StackPanel>
+                    </Viewbox>
+                    <StackPanel Grid.Row="1" Spacing="5" MaxWidth="490">
+                        <TextBlock x:Name="TitleText" Text="未在播放" FontSize="26" FontWeight="SemiBold" TextAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInkBrush}" />
+                        <TextBlock x:Name="SubtitleText" FontSize="15" TextAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" />
+                        <TextBlock x:Name="AudioSpecBadge" FontSize="12" TextAlignment="Center" Foreground="{ThemeResource TfInk2Brush}" />
                     </StackPanel>
-                </StackPanel>
+                </Grid>
 
                 <!-- 右侧：纯粹的歌词舞台（纯词模式自动居中大字号 + 顶部轻巧歌名微标） -->
                 <Grid x:Name="RightStageHost" Grid.Column="1" VerticalAlignment="Stretch" Margin="0,4,0,4">
@@ -103,8 +114,8 @@
 
                     <!-- 仅纯词模式显示的居中精致歌名副标 -->
                     <StackPanel x:Name="PureLyricsHeader" Visibility="Collapsed" HorizontalAlignment="Center" Spacing="2" Margin="0,4,0,6">
-                        <TextBlock x:Name="PureTitleText" Text="夜渡潮声" FontSize="20" FontWeight="Bold" HorizontalAlignment="Center" Foreground="{ThemeResource TfInkBrush}" />
-                        <TextBlock x:Name="PureSubtitleText" Text="林渡舟 — 潮汐手记" FontSize="12.5" HorizontalAlignment="Center" Foreground="{ThemeResource TfInk2Brush}" />
+                        <TextBlock x:Name="PureTitleText" Text="未在播放" FontSize="20" FontWeight="Bold" HorizontalAlignment="Center" Foreground="{ThemeResource TfInkBrush}" />
+                        <TextBlock x:Name="PureSubtitleText" FontSize="13" HorizontalAlignment="Center" Foreground="{ThemeResource TfInk2Brush}" />
                     </StackPanel>
 
                     <ListView
@@ -113,14 +124,17 @@
                         SelectionMode="None"
                         IsItemClickEnabled="True"
                         ItemClick="OnLyricLineClick"
+                        ContainerContentChanging="OnLyricContainerChanging"
                         Padding="0,240,0,240"
                         ScrollViewer.VerticalScrollBarVisibility="Hidden">
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="models:LyricLine">
-                                <StackPanel Padding="6,13" Spacing="4" Opacity="0.66">
-                                    <TextBlock Text="{x:Bind Text}" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource TfInkBrush}" />
+                                <Border x:Name="LyricRowCard" Padding="0,12" Background="Transparent">
+                                <StackPanel x:Name="LyricRowStack" Spacing="4" Opacity="0.66">
+                                    <TextBlock x:Name="LyricMain" Text="{x:Bind Text}" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Center" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="{x:Bind Translation}" FontSize="13.5" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}" />
                                 </StackPanel>
+                                </Border>
                             </DataTemplate>
                         </ListView.ItemTemplate>
                     </ListView>
@@ -137,7 +151,8 @@
             </Grid>
 
             <!-- 3. 1:1 Web 经典宽屏底栏：整屏宽度 .swim 小鱼播放条 + 一行紧凑满血控制条（封面+歌词 / 纯词共用，零臃肿零缺失） -->
-            <StackPanel Grid.Row="2" Spacing="2">
+            <StackPanel x:Name="StageFooter" Grid.Row="2" Spacing="2">
+                <controls:StageVisualizer x:Name="StageWave" Height="62" WaveBottom="8" WaveHeight="44" IsHitTestVisible="False" />
                 <!-- 全宽经典小鱼播放条 + 左右精准时间 -->
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
@@ -145,9 +160,9 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="ElapsedText" Text="00:00" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" Width="38" />
+                    <TextBlock x:Name="ElapsedText" Text="00:00" FontSize="11.5" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" Width="40" />
                     <controls:FishProgressBar x:Name="StageProgressBar" Grid.Column="1" Height="38" />
-                    <TextBlock x:Name="DurationText" Grid.Column="2" Text="00:00" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" HorizontalAlignment="Right" Width="38" />
+                    <TextBlock x:Name="DurationText" Grid.Column="2" Text="00:00" FontSize="11.5" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" HorizontalAlignment="Right" Width="40" />
                 </Grid>
 
                 <!-- 一行满血极简底栏：左(设备查看/推歌/收藏/加歌单/转存) | 中(模式/上/播/下) | 右(气泡/热评/EQ/频谱/桌面歌词/音量) -->
@@ -203,10 +218,13 @@
                         </Button>
                     </StackPanel>
 
-                    <!-- 右段：气泡热评开关 + 全部热评 + 频谱切换 + 桌面歌词 + 紧凑音量条 -->
+                    <!-- 右段：气泡热评开关 + 全部热评 + 桌面歌词 + 静音与音量条 + 播放列表 -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <Button Style="{StaticResource TfIconButtonStyle}" x:Name="BubbleToggleBtn" Click="OnToggleBubblesClick" Padding="8,6" ToolTipService.ToolTip="水面热评气泡：开">
-                            <controls:MorphIcon x:Name="BubbleToggleIcon" Kind="Comments" Size="14" Foreground="{ThemeResource TfStoneBrush}" />
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <controls:MorphIcon x:Name="BubbleToggleIcon" Kind="Notes" Size="13" Foreground="{ThemeResource TfStoneBrush}" />
+                                <TextBlock x:Name="BubbleToggleText" Text="气泡" FontSize="11.5" Foreground="{ThemeResource TfStoneBrush}" />
+                            </StackPanel>
                         </Button>
                         <Button Style="{StaticResource TfIconButtonStyle}" x:Name="OpenTalkSheetBtn" Click="OnOpenCommentsDrawerClick" Padding="8,6" ToolTipService.ToolTip="全部网易云热评">
                             <StackPanel Orientation="Horizontal" Spacing="4">
@@ -214,16 +232,15 @@
                                 <TextBlock x:Name="CommentsBadgeText" Text="" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" Visibility="Collapsed" />
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnOpenVisualMenuClick" Padding="8,6" ToolTipService.ToolTip="播放显示与音波样式">
-                            <controls:MorphIcon Kind="Home" Size="14" />
-                        </Button>
-                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnDesktopLyricsClick" Padding="8,6" ToolTipService.ToolTip="桌面悬浮歌词 (Ctrl+D)">
+                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnDesktopLyricsClick" Padding="8,6" ToolTipService.ToolTip="桌面悬浮歌词">
                             <TextBlock x:Name="DesktopLyricsToggleText" Text="词" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
                         </Button>
-                        <FontIcon Glyph="&#xE994;" FontSize="13" Foreground="{ThemeResource TfInk3Brush}" Margin="6,0,2,0" VerticalAlignment="Center" />
+                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnStageToggleMuteClick" Padding="6" ToolTipService.ToolTip="静音">
+                            <controls:MorphIcon x:Name="StageVolumeIcon" Kind="Volume" Active="False" Size="13" />
+                        </Button>
                         <Slider x:Name="StageVolumeSlider" Width="84" services:SliderWheel.Step="5" Minimum="0" Maximum="100" Value="80" ValueChanged="OnVolumeChanged" VerticalAlignment="Center">
                         </Slider>
-                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnOpenQueueDrawerClick" Padding="8,6" ToolTipService.ToolTip="播放列表 (Ctrl+Q)">
+                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnOpenQueueDrawerClick" Padding="8,6" ToolTipService.ToolTip="播放列表">
                             <controls:MorphIcon Kind="Queue" Size="14" />
                         </Button>
                     </StackPanel>
@@ -237,10 +254,49 @@
             Width="400"
             HorizontalAlignment="Left"
             VerticalAlignment="Stretch"
-            Margin="28,88,0,168"
+            Margin="28,88,0,296"
             Background="{x:Null}"
             PointerEntered="OnBubblesPointerEntered"
             PointerExited="OnBubblesPointerExited"
             Tapped="OnBubblesBackgroundTapped" />
+        <Grid x:Name="StageOptions" Visibility="Collapsed" UseLayoutRounding="True" XYFocusKeyboardNavigation="Enabled">
+            <Border Background="Transparent" Tapped="OnStageDismiss" />
+            <Border x:Name="StageSurface" HorizontalAlignment="Right" VerticalAlignment="Top"
+                    Margin="16,84,28,16" MaxWidth="384" Style="{StaticResource TfSheetSurface}">
+                <Grid RowSpacing="6" Padding="18,14,18,16">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="舞台" FontSize="18" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <Ellipse x:Name="PrimarySwatch" Width="10" Height="10" />
+                            <Ellipse x:Name="AccentSwatch" Width="10" Height="10" />
+                        </StackPanel>
+                        <Button x:Name="CloseStageOptions" Grid.Column="2" Style="{StaticResource TfIconButtonStyle}" Width="32" Height="32"
+                                CornerRadius="16" Click="OnCloseStagePanelClick" AutomationProperties.Name="关闭舞台面板">
+                            <controls:MorphIcon Kind="Close" Size="13" />
+                        </Button>
+                    </Grid>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled"
+                                  HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                        <StackPanel Spacing="16" Padding="0,2,6,0">
+                            <StackPanel x:Name="StageChoices" Spacing="16" />
+                            <Grid>
+                                <TextBlock Text="动态效果" VerticalAlignment="Center" Foreground="{ThemeResource TfInkBrush}" />
+                                <ToggleSwitch x:Name="MotionSwitch" HorizontalAlignment="Right" OnContent="" OffContent=""
+                                              MinWidth="0" Toggled="OnMotionSwitchToggled" AutomationProperties.Name="动态效果" />
+                            </Grid>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
     </Grid>
 </Page>

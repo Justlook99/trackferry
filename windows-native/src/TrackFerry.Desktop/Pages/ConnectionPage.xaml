@@ -6,9 +6,9 @@
     Background="Transparent">
 
     <!-- 登录 TrackFerry：没有有效令牌时整窗显示（主界面的侧栏和播放条都不出现），也从「更多 → 连接服务器」进入换服务器 -->
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <Grid Padding="32,64,32,64">
-            <StackPanel Width="440" Spacing="22" HorizontalAlignment="Center" VerticalAlignment="Center">
+    <ScrollViewer x:Name="ConnectionScroll" VerticalScrollBarVisibility="Auto">
+        <Grid Padding="24,24,24,28">
+            <StackPanel MaxWidth="440" Spacing="18" HorizontalAlignment="Stretch" VerticalAlignment="Center">
                 <StackPanel Spacing="10" HorizontalAlignment="Center">
                     <Border Width="56" Height="56" CornerRadius="18" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="8" HorizontalAlignment="Center">
                         <Image x:Name="BrandImage" Stretch="Uniform" />
@@ -52,6 +52,7 @@
                             </StackPanel>
                         </Button>
                         <TextBlock x:Name="ConnectionStatusText" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                        <HyperlinkButton x:Name="ExperienceIntent" Visibility="Collapsed" Click="OnModeIntent" Content="使用模式" />
 
                         <!-- 服务器还没设管理密码：输入启动码并设置 -->
                         <Border x:Name="SetupPasswordBanner" Visibility="Collapsed" CornerRadius="12" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfStoneBrush}" BorderThickness="1" Padding="16,14">

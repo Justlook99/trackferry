@@ -24,6 +24,9 @@ import (
 
 // target is the speaker of a request that plays something on it.
 func (s *Server) target(w http.ResponseWriter, r *http.Request) (store.Device, bool) {
+	if !s.requireHomeControl(w, r) {
+		return store.Device{}, false
+	}
 	if !s.Xiaomi.Status().Linked {
 		writeError(w, http.StatusConflict, "not_linked", "还没有关联小米账号")
 		return store.Device{}, false
@@ -151,6 +154,9 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadGateway, "no_audio", "这首放不了："+err.Error())
 			return
 		}
+		if !s.requireHomeControl(w, r) {
+			return
+		}
 		s.answerRun(w, r, d)(s.Dispatcher.Push(r.Context(), d, routing.FromOnline(found)))
 		return
 	}
@@ -174,6 +180,9 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Position < 0 || req.Position > (7*24*time.Hour).Milliseconds() || req.Position != 0 && (at < 0 || key == "") {
 		writeError(w, http.StatusBadRequest, "bad_position", "播放进度无效")
+		return
+	}
+	if !s.requireHomeControl(w, r) {
 		return
 	}
 	run, err := s.Dispatcher.PlayCollection(r.Context(), d, list, itemsOf(songs), at, time.Duration(req.Position)*time.Millisecond, scope)
@@ -263,6 +272,8 @@ func (s *Server) collect(w http.ResponseWriter, r *http.Request, source, id, nam
 
 func (s *Server) collectTracks(w http.ResponseWriter, r *http.Request, source, id, name string, picks []int64, order string, deduplicate bool) (list string, ids []int64, ok bool) {
 	switch source {
+	case "library_random":
+		list, ids = "曲库随机播放", s.Library.RandomIDs(listrules.Follow)
 	case "favorites":
 		list = "我的收藏"
 		if s.Lists == nil {

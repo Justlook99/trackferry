@@ -21,6 +21,9 @@
         android:roundIcon="@drawable/trackferry_icon"
         android:supportsRtl="true"
         android:theme="@style/Theme.TrackFerry">
+        <meta-data
+            android:name="android.app.shortcuts"
+            android:resource="@xml/shortcuts" />
 
         <activity
             android:name=".MainActivity"

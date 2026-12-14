@@ -13,7 +13,7 @@ namespace TrackFerry.Desktop.Pages;
 public sealed partial class FlowPage : Page
 {
     private readonly AppServices _services = AppServices.Instance;
-    private readonly List<CommandFlowRecord> _flows = new();
+    private readonly FlowHistory _flows = new();
     private string _filterDeviceId = string.Empty;
     private string? _selectedFlowId;
 
@@ -39,8 +39,10 @@ public sealed partial class FlowPage : Page
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            _flows.Insert(0, record);
-            _selectedFlowId = record.Id;
+            if (!IsLoaded) return;
+            var following = _selectedFlowId is null || _selectedFlowId == Filtered().FirstOrDefault()?.Id;
+            if (!_flows.Merge(record)) return;
+            if (following) _selectedFlowId = null;
             RenderAll();
         });
     }
@@ -53,12 +55,8 @@ public sealed partial class FlowPage : Page
 
         BuildEarsFilter(speakers);
 
-        _flows.Clear();
-        _flows.AddRange(await _services.ApiClient.GetRecentFlowsAsync());
-        if (_flows.Count > 0 && _selectedFlowId is null)
-        {
-            _selectedFlowId = _flows[0].Id;
-        }
+        foreach (var record in await _services.ApiClient.GetRecentFlowsAsync())
+            _flows.Merge(record, historical: true);
         RenderAll();
     }
 
@@ -97,13 +95,15 @@ public sealed partial class FlowPage : Page
         }
     }
 
+    private IReadOnlyList<CommandFlowRecord> Filtered() => string.IsNullOrEmpty(_filterDeviceId)
+        ? _flows.Items
+        : _flows.Items.Where(flow => flow.DeviceId == _filterDeviceId).ToList();
+
     private void RenderAll()
     {
-        var filtered = string.IsNullOrEmpty(_filterDeviceId)
-            ? _flows
-            : _flows.Where(f => f.DeviceId == _filterDeviceId).ToList();
-
+        var filtered = Filtered();
         var focus = filtered.FirstOrDefault(f => f.Id == _selectedFlowId) ?? filtered.FirstOrDefault();
+        FocusPanel.Visibility = focus is null ? Visibility.Collapsed : Visibility.Visible;
         if (focus is not null)
         {
             _selectedFlowId = focus.Id;
@@ -122,9 +122,9 @@ public sealed partial class FlowPage : Page
         FocusOutcomeText.Text = flow.Decision == "native" ? "交给小爱" : flow.Outcome;
         FocusTrackText.Text = string.IsNullOrWhiteSpace(flow.MatchedTitle)
             ? flow.IntentSummary
-            : $"{flow.MatchedTitle} — {flow.MatchedArtist}";
+            : string.Join(" — ", new[] { flow.MatchedTitle, flow.MatchedArtist }.Where(value => !string.IsNullOrWhiteSpace(value)));
         FocusSourceText.Text = SourceName(flow.MatchedSource);
-        FocusTotalMsText.Text = $"{flow.TotalMs:N0} ms";
+        FocusTotalMsText.Text = Duration(flow.TotalMs);
         FocusDeviceTimeText.Text = $"{flow.DeviceName} · {flow.Timestamp.LocalDateTime:HH:mm:ss}";
 
         // 分段耗时比例条（Scrub）
@@ -160,7 +160,7 @@ public sealed partial class FlowPage : Page
 
             var legendItem = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
             legendItem.Children.Add(new Ellipse { Width = 7, Height = 7, Fill = new SolidColorBrush(col), VerticalAlignment = VerticalAlignment.Center });
-            legendItem.Children.Add(new TextBlock { Text = $"{st.Label} {st.DurationMs}ms", FontSize = 11.5, Foreground = new SolidColorBrush(palette.Ink2) });
+            legendItem.Children.Add(new TextBlock { Text = $"{st.Label} {Duration(st.DurationMs)}".TrimEnd(), FontSize = 11.5, Foreground = new SolidColorBrush(palette.Ink2) });
             ScrubLegendPanel.Children.Add(legendItem);
         }
 
@@ -185,7 +185,7 @@ public sealed partial class FlowPage : Page
                     Children =
                     {
                         new TextBlock { Text = $"{i + 1}. {st.Label}", FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(palette.Ink) },
-                        new TextBlock { Text = $"{st.DurationMs} ms", FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(stageColors[i % stageColors.Length]) },
+                        new TextBlock { Text = Duration(st.DurationMs), Visibility = st.DurationMs > 0 ? Visibility.Visible : Visibility.Collapsed, FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(stageColors[i % stageColors.Length]) },
                         new TextBlock { Text = st.Detail, FontSize = 11.5, Foreground = new SolidColorBrush(palette.Ink2), TextWrapping = TextWrapping.Wrap }
                     }
                 }
@@ -194,6 +194,8 @@ public sealed partial class FlowPage : Page
             StageNodesGrid.Children.Add(card);
         }
     }
+
+    private static string Duration(int ms) => ms > 0 ? $"{ms:N0} ms" : "";
 
     private void RenderHistory(IReadOnlyList<CommandFlowRecord> items)
     {
@@ -253,7 +255,7 @@ public sealed partial class FlowPage : Page
             var right = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
             right.Children.Add(new TextBlock
             {
-                Text = $"{item.TotalMs} ms",
+                Text = Duration(item.TotalMs),
                 FontSize = 12.5,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 HorizontalAlignment = HorizontalAlignment.Right,
@@ -277,7 +279,7 @@ public sealed partial class FlowPage : Page
                 Padding = new Thickness(16, 12, 16, 12),
                 Background = new SolidColorBrush(palette.Elevated),
                 BorderBrush = new SolidColorBrush(selected ? palette.Stone : palette.Line),
-                BorderThickness = new Thickness(selected ? 1.5 : 1),
+                BorderThickness = new Thickness(1),
                 Content = grid
             };
             btn.Click += (_, _) =>
@@ -306,7 +308,7 @@ public sealed partial class FlowPage : Page
             var speakers = await _services.ApiClient.GetSpeakersAsync();
             var devId = speakers.FirstOrDefault(s => s.InAccount)?.DeviceId ?? speakers.FirstOrDefault()?.DeviceId ?? "";
             var flow = await _services.ApiClient.SimulateVoiceCommandAsync(devId, text);
-            _flows.Insert(0, flow);
+            _flows.Merge(flow);
             _selectedFlowId = flow.Id;
             TryRouteInput.Text = string.Empty;
             RenderAll();

@@ -1,5 +1,9 @@
 import { api, type Collection, type HereListed, type OnlineSong, type Single } from './api';
 import { HERE } from './ear';
+import { remoteEnabled } from './experience';
+import { localPlayer } from './experience';
+import { hereNow, playbackSource } from './here';
+import { readPlace, type Place } from './nav';
 import { commandTV, tvID } from './tv';
 import { setTook } from './took';
 import { QUEUE_PUSH_MOST } from './listRules';
@@ -29,17 +33,32 @@ function windowed<T>(songs: T[], start: number): { songs: T[]; start: number } {
 
 /** The same selection drives both outputs. A newer play supersedes an unresolved one. */
 export async function playOn(output: string, what: Playback, how: 'now' | 'next' | 'last' = 'now'): Promise<'started' | 'queued' | undefined> {
+  if (output !== HERE && !remoteEnabled()) return;
   sending?.abort();
   setTook();
   sending = undefined;
   cancelPendingList();
   if (output === HERE) {
+    if (localPlayer() && how === 'now') playbackSource();
     if ('online' in what) { playOnlineHere(what.online.list, what.online.songs, what.start); return 'started'; }
     if ('rows' in what) { playListHere(what.rows.list, what.rows.songs.map((x, i) => ({ ...x, ref: String(i) })), String(what.start)); return 'started'; }
     if ('single' in what) return playHere(what.song, how) ? 'queued' : 'started';
     if ('picks' in what) playListHere(what.picks.list, what.picks.tracks, what.start, true);
     else if (what.snapshot) playListHere(what.snapshot.list, what.snapshot.tracks, what.ref ?? what.start);
     else if (!await listHere(what.collection, what.ref ?? what.start, what.at)) return;
+    if (localPlayer()) {
+      const origin = readPlace();
+      let place: Place | undefined = origin ?? undefined;
+      const selection = 'collection' in what ? what.collection : null;
+      if (origin?.page !== 'charts') {
+        if (selection?.source === 'album' || selection?.source === 'playlist') place = { page: 'library', kind: selection.source, id: selection.id };
+        if (selection?.source === 'artist') place = { page: 'library', kind: 'artist', id: selection.name };
+        if (selection?.source === 'favorites') place = { page: 'library', kind: 'favorites' };
+      }
+      if (selection?.source !== 'library_random' && place && (place.page === 'library' || place.page === 'charts')) {
+        playbackSource({ place, name: hereNow().list || (place.page === 'charts' ? '榜单' : '曲库'), scroll: scrollY });
+      }
+    }
     return 'started';
   }
 
@@ -92,4 +111,10 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
   } finally {
     if (sending === controller) sending = undefined;
   }
+}
+
+export function cancelRemotePlay() {
+  sending?.abort();
+  sending = undefined;
+  cancelPendingList();
 }

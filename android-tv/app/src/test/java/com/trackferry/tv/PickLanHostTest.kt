@@ -5,6 +5,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PickLanHostTest {
+    @Test fun manualAddressesKeepPortAndProxyPrefix() {
+        assertEquals(18562, serverAddress("demo.local")?.port)
+        assertEquals(443, serverAddress("demo.local:443")?.port)
+        assertEquals(18443, serverAddress("[::1]:18443")?.port)
+        assertEquals(443, serverAddress("https://demo.invalid")?.port)
+        assertEquals("https://demo.invalid:8443/music/api/tv/v1/info",
+            serverAddress("https://demo.invalid:8443/music/")?.newBuilder()?.addPathSegments("api/tv/v1/info")?.build()?.toString())
+        assertEquals(null, serverAddress("http://demo.invalid"))
+        assertEquals(null, serverAddress("https://demo.invalid/?token=demo"))
+        assertEquals(null, serverAddress("https://user@demo.invalid"))
+    }
+
     private fun ip(s: String) = InetAddress.getByName(s)
     private val home = listOf(byteArrayOf(192.toByte(), 168.toByte(), 31, 7) to 24)
 

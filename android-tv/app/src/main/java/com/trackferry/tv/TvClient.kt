@@ -26,7 +26,7 @@ import javax.net.ssl.X509TrustManager
 
 private const val API = "api/tv/v1"
 internal const val MEDIA_ORIGIN = "https://trackferry.invalid/$API/audio"
-internal data class Server(val address: HttpUrl, val name: String, val pin: String)
+internal data class Server(val address: HttpUrl, val name: String, val pin: String, val web: Boolean = false)
 internal data class TvLink(val server: Server, val token: String)
 internal data class PairAttempt(val server: Server, val id: String, val seed: String, val token: String) {
     val code get() = pairCode(server.pin, id, seed, sha256(token))
@@ -116,41 +116,49 @@ private class ServerTrust(private val expected: String?) : X509TrustManager {
     }
 }
 
-private fun client(trust: ServerTrust): OkHttpClient {
+private fun client(trust: ServerTrust?): OkHttpClient {
+    val builder = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .connectTimeout(4, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
+    if (trust == null) return builder.build()
     val tls = SSLContext.getInstance("TLS")
     tls.init(null, arrayOf(trust), random)
-    return OkHttpClient.Builder().sslSocketFactory(tls.socketFactory, trust)
+    return builder.sslSocketFactory(tls.socketFactory, trust)
         .hostnameVerifier { _, _ -> trust.observed != null }
-        .followRedirects(false).followSslRedirects(false)
-        .connectTimeout(4, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
         .build()
 }
+
+private fun Server.transport() = client(if (web) null else ServerTrust(pin))
 
 internal fun serverAddress(raw: String): HttpUrl? {
     val entered = raw.trim()
     if (entered.isEmpty()) return null
     val explicit = "://" in entered
     val url = (if (explicit) entered else "https://$entered").toHttpUrlOrNull() ?: return null
-    if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() || url.encodedPath != "/" || url.query != null || url.fragment != null) return null
-    return if (!explicit && url.port == 443) url.newBuilder().port(18562).build() else url
+    if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null) return null
+    if (!explicit && url.encodedPath != "/") return null
+    val hasPort = entered.substringBefore('/').substringAfterLast(']').contains(':')
+    return if (!explicit && !hasPort) url.newBuilder().port(18562).build() else url
 }
 
 internal object TvClient {
-    fun probe(address: HttpUrl, expected: String? = null): Server {
-        val trust = ServerTrust(expected)
+    fun probe(address: HttpUrl, expected: String? = null, web: Boolean = false): Server {
+        require(address.isHttps)
+        val trust = if (web) null else ServerTrust(expected)
         val probe = client(trust)
         try {
             val info = get(probe, address, "info", null)
-            val pin = trust.observed ?: throw IOException("读不到服务器身份")
-            if (info.optString("id") != pin || info.optInt("protocol") != 1) throw IOException("服务身份或版本不匹配")
-            return Server(address, info.getString("name"), pin)
+            val pin = info.getString("id")
+            if (!pin.matches(Regex("[0-9a-f]{64}")) || info.optInt("protocol") != 1 ||
+                expected != null && pin != expected || !web && trust?.observed != pin ||
+                web != info.optBoolean("web")) throw IOException("服务身份或版本不匹配")
+            return Server(address, info.getString("name"), pin, web)
         } finally { probe.connectionPool.evictAll() }
     }
 
     fun begin(server: Server, name: String): PairAttempt {
         val seed = ByteArray(32).also(random::nextBytes).hex()
         val token = ByteArray(32).also(random::nextBytes).hex()
-        val http = client(ServerTrust(server.pin))
+        val http = server.transport()
         try {
             val body = JSONObject().put("name", name).put("commitment", sha256(seed)).put("token_hash", sha256(token))
             val id = post(http, server.address, "pair", body).getString("id")
@@ -162,13 +170,13 @@ internal object TvClient {
     }
 
     fun awaitApproval(attempt: PairAttempt): Boolean {
-        val http = client(ServerTrust(attempt.server.pin))
+        val http = attempt.server.transport()
         try { return status(http, attempt) == "approved" }
         finally { http.connectionPool.evictAll() }
     }
 
     fun cancel(attempt: PairAttempt) {
-        val http = client(ServerTrust(attempt.server.pin))
+        val http = attempt.server.transport()
         try { post(http, attempt.server.address, "pair/cancel", proof(attempt)) }
         finally { http.connectionPool.evictAll() }
     }
@@ -206,7 +214,7 @@ internal class NasConnection(val link: TvLink) {
     private val art = object : LruCache<String, Bitmap>(18 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
-    private val http = client(ServerTrust(link.server.pin))
+    private val http = link.server.transport()
     private fun get(path: String, vararg query: Pair<String, String>) = TvClient.get(http, link.server.address, path, link.token, query.toList())
     fun shelf(batch: Long): Shelf {
         val result = get("shelf", "batch" to batch.toString())

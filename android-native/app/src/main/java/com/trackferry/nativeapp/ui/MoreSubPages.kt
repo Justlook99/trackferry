@@ -96,6 +96,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import com.trackferry.nativeapp.design.spec
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -147,6 +148,20 @@ import kotlin.math.sin
 
 private val subPageBottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + 38.dp
 
+@Composable
+private fun SourceBadgeIcon(
+    sourceKey: String,
+    size: Dp = 28.dp,
+    cornerRadius: Dp = DesignTokens.Layout.trackCoverRadiusDp,
+    modifier: Modifier = Modifier,
+) {
+    com.trackferry.nativeapp.ui.SourceBadgeIcon(
+        source = sourceKey,
+        size = size,
+        modifier = modifier.clip(RoundedCornerShape(cornerRadius)),
+    )
+}
+
 // ═════════════════════════════════════════════════════════════════════════════
 // 子页通用组件：顶层弹窗包装器 & 正版音源图标
 // ═════════════════════════════════════════════════════════════════════════════
@@ -172,76 +187,6 @@ private fun SubPageGlassDialogSheet(
             onDismiss = onDismiss,
             content = content,
         )
-    }
-}
-
-@Composable
-private fun SourceBadgeIcon(
-    sourceKey: String,
-    size: Dp = 28.dp,
-    cornerRadius: Dp = DesignTokens.Layout.trackCoverRadiusDp,
-    modifier: Modifier = Modifier,
-) {
-    val palette = LocalPalette.current
-    val shape = RoundedCornerShape(cornerRadius)
-    val drawableId = when (sourceKey) {
-        "kuwo" -> R.drawable.src_kuwo
-        "kugou" -> R.drawable.src_kugou
-        "migu" -> R.drawable.src_migu
-        "netease" -> R.drawable.src_netease
-        "xiaomi" -> R.drawable.src_xiaoai
-        "qq" -> R.drawable.src_qq
-        else -> null
-    }
-    if (drawableId != null) {
-        Image(
-            painter = painterResource(drawableId),
-            contentDescription = sourceKey,
-            contentScale = ContentScale.Crop,
-            modifier = modifier
-                .size(size)
-                .clip(shape),
-        )
-    } else {
-        // 曲库图标：柔和青灰渐变底 + 三根竖斜书脊（1:1 复刻 PWA library 图标）
-        Box(
-            modifier = modifier
-                .size(size)
-                .clip(shape)
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(Color(0xFF93B3C0), Color(0xFF6B8A98)),
-                    ),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize(0.56f)) {
-                val w = this.size.width
-                val h = this.size.height
-                val sw = w * 0.16f
-                drawLine(
-                    color = Color.White.copy(alpha = 0.95f),
-                    start = Offset(w * 0.18f, h * 0.14f),
-                    end = Offset(w * 0.18f, h * 0.86f),
-                    strokeWidth = sw,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = Color.White.copy(alpha = 0.95f),
-                    start = Offset(w * 0.46f, h * 0.14f),
-                    end = Offset(w * 0.46f, h * 0.86f),
-                    strokeWidth = sw,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = Color.White.copy(alpha = 0.95f),
-                    start = Offset(w * 0.72f, h * 0.16f),
-                    end = Offset(w * 0.88f, h * 0.85f),
-                    strokeWidth = sw,
-                    cap = StrokeCap.Round,
-                )
-            }
-        }
     }
 }
 
@@ -3844,6 +3789,114 @@ private data class AcquireLayoutOption(
 )
 
 @Composable
+internal fun ListeningAbout(back: () -> Unit) {
+    val palette = LocalPalette.current
+    val app = LocalContext.current.applicationContext as? TrackFerryApp
+    val layout = DesignTokens.Layout
+    var funding by remember { mutableStateOf(FundingCache.current()) }
+    var partners by remember { mutableStateOf(false) }
+    LaunchedEffect(app) { if (app != null) funding = FundingCache.prefetch(app) }
+    BackHandler(enabled = LocalTabActive.current && partners) { partners = false }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        contentPadding = PaddingValues(start = layout.gutterDp, end = layout.gutterDp, top = layout.gutterDp,
+            bottom = layout.dockHeightDp + layout.nowBarHeightDp + layout.sheetHandleWidthDp + navBarBottom()),
+        verticalArrangement = Arrangement.spacedBy(layout.gutterDp),
+    ) {
+        item { GlassBackPill(label = "更多", onClick = back) }
+        item { Text("关于", fontSize = DesignTokens.TypeSize.displayLarge, fontWeight = FontWeight.SemiBold, color = palette.inkBright) }
+        item {
+            LiquidGlassSurface(shape = RoundedCornerShape(layout.nowBarRadiusDp), elevation = layout.hairlineDp * 0,
+                modifier = Modifier.fillMaxWidth().spec("listen.about", layout.nowBarRadiusDp)) {
+                Column(Modifier.padding(layout.gutterDp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(layout.gutterDp)) {
+                        Image(painterResource(R.drawable.fish_mark), "TrackFerry", Modifier.size(layout.listenOptionHeightDp))
+                        Column(Modifier.weight(1f)) {
+                            Image(painterResource(R.drawable.brand_wordmark), "TrackFerry",
+                                Modifier.height(layout.controlSecondaryIconDp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(palette.inkBright))
+                            Text("小爱点歌，曲库优先", color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
+                        }
+                    }
+                    Spacer(Modifier.height(layout.space2xlDp))
+                    if (app != null) VersionUpdatesCard(app, false, "")
+                    SettingThinDivider()
+                    AboutDetails(app?.nativeUpdates?.status?.collectAsState()?.value?.server?.current.orEmpty(), funding) { partners = true }
+                }
+            }
+        }
+    }
+    if (partners) Box(Modifier.fillMaxSize().background(palette.bg)) {
+        PartnersFullScreen(funding, onBack = { partners = false }, backLabel = "关于")
+    }
+}
+
+@Composable
+private fun AboutDetails(serverVersion: String, funding: FundingViewData, openPartners: () -> Unit) {
+    val palette = LocalPalette.current
+    val context = LocalContext.current
+    val layout = DesignTokens.Layout
+    val sizes = DesignTokens.TypeSize
+    val version = serverVersion.removePrefix("v").ifBlank { BuildConfig.VERSION_NAME }
+    val base = "https://github.com/madrays/trackferry/releases/download/v$version"
+    var open by remember { mutableStateOf(false) }
+    val angle by animateFloatAsState(if (open) 180f else 0f, label = "AppsDlChev")
+    Row(Modifier.fillMaxWidth().padding(vertical = layout.dockCapsulePaddingDp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).clickable { open = !open }.padding(vertical = layout.dockCapsulePaddingDp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(layout.trackCoverRadiusDp)) {
+            Text("下载应用", color = palette.ink2, fontSize = sizes.caption, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            TfVectorIcon(TfIcon.ChevronDown, palette.ink3, size = layout.dockBottomMarginDp, modifier = Modifier.rotate(angle))
+        }
+        Row(Modifier.clip(CircleShape).background(palette.ink.copy(alpha = 0.06f))
+            .clickable { openExternalUrl(context, GITHUB_RELEASES_URL) }
+            .padding(horizontal = layout.dockBottomMarginDp, vertical = layout.trackCoverRadiusDp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(layout.dockCapsulePaddingDp)) {
+            Text("v$version", color = palette.inkBright, fontSize = sizes.micro, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text("所有版本 ↗", color = palette.ink2, fontSize = sizes.micro, maxLines = 1)
+        }
+    }
+    AnimatedVisibility(visible = open) {
+        Column(Modifier.fillMaxWidth().padding(top = layout.trackCoverRadiusDp), verticalArrangement = Arrangement.spacedBy(layout.trackCoverRadiusDp)) {
+            data class Download(val title: String, val note: String, val files: List<Pair<String, String>>, val beta: Boolean = false)
+            listOf(
+                Download("安卓手机", "原生版，锁屏后台照样播；公测中，可能有不稳定的地方", listOf("APK" to "trackferry-android-$version.apk"), true),
+                Download("Windows", "原生桌面端，公测中；首次安装若被拦，点「更多信息」→「仍要运行」", listOf("安装包" to "trackferry-windows-$version-x64-setup.exe"), true),
+                Download("电视盒子", "大屏看曲库", listOf("64 位" to "trackferry-tv-$version-android-arm64-v8a.apk", "32 位" to "trackferry-tv-$version-android-armeabi-v7a.apk")),
+                Download("飞牛 NAS", "应用中心直接装", listOf("x86" to "trackferry-$version-fnos-x86.fpk", "ARM" to "trackferry-$version-fnos-arm.fpk")),
+            ).forEach { (title, note, files, beta) ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(layout.dockBottomMarginDp)).background(palette.elevated.copy(alpha = 0.5f))
+                    .padding(horizontal = layout.dockBottomMarginDp, vertical = layout.playerCoverRadiusDp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(layout.spaceSmDp)) {
+                            Text(title, color = palette.inkBright, fontSize = sizes.body, fontWeight = FontWeight.Medium)
+                            if (beta) BetaTag()
+                        }
+                        Text(note, color = palette.ink3, fontSize = sizes.micro, lineHeight = sizes.microLineHeight)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(layout.sheetHandleHeightDp)) {
+                        files.forEach { (label, file) ->
+                            Text("↓ $label", color = palette.ink, fontSize = sizes.micro, fontWeight = FontWeight.Medium,
+                                modifier = Modifier.clip(RoundedCornerShape(layout.playerCoverRadiusDp)).background(palette.elevated2)
+                                    .clickable { openExternalUrl(context, "$base/$file") }
+                                    .padding(horizontal = layout.playerCoverRadiusDp, vertical = layout.sheetHandleHeightDp))
+                        }
+                    }
+                }
+            }
+            Text("安卓和 Windows 原生端还在公测（Beta），不保证稳定，升级前建议先备份服务端数据目录。电视盒子拿不准就装 32 位，老盒子也能跑；文件都在 GitHub Releases。",
+                color = palette.ink3, fontSize = sizes.micro, lineHeight = sizes.captionLineHeight)
+        }
+    }
+    SettingThinDivider()
+    FundingAndCrewSection(funding = funding, onOpenPartners = openPartners)
+    SettingThinDivider()
+    Row(Modifier.fillMaxWidth().clickable { openExternalUrl(context, GITHUB_AUTHOR_URL) }.padding(top = layout.dockCapsulePaddingDp),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Text("Crafted by ", color = palette.ink3, fontSize = sizes.micro)
+        Text("madrays ↗", color = palette.ink2, fontSize = sizes.micro, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
 fun SettingsSubPage(
     performanceTier: PerformanceTier,
     serverConfig: ServerConfig,
@@ -3987,6 +4040,10 @@ fun SettingsSubPage(
 
     // 更多曲库折叠 & 来源顺序
     var showMoreLibraries by remember { mutableStateOf(false) }
+    val libraryPrefs = remember(ctx) { ctx.getSharedPreferences("library-visibility", android.content.Context.MODE_PRIVATE) }
+    val libraryScope = serverConfig.serverId.ifBlank { serverConfig.lanUrl.ifBlank { serverConfig.wanUrl } }.hashCode().toString()
+    val previousLibraries = remember(libraryScope) { libraryPrefs.getStringSet(libraryScope, null)?.toSet() }
+    var libraryReported by remember(libraryScope) { mutableStateOf(false) }
     val activeLibraryKeys = buildList {
         if (feiniuServing) add("feiniu")
         if (navidromeServing) add("navidrome")
@@ -3995,7 +4052,11 @@ fun SettingsSubPage(
         if (folderServing) add("files")
     }
     val customLibOrder = remember { mutableStateListOf("feiniu", "navidrome", "jellyfin", "emby", "files") }
-    val effectiveOrder = customLibOrder.filter { it in activeLibraryKeys }
+    val visibleLibraries = if (libraryReported || previousLibraries == null) activeLibraryKeys.toSet() else previousLibraries
+    val effectiveOrder = customLibOrder.filter { it in visibleLibraries }
+    LaunchedEffect(libraryScope, libraryReported, activeLibraryKeys) {
+        if (libraryReported && canSettings) libraryPrefs.edit().putStringSet(libraryScope, activeLibraryKeys.toSet()).apply()
+    }
 
     // 收藏和歌单（对齐 ListsSettings.tsx）
     var listsHome by remember { mutableStateOf("local") } // "local" | "server"
@@ -4444,7 +4505,7 @@ fun SettingsSubPage(
     }
 
     // 非沙盒模式全量同步真实 NAS 设置状态（严格按后端真实 JSON 结构解析）
-    LaunchedEffect(app, serverConfig.isSandboxMode, serverConfig.lanUrl, serverConfig.wanUrl) {
+    LaunchedEffect(app, serverConfig.isSandboxMode, serverConfig.lanUrl, serverConfig.wanUrl, libraryScope) {
         if (!AdminApiHelper.isLive(app)) return@LaunchedEffect
         AdminApiHelper.requestJson(app, "GET", "/api/status").onSuccess { obj ->
             obj.optJSONObject("build")?.optString("version")?.takeIf { it.isNotBlank() }?.let { serverVersionText = it }
@@ -4553,6 +4614,7 @@ fun SettingsSubPage(
                     }
                 }
                 val orderArr = use.optJSONArray("order")
+                libraryReported = orderArr != null
                 if (orderArr != null && orderArr.length() > 0) {
                     val parsedOrder = buildList {
                         for (i in 0 until orderArr.length()) {
@@ -4866,16 +4928,16 @@ fun SettingsSubPage(
     }
 
     // 至少启用 1 个曲库时才折叠未启用项；全未启用时全部直接展开（对齐 Account.tsx）
-    val foldedLibKeys = if (activeLibraryKeys.isEmpty()) {
+    val foldedLibKeys = if (visibleLibraries.isEmpty()) {
         emptyList()
     } else {
         listOf("feiniu", "navidrome", "jellyfin", "emby", "files").filter { key ->
             when (key) {
-                "feiniu" -> !feiniuServing && !feiniuEditing
-                "navidrome" -> !navidromeServing && !navidromeFormOpen
-                "jellyfin" -> !jellyfinServing && !jellyfinFormOpen
-                "emby" -> !embyServing && !embyFormOpen
-                "files" -> !folderServing
+                "feiniu" -> key !in visibleLibraries && !feiniuEditing
+                "navidrome" -> key !in visibleLibraries && !navidromeFormOpen
+                "jellyfin" -> key !in visibleLibraries && !jellyfinFormOpen
+                "emby" -> key !in visibleLibraries && !embyFormOpen
+                "files" -> key !in visibleLibraries
                 else -> false
             }
         }
@@ -5828,9 +5890,14 @@ fun SettingsSubPage(
         } // end if (canSettings) 曲库
 
         // ═════════════════════════════════════════════════════════════════════
-        // 分组 2：播放（100% 照 Account.tsx + QualityCard.tsx —— 仅有「音质」1 张卡片）
         // ═════════════════════════════════════════════════════════════════════
         item { SettingGroupHeader("播放") }
+        if (currentMe.canChangeMode && app != null) item {
+            LiquidGlassSurface(shape = RoundedCornerShape(DesignTokens.Layout.nowBarRadiusDp),
+                elevation = DesignTokens.Layout.hairlineDp * 0, blurRadius = DesignTokens.Layout.hairlineDp * 0) {
+                ModeRow(listening = false) { app.openExperience() }
+            }
+        }
 
         item {
             val convertingSpeakers = qualitySpeakers.count { it.third }
@@ -8746,6 +8813,7 @@ fun SettingsSubPage(
         if (canSettings && currentMe.isAdmin && app != null && !serverConfig.isSandboxMode) {
             item {
                 var managingFamily by remember { mutableStateOf(false) }
+                val actions = LocalTrackFerryActions.current
                 SettingActionCard(
                     title = "家庭成员",
                     says = "给家人开账号，分配歌单和闹钟音箱，管理登录设备。",
@@ -8757,7 +8825,11 @@ fun SettingsSubPage(
                         )
                     },
                     actions = { SubActionPill("管理家庭成员", accent = true) { managingFamily = true } },
-                    footer = null,
+                    footer = if (currentMe.canChangeMode && actions != null) ({
+                        SubActionPill("成员播放权限", modifier = Modifier.fillMaxWidth()) {
+                            actions.openPlayerPanel(SheetRoute.PlaybackMembers)
+                        }
+                    }) else null,
                 )
                 if (managingFamily) FamilyManager(app) { managingFamily = false }
             }
@@ -9006,149 +9078,7 @@ fun SettingsSubPage(
                     }
                     SettingThinDivider()
 
-                    // 1. 下载应用（1:1 对齐 AppsDownload.tsx）
-                    val extContext = androidx.compose.ui.platform.LocalContext.current
-                    var appsDlOpen by remember { mutableStateOf(false) }
-                    val appsDlAngle by animateFloatAsState(
-                        targetValue = if (appsDlOpen) 180f else 0f,
-                        label = "AppsDlChev",
-                    )
-                    val ver = serverVersionText.removePrefix("v").ifBlank { BuildConfig.VERSION_NAME }
-                    val dlBase = "https://github.com/madrays/trackferry/releases/download/v$ver"
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = DesignTokens.Layout.dockCapsulePaddingDp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { appsDlOpen = !appsDlOpen }
-                                .padding(vertical = DesignTokens.Layout.dockCapsulePaddingDp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
-                        ) {
-                            Text(
-                                text = "下载应用",
-                                color = palette.ink2,
-                                fontSize = DesignTokens.TypeSize.caption,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                            )
-                            TfVectorIcon(
-                                icon = TfIcon.ChevronDown,
-                                tint = palette.ink3,
-                                size = DesignTokens.Layout.dockBottomMarginDp,
-                                modifier = Modifier.rotate(appsDlAngle),
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(palette.ink.copy(alpha = 0.06f))
-                                .clickable { openExternalUrl(extContext, GITHUB_RELEASES_URL) }
-                                .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.trackCoverRadiusDp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp),
-                        ) {
-                            Text("v$ver", color = palette.inkBright, fontSize = DesignTokens.TypeSize.micro, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            Text("所有版本 ↗", color = palette.ink2, fontSize = DesignTokens.TypeSize.micro, maxLines = 1)
-                        }
-                    }
-                    AnimatedVisibility(visible = appsDlOpen) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = DesignTokens.Layout.trackCoverRadiusDp),
-                            verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
-                        ) {
-                            // beta：原生客户端还在公测，名字后面标 BETA
-                            data class AppDl(val title: String, val note: String, val files: List<Pair<String, String>>, val beta: Boolean = false)
-                            listOf(
-                                AppDl("安卓手机", "原生版，锁屏后台照样播；公测中，可能有不稳定的地方", listOf("APK" to "trackferry-android-$ver.apk"), beta = true),
-                                AppDl("Windows", "原生桌面端，公测中；首次安装若被拦，点「更多信息」→「仍要运行」", listOf("安装包" to "trackferry-windows-$ver-x64-setup.exe"), beta = true),
-                                AppDl(
-                                    "电视盒子",
-                                    "大屏看曲库",
-                                    listOf(
-                                        "64 位" to "trackferry-tv-$ver-android-arm64-v8a.apk",
-                                        "32 位" to "trackferry-tv-$ver-android-armeabi-v7a.apk",
-                                    ),
-                                ),
-                                AppDl(
-                                    "飞牛 NAS",
-                                    "应用中心直接装",
-                                    listOf(
-                                        "x86" to "trackferry-$ver-fnos-x86.fpk",
-                                        "ARM" to "trackferry-$ver-fnos-arm.fpk",
-                                    ),
-                                ),
-                            ).forEach { (appTitle, appNote, files, beta) ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                                        .background(palette.elevated.copy(alpha = 0.5f))
-                                        .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.playerCoverRadiusDp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp)) {
-                                            Text(appTitle, color = palette.inkBright, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.Medium)
-                                            if (beta) BetaTag()
-                                        }
-                                        Text(appNote, color = palette.ink3, fontSize = DesignTokens.TypeSize.micro, lineHeight = DesignTokens.TypeSize.microLineHeight)
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp)) {
-                                        files.forEach { (label, file) ->
-                                            Text(
-                                                text = "↓ $label",
-                                                color = palette.ink,
-                                                fontSize = DesignTokens.TypeSize.micro,
-                                                fontWeight = FontWeight.Medium,
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
-                                                    .background(palette.elevated2)
-                                                    .clickable { openExternalUrl(extContext, "$dlBase/$file") }
-                                                    .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp, vertical = DesignTokens.Layout.sheetHandleHeightDp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            Text(
-                                text = "安卓和 Windows 原生端还在公测（Beta），不保证稳定，升级前建议先备份服务端数据目录。电视盒子拿不准就装 32 位，老盒子也能跑；文件都在 GitHub Releases。",
-                                color = palette.ink3,
-                                fontSize = DesignTokens.TypeSize.micro,
-                                lineHeight = DesignTokens.TypeSize.captionLineHeight,
-                            )
-                        }
-                    }
-
-                    SettingThinDivider()
-
-                    // 2. 下一程 · 原生客户端赞赏进度、同路人、加群聊聊（1:1 对齐 Funding.tsx + Account.tsx Crew）
-                    FundingAndCrewSection(
-                        funding = fundingData,
-                        onOpenPartners = { showPartnersPage = true },
-                    )
-
-                    SettingThinDivider()
-
-                    // 4. 底部签名（1:1 对齐 Signature.tsx）
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { openExternalUrl(extContext, GITHUB_AUTHOR_URL) }
-                            .padding(top = DesignTokens.Layout.dockCapsulePaddingDp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Crafted by ", color = palette.ink3, fontSize = DesignTokens.TypeSize.micro)
-                        Text("madrays ↗", color = palette.ink2, fontSize = DesignTokens.TypeSize.micro, fontWeight = FontWeight.Medium)
-                    }
+                    AboutDetails(serverVersionText, fundingData) { showPartnersPage = true }
                 }
             }
         }
@@ -10975,6 +10905,7 @@ internal fun SubActionPill(
     label: String,
     accent: Boolean = false,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -10987,13 +10918,13 @@ internal fun SubActionPill(
                 if (accent) Modifier
                 else Modifier.border(DesignTokens.Glass.borderWidth, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.chipRadiusDp)),
             )
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.playerCoverRadiusDp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (accent) palette.inkOnStone else palette.ink,
+            color = if (!enabled) palette.ink3 else if (accent) palette.inkOnStone else palette.ink,
             fontSize = DesignTokens.TypeSize.body,
             fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,

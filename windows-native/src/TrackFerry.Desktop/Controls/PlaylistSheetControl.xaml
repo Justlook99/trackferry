@@ -16,10 +16,7 @@
             MaxHeight="600"
             HorizontalAlignment="Center"
             VerticalAlignment="Center"
-            CornerRadius="14"
-            Background="{ThemeResource TfSheetSolidBrush}"
-            BorderBrush="{ThemeResource TfLineBrush}"
-            BorderThickness="1"
+            Style="{StaticResource TfSheetSurface}"
             Padding="24,20,24,22">
             <Grid RowSpacing="14">
                 <Grid.RowDefinitions>
@@ -63,7 +60,9 @@
                         Foreground="{ThemeResource TfInk3Brush}"
                         TextWrapping="Wrap"
                         Visibility="Collapsed" />
-                    <StackPanel x:Name="SourceFilterBar" Orientation="Horizontal" Spacing="6" />
+                    <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="SourceFilterBar" Orientation="Horizontal" Spacing="6" />
+                    </ScrollViewer>
                 </StackPanel>
 
                 <!-- 视图 A：歌单选择列表（首项为「新建歌单 · 建好就把这首放进去」） -->
@@ -84,11 +83,11 @@
 
                     <StackPanel Spacing="8">
                         <TextBlock Text="保存到" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
-                        <StackPanel x:Name="NewListDestBar" Orientation="Horizontal" Spacing="6" />
+                        <Grid x:Name="NewListDestBar" ColumnSpacing="6" RowSpacing="6" />
                         <TextBlock x:Name="NewListDestHint" Text="存在这台设备上，曲库的歌、在线的歌都能放；榜单存成歌单也用它。" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                     </StackPanel>
 
-                    <TextBlock x:Name="NewListErrorText" Text="" FontSize="12" Foreground="{ThemeResource TfBadBrush}" Visibility="Collapsed" />
+                    <TextBlock x:Name="NewListErrorText" Text="" FontSize="12" Foreground="{ThemeResource TfBadBrush}" Visibility="Collapsed" TextWrapping="Wrap" />
 
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="0,6,0,0">
                         <Button Content="取消" Click="OnCancelNewListClick" CornerRadius="11" Padding="16,7" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" FontSize="12.5" />

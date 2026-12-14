@@ -33,11 +33,14 @@ public sealed record ClientCanInfo(
 /// <summary>
 /// GET /api/client/v1/me 完整响应。
 /// </summary>
-public sealed record ClientMeInfo(ClientUserInfo User, ClientCanInfo Can)
+public sealed record ClientMeInfo(ClientUserInfo User, ClientCanInfo Can, string ExperienceMode = "legacy",
+    bool CanChangeMode = false, string ServerId = "")
 {
+    public bool IsLocalPlayer => ExperienceMode == "local_player";
+    public bool CanUseHomeControl => ExperienceMode is "home_control" or "legacy";
     public static ClientMeInfo Unconfirmed { get; } = new(
         new ClientUserInfo(0, "", "身份待确认", "unknown"),
-        new ClientCanInfo(false, false, Array.Empty<string>(), "none"));
+        new ClientCanInfo(false, false, Array.Empty<string>(), "none"), "unconfirmed");
     public static ClientMeInfo DefaultAdmin { get; } = new(
         new ClientUserInfo(1, "admin", "管理员", "admin"),
         new ClientCanInfo(true, true, Array.Empty<string>(), "all"));

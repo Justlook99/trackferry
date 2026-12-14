@@ -4,7 +4,6 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using TrackFerry.Desktop.Services;
-using Windows.System;
 using global::Windows.UI;
 
 namespace TrackFerry.Desktop.Pages;
@@ -389,7 +388,7 @@ public sealed partial class PartnersPage : Page
                 CornerRadius = new CornerRadius(18),
                 Background = new SolidColorBrush(p.Elevated),
                 BorderBrush = new SolidColorBrush(isFirst ? p.Stone : p.Line),
-                BorderThickness = new Thickness(isFirst ? 1.5 : 1),
+                BorderThickness = new Thickness(1),
                 Padding = new Thickness(18, isFirst ? 22 : 18, 18, 18),
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Child = stack
@@ -501,8 +500,6 @@ public sealed partial class PartnersPage : Page
         BoardingPassOverlay.Visibility = Visibility.Visible;
     }
 
-    private void OnBackClick(object sender, RoutedEventArgs e) => _services.MainWindow?.NavigateToSection("more");
-    private async void OnOpenClaimClick(object sender, RoutedEventArgs e) => await Launcher.LaunchUriAsync(new Uri("https://tfapi.iuio.de/claim"));
     private void OnSearchPartnerChanged(object sender, TextChangedEventArgs e) { _wallPage = 1; RenderWall(); }
     private void OnSortAmountClick(object sender, RoutedEventArgs e) { _sortByAmount = true; _wallPage = 1; RenderWall(); }
     private void OnSortBoardedClick(object sender, RoutedEventArgs e) { _sortByAmount = false; _wallPage = 1; RenderWall(); }

@@ -22,6 +22,10 @@ import { useServersSaid } from '../servers-said';
 import { activeTV, useTVOutputs } from '../tv';
 import { useBackdrop } from '../stage/Stage';
 import { tookNote } from '../took';
+import { localPlayer, playerScope } from '../experience';
+import { HistoryButton, Recent } from '../local-player/PlayerTools';
+import { playbackSource } from '../here';
+import type { Source } from '../local-player/storage';
 
 type Nav = (p: Place, from?: Element | null) => void;
 /** A song that can be sent, wherever it is from. */
@@ -32,7 +36,7 @@ const listed = (s: Song): HereListed => s.track
   ? { id: s.track.id, title: s.track.title, artist: s.track.artist, album: s.track.album, cover: s.track.cover, duration_ms: s.track.duration_ms ?? 0 }
   : { id: 0, online: s.key, title: s.title, artist: s.artist, album: s.online?.album, cover: s.online?.cover, duration_ms: s.online?.duration_ms ?? 0, source: s.online?.source, origin: s.online?.origin };
 
-const WORDS = 'trackferry.search.words', SENT = 'trackferry.search.sent';
+const SENT = 'trackferry.search.sent';
 const read = <T,>(k: string): T[] => { try { const v = JSON.parse(localStorage.getItem(k) ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* for this visit only */ } };
 /** Rows of the library shown before the rest is asked for. */
@@ -41,6 +45,19 @@ let keptQ = '', keptAsked = '', keptSide: 'here' | 'online' = 'here';
 type Kind = 'all' | 'song' | 'artist' | 'album';
 let keptKind: Kind = 'all';
 const KINDS: [Kind, string][] = [['all', '全部'], ['song', '歌曲'], ['artist', '歌手'], ['album', '专辑']];
+let scope = '';
+export function resetSearch(next: string) {
+  if (scope === next) return;
+  scope = next;
+  keptQ = keptAsked = '';
+  keptSide = 'here';
+  keptKind = 'all';
+}
+export function restoreSearch(source: Source) {
+  keptQ = keptAsked = source.query ?? '';
+  keptSide = source.side === 'online' ? 'online' : 'here';
+  keptKind = KINDS.find(([key]) => key === source.kind)?.[0] ?? 'all';
+}
 
 /** What the search page opens with: looked up online already. */
 export function lookFor(w: string) { keptQ = keptAsked = w; keptSide = 'online'; }
@@ -72,6 +89,8 @@ function dots() { return <svg viewBox="0 0 20 20" width="20" height="20" fill="c
 
 /** Find a song, and a tap has it on the speaker. */
 export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
+  const listen = localPlayer();
+  const WORDS = listen ? `trackferry.search.words.${playerScope()}` : 'trackferry.search.words';
   const said = useServersSaid();
   useBackdrop();
   const [target, setTarget] = useTarget(devices);
@@ -91,7 +110,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
   const [side, setSide_] = useState(keptSide);
   const setSide = (v: 'here' | 'online') => { keptSide = v; setSide_(v); };
   const [words, setWords] = useState(() => read<string>(WORDS));
-  const [sent, setSent] = useState(() => read<Song>(SENT));
+  const [sent, setSent] = useState(() => listen ? [] : read<Song>(SENT));
   const [artists, setArtists] = useState<Artist[]>([]);
   const [busy, setBusy] = useState('');
   const [more, setMore] = useState<Song | null>(null);
@@ -126,8 +145,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
 
   const remember = (s: Song) => {
     const next = [s, ...sent.filter((x) => x.key !== s.key)].slice(0, 12);
-    setSent(next);
-    write(SENT, next);
+    if (!listen) { setSent(next); write(SENT, next); }
     if (key) { const w = [key, ...words.filter((x) => x !== key)].slice(0, 12); setWords(w); write(WORDS, w); }
   };
   /** A song alone, or (row) the row it is in, from it: what a tap on a result plays. */
@@ -157,6 +175,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
       if (result === 'queued') say({ tone: 'ok', text: `《${s.title}》已排到${how === 'next' ? '下一首' : '队尾'}` });
       else if (result === 'started' && output) say({ tone: 'ok', text: tv ? `${output} 已确认播放` : `已送往${output}${tookNote()}` });
       if (result) remember(s);
+      if (listen && result === 'started') playbackSource({ place: { page: 'search' }, name: '搜索结果', query: key, kind, side, scroll: scrollY });
     } catch (e) {
       const x = e as ApiError;
       if (x.code === 'gone' || x.code === 'no_track') look(`${s.title} ${s.artist}`.trim());
@@ -264,7 +283,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
   return (
     <div className="search">
       <div className="search-top">
-        <header><h1>搜索</h1><SpeakerChip devices={devices} value={target} onChange={setTarget} title="播放到" showTitle televisions /></header>
+        <header><h1>搜索</h1>{listen ? <HistoryButton search /> : <SpeakerChip devices={devices} value={target} onChange={setTarget} title="播放到" showTitle televisions />}</header>
         <form role="search" className="search-box glass" onSubmit={(e) => { e.preventDefault(); ask(); if (fresh && !tracks.length) setSide('online'); input.current?.blur(); }}>
           <svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M13 13l5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
           <input ref={input} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="歌名、歌手、专辑" enterKeyHint="search" autoComplete="off" autoCorrect="off" aria-label="搜索曲库和在线音源" maxLength={100} />
@@ -275,6 +294,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
 
       {!key && (
         <>
+          {listen && <Recent preview close={() => {}} navigate={navigate} />}
           {words.length > 0 && <section><header className="search-head"><h2>最近搜过</h2><button type="button" className="shelf-more" onClick={() => { setWords([]); write(WORDS, []); }}>清空</button></header><div className="word-chips">{words.map((w) => <button key={w} type="button" onClick={() => look(w)}>{w}</button>)}</div></section>}
           {sent.length > 0 && <section><header className="search-head"><h2>最近送过</h2><button type="button" className="shelf-more" onClick={() => { setSent([]); write(SENT, []); }}>清空</button></header><ol className="hits">{sent.map((x) => row(x))}</ol></section>}
           {artists.length > 0 && <section><header className="search-head"><h2>歌手</h2></header><div className="singers">{artists.slice(0, 12).map((a) => <button key={a.name} type="button" onClick={() => look(a.name)}><Cover cover={a.cover} title={a.name} /><b>{a.name}</b></button>)}</div></section>}
@@ -312,7 +332,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
             {here && fresh && near && <p className="search-near muted">曲库里没有“{key}”，下面是差一个字的，看看是不是要找的</p>}
             {loading ? <p className="center"><span className="spinner" /></p> : rows.length ? <ol className={`hits ${here && !fresh ? 'stale' : ''}`}>{rows.map((x) => row(x, undefined, songs))}</ol>
               : here ? fresh && <div className="search-none"><p className="muted">曲库里没有“{key}”</p><button type="button" className="btn ask-online" onClick={() => { setSide('online'); if (!online.res && !online.busy) ask(); }}>在线找</button></div>
-              : online.res && <p className="muted">在线音源也没有找到。</p>}
+              : online.res && <p className="muted">{listen ? '换个歌名或歌手试试' : '在线音源也没有找到。'}</p>}
             {kind === 'song' && !here && online.res?.more && loadMore(online.paging, () => void online.more())}
           </section>}
           {!here && !online.busy && online.down.length > 0 && <p className="muted">{online.down.map((s) => stopLabel[s.source as OnlineSong['source']]).join('、')}这次没有回应。<button type="button" className="btn btn-quiet btn-small" onClick={() => ask()}>再搜一次</button></p>}
@@ -344,7 +364,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
           <div className="picks plain">
             {more.track && <button type="button" onClick={() => { play(more, 'last'); setMore(null); }}><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M4 6h16M4 11h16M4 16h6M17 14v7M13.5 17.5h7" /></svg></i><span><b>放到队尾</b></span></button>}
             {(more.track || more.online && !more.online.restricted && !more.online.dead) && <button type="button" onClick={() => { setAdding(more); setMore(null); }}><i><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2 4.5h13M2 10h9M2 15.5h7M15.5 10.5v8M11.5 14.5h8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg></i><span><b>加入歌单</b></span></button>}
-            {more.online && !more.online.restricted && !more.online.dead && <button type="button" onClick={() => void downloadToLibrary(more)}><i>{downloadIcon}</i><span><b>转存到曲库</b><small>经{said}转存进曲库</small></span></button>}
+            {!listen && more.online && !more.online.restricted && !more.online.dead && <button type="button" onClick={() => void downloadToLibrary(more)}><i>{downloadIcon}</i><span><b>转存到曲库</b><small>经{said}转存进曲库</small></span></button>}
             {more.track?.album_id && <button type="button" onClick={() => { setMore(null); navigate({ page: 'library', kind: 'album', id: more.track!.album_id! }); }}><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="2.4" /></svg></i><span><b>看专辑</b><small>{more.track.album}</small></span></button>}
             {people(more.artist).map((a) => <button key={a} type="button" onClick={() => { const s = more; setMore(null); if (s.track) navigate({ page: 'library', kind: 'artist', id: a }); else look(a); }}><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4.5 20c1-4.4 4-6 7.5-6s6.5 1.6 7.5 6" /></svg></i><span><b>{more.track ? '看歌手' : '搜这位歌手'}</b><small>{a}</small></span></button>)}
           </div>

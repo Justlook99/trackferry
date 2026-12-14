@@ -29,6 +29,8 @@ public sealed partial class ConnectionPage : Page
     {
         base.OnNavigatedTo(e);
         _asGate = e.Parameter as string == "gate";
+        if (_asGate) ShowModeIntent();
+        ConnectionScroll.Margin = _asGate ? new Thickness(0) : new Thickness(0, 0, 0, (_services.MainWindow?.PlayerBarInset ?? 88) + 12);
         if (!_asGate)
         {
             TitleText.Text = "连接服务器";
@@ -49,6 +51,19 @@ public sealed partial class ConnectionPage : Page
 
         if (!string.IsNullOrWhiteSpace(LanUrlBox.Text)) _ = ProbeAsync(LanUrlBox.Text.Trim());
         await ScanServersAsync();
+    }
+
+    internal void ShowModeIntent()
+    {
+        ExperienceIntent.Visibility = Visibility.Visible;
+        ExperienceIntent.Content = _services.MainWindow?.OpenExperienceAfterLogin == true ? "登录后选择使用模式 · 取消" : "使用模式";
+    }
+
+    private void OnModeIntent(object sender, RoutedEventArgs args)
+    {
+        if (_services.MainWindow is not { } window) return;
+        window.OpenExperienceAfterLogin = !window.OpenExperienceAfterLogin;
+        ShowModeIntent();
     }
 
     private async Task ScanServersAsync()

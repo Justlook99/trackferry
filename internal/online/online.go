@@ -549,6 +549,11 @@ func (s *Service) Find(ctx context.Context, readings []Reading, request string) 
 			tell(outs[r.i])
 		}
 	}
+	if found != nil {
+		selected := []Candidate{found.Candidate}
+		s.offer(selected)
+		found.Candidate = selected[0]
+	}
 	return found, outs
 }
 
@@ -1363,6 +1368,11 @@ func (s *Service) Search(ctx context.Context, q string) ([]Candidate, []Outcome)
 			break
 		}
 	}
+	s.offer(out)
+	return out, outs
+}
+
+func (s *Service) offer(out []Candidate) {
 	s.offMu.Lock()
 	defer s.offMu.Unlock()
 	if s.offered == nil {
@@ -1387,7 +1397,6 @@ func (s *Service) Search(ctx context.Context, q string) ([]Candidate, []Outcome)
 		}
 		go s.Remember(keep)
 	}
-	return out, outs
 }
 
 func savedOf(c Candidate) Saved {

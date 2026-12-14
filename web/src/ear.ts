@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { Device } from './api';
+import { localPlayer, remoteEnabled } from './experience';
 
 /** The phone or computer that shows this page, among the speakers. */
 export const HERE = 'here';
@@ -16,6 +17,7 @@ function choose(id: string) {
 
 /** Keep playback and the current device view in sync. */
 export function lookAt(id: string) {
+  if (!remoteEnabled()) return;
   if (id !== aimed) aim(id);
   if (id !== chosen) choose(id);
 }
@@ -26,7 +28,7 @@ export const connected = (devices: Device[]) => devices.filter((d) => d.in_accou
 /** The pick of 流转's list: an output, or '' for all of them. */
 export const useChosen = () => useSyncExternalStore(subscribe, () => chosen);
 /** The output picked to play on and to show. Hooks that resolve it live in outputs.ts. */
-export const usePick = () => useSyncExternalStore(subscribe, () => aimed);
+export const usePick = () => useSyncExternalStore(subscribe, () => localPlayer() ? HERE : aimed);
 export { choose };
 
 function subscribe(f: () => void) { subs.add(f); return () => { subs.delete(f); }; }

@@ -14,6 +14,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -67,12 +70,16 @@ class MainActivity : ComponentActivity() {
         if (!TfCoreBridge.hasCompatiblePolicyContract && !TfCoreBridge.isJvmTest) {
             setContent {
                 TrackFerryTheme(preset = app.resolveThemePreset(isSystemInDarkTheme())) {
-                    androidx.compose.material3.Text("TrackFerry 核心组件无法加载，请重新安装完整安装包。")
+                    androidx.compose.material3.Text(
+                        text = "TrackFerry 核心组件无法加载，请重新安装完整安装包。",
+                        modifier = Modifier.systemBarsPadding().padding(DesignTokens.Layout.gutterDp),
+                    )
                 }
             }
             return
         }
         if (intent.action == NativeUpdates.OPEN_ACTION) app.nativeUpdates.open()
+        if (intent.action == "com.trackferry.nativeapp.OPEN_EXPERIENCE") app.openExperience()
         requestNotificationPermissionOnceIfNeeded()
         lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
@@ -105,15 +112,17 @@ class MainActivity : ComponentActivity() {
             }
 
             val config by app.serverConfig.collectAsState()
+            val identity by app.currentMe.collectAsState()
             val forceUpdate by app.nativeUpdates.required.collectAsState()
             val updateSheetRequest by app.nativeUpdates.sheetRequest.collectAsState()
             if (forceUpdate && config.deviceToken.isNotBlank()) {
                 TrackFerryTheme(preset = app.resolveThemePreset(isSystemInDarkTheme())) { RequiredUpdatePage(app) }
+            } else if (!config.isSandboxMode && config.deviceToken.isNotBlank() && identity.userId == 0L) {
+                TrackFerryTheme(preset = app.resolveThemePreset(isSystemInDarkTheme())) { com.trackferry.nativeapp.ui.IdentityGate(app) }
             } else if (config.isSandboxMode || config.deviceToken.isNotBlank()) {
-                TrackFerryRoot(
-                    app = app,
-                    isForeground = isForegroundState.value,
-                )
+                androidx.compose.runtime.key(identity.serverId, identity.userId, identity.experienceMode, config.deviceToken) {
+                    TrackFerryRoot(app = app, isForeground = isForegroundState.value)
+                }
             } else {
                 // 没登录时不进主界面，也不拿虚构数据顶替
                 TrackFerryTheme(preset = app.resolveThemePreset(isSystemInDarkTheme())) {
@@ -131,6 +140,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == NativeUpdates.OPEN_ACTION) (application as TrackFerryApp).nativeUpdates.open()
+        if (intent.action == "com.trackferry.nativeapp.OPEN_EXPERIENCE") (application as TrackFerryApp).openExperience()
     }
 
     /** Android 13+ 首次启动礼貌申请通知权限，确保后台播放通知栏与锁屏播控控件正常显示。 */

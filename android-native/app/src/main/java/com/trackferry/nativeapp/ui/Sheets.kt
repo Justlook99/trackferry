@@ -115,6 +115,13 @@ import java.util.Locale
  * 栈顶决定当前唯一渲染的 `GlassBottomSheet`，栈深度 > 1 时自动展示左上角返回按钮。
  */
 sealed interface SheetRoute {
+    data object Experience : SheetRoute
+    data object PlaybackMembers : SheetRoute
+    data object PlayerSettings : SheetRoute
+    data object Sound : SheetRoute
+    data object Sleep : SheetRoute
+    data object Account : SheetRoute
+    data object Downloads : SheetRoute
     data object Queue : SheetRoute
     data object Eq : SheetRoute
     data class Quality(val track: Track? = null) : SheetRoute
@@ -199,7 +206,7 @@ internal fun formatHistoryMoment(playedAtMs: Long): String {
  * - 选中态：圆角 24dp 柔亮悬浮胶囊底 + 极淡描边 + 文字保持主色 + 右侧 `stone` 色对勾。
  */
 @Composable
-private fun SheetOptionRow(
+internal fun SheetOptionRow(
     selected: Boolean = false,
     showCheckWhenSelected: Boolean = true,
     onClick: (() -> Unit)? = null,
@@ -700,7 +707,7 @@ internal fun TrackMenuSheetContent(
 
     Column(modifier = Modifier.fillMaxWidth()) {
         // 输出选择行：点击压入二级 Output 弹窗
-        SheetOptionRow(
+        if (!LocalListening.current) SheetOptionRow(
             selected = false,
             onClick = onOpenOutputSheet,
         ) {
@@ -813,7 +820,7 @@ internal fun TrackMenuSheetContent(
                     onClick = { onOpenVersions() },
                 )
             }
-            if (isOnlineTrack) {
+            if (isOnlineTrack && !LocalListening.current) {
                 TrackMenuActionRow(
                     icon = TfIcon.Download,
                     label = acquireNote ?: "转存到曲库",
@@ -884,6 +891,11 @@ internal fun TrackMenuSheetContent(
                         onSearchTrack(track)
                     },
                 )
+            }
+            if (LocalListening.current && app != null && track.id.toLongOrNull() != null) {
+                val downloaded = app.repository.library.collectAsState().value.downloadedTrackIds.contains(track.id)
+                TrackMenuActionRow(icon = TfIcon.Download, label = if (downloaded) "移除下载" else "下载",
+                    onClick = { app.repository.toggleDownload(track.id); onDismiss() })
             }
             if (fromPlaylistName != null && onRemoveFromPlaylist != null) {
                 TrackMenuActionRow(
@@ -4224,7 +4236,7 @@ internal fun AddToPlaylistSheetContent(
         loading = true
         errorMsg = null
         var remoteOk = false
-        if (isOnlineTrack) {
+        if (isOnlineTrack && !app.currentMe.value.isLocalPlayer) {
             AdminApiHelper.requestJson(app, "GET", "/api/acquire").onSuccess { acq ->
                 val ready = acq.optJSONObject("status")?.optBoolean("ready", false) ?: false
                 val autoPl = acq.optJSONObject("settings")?.optBoolean("auto_playlist", false) ?: false
@@ -4311,6 +4323,20 @@ internal fun AddToPlaylistSheetContent(
             val body = JSONObject().apply {
                 put("ids", JSONArray(ids))
                 put("song", songObj)
+            }
+            if (app.currentMe.value.isLocalPlayer) {
+                val results = ids.map { id ->
+                    val encoded = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+                    AdminApiHelper.requestJson(app, "POST", "/api/library/playlists/$encoded/tracks", songObj)
+                }
+                val failed = results.count { it.isFailure }
+                val changed = results.count { it.getOrNull()?.optBoolean("changed") == true }
+                val queued = results.count { it.getOrNull()?.optBoolean("queued") == true }
+                busy = false
+                if (failed > 0) errorMsg = "已加入 $changed 张，排队 $queued 张，失败 $failed 张"
+                else onCompleted?.invoke(if (changed + queued == 0) "「$name」里已经有这首歌" else "已加入 $changed 张，排队 $queued 张")
+                    ?: onPickPlaylist(ids.first())
+                return@launch
             }
             AdminApiHelper.requestJson(app, "POST", "/api/lists/playlist-writes", body)
                 .onSuccess { root ->

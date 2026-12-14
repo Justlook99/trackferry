@@ -10,6 +10,7 @@ using TrackFerry.Desktop.Design;
 using TrackFerry.Desktop.Services;
 using TrackFerry.Desktop.ViewModels;
 using Windows.Graphics.Imaging;
+using Windows.System;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
 using WinRT.Interop;
@@ -32,12 +33,30 @@ public sealed partial class SettingsPage : Page
     private CancellationTokenSource? _logStreamCts;
     private CancellationTokenSource? _updatePollCts;
     private bool _isInitializing = true;
+    private bool _moreLibrariesOpen;
 
     public SettingsPage()
     {
         InitializeComponent();
+        ArrangeLibraries(_services.LastLibraryKinds);
         LoadBrandIcons();
         BindInitialState();
+        if (_services.IsLocalPlayer)
+        {
+            NavDeviceBtn.Text = "我的账号";
+            PasswordTitle.Text = "修改密码";
+            QualitySummarySays.Text = "播放音质和本机声卡";
+            VersionSummaryText.Text = "渡歌入耳";
+            CastFormatCombo.Visibility = OnlineQualityCombo.Visibility = FfmpegWarnText.Visibility = Visibility.Collapsed;
+            if (SecDevice.Children.FirstOrDefault() is TextBlock label) label.Text = "我的账号";
+            var keep = false;
+            foreach (var child in SecDevice.Children.Skip(1))
+            {
+                if (child == DeviceNameSection) keep = true;
+                if (!keep && child != PasswordSection) child.Visibility = Visibility.Collapsed;
+                if (child == LocalCacheSection) keep = false;
+            }
+        }
         Loaded += async (_, _) =>
         {
             _services.ThemeManager.ThemeChanged -= OnExternalThemeChanged;
@@ -188,15 +207,28 @@ public sealed partial class SettingsPage : Page
 
     private Border? _multiUserAccountCard;
 
+    internal void RefreshModeChoice()
+    {
+        ModeSection.Visibility = _services.CurrentMe.CanChangeMode ? Visibility.Visible : Visibility.Collapsed;
+        if (ModeSection.Visibility != Visibility.Visible) return;
+        var mode = AccountAction("使用模式", _services.IsLocalPlayer ? "纯听模式" : "全功能模式", _services.ThemeManager.CurrentPalette);
+        mode.MinHeight = 42;
+        mode.Padding = new Thickness(12, 6, 12, 6);
+        mode.Click += async (_, _) => { if (_services.MainWindow is { } window) await window.OpenExperienceDialogAsync(); };
+        ModeSection.Child = mode;
+    }
+
     private async Task RefreshMultiUserCardAsync()
     {
         var palette = _services.ThemeManager.CurrentPalette;
         var user = _services.CurrentMe.User;
+        var client = _services.ApiClient;
         var canManageFamily = _services.CanSettings && user.IsAdmin && !_services.IsSandboxMode;
         var devicesTask = _services.ApiClient.GetMyDevicesAsync();
         var usersTask = canManageFamily ? _services.ApiClient.GetUsersAsync() : null;
         var devices = await devicesTask;
         var users = usersTask is null ? Array.Empty<UserAccountSummary>() : await usersTask;
+        if (!ReferenceEquals(client, _services.ApiClient) || !IsLoaded) return;
 
         var root = new StackPanel();
 
@@ -265,6 +297,8 @@ public sealed partial class SettingsPage : Page
         manageDevices.Click += async (_, _) => await ShowAccountDevicesAsync();
         rows.Children.Add(AccountDivider(palette));
         rows.Children.Add(manageDevices);
+        if (_services.IsLocalPlayer)
+            DeviceNameBox.Text = devices.FirstOrDefault(entry => entry.Current)?.Name ?? "";
 
         if (canManageFamily)
         {
@@ -273,6 +307,18 @@ public sealed partial class SettingsPage : Page
                 await _services.ApiClient.GetUsersAsync());
             rows.Children.Add(AccountDivider(palette));
             rows.Children.Add(manageFamily);
+            if (_services.CurrentMe.CanChangeMode)
+            {
+                var permissions = AccountAction(Controls.IconKind.Settings, "成员播放权限", "为每位成员选择可用的播放模式", "", palette);
+                permissions.Click += async (_, _) =>
+                {
+                    if (_services.MainWindow is not { } window) return;
+                    await window.OpenExperienceDialogAsync(members: true);
+                    if (IsLoaded) await RefreshMultiUserCardAsync();
+                };
+                rows.Children.Add(AccountDivider(palette));
+                rows.Children.Add(permissions);
+            }
         }
         root.Children.Add(rows);
 
@@ -290,7 +336,7 @@ public sealed partial class SettingsPage : Page
         {
             _multiUserAccountCard.Child = root;
         }
-        _multiUserAccountCard.Background = new SolidColorBrush(palette.Elevated);
+        _multiUserAccountCard.Background = (Brush)Application.Current.Resources["TfElevatedBrush"];
         _multiUserAccountCard.BorderBrush = new SolidColorBrush(palette.Line);
     }
 
@@ -455,7 +501,6 @@ public sealed partial class SettingsPage : Page
 
     private ContentDialog AccountDialog(string title, FrameworkElement content, TrackFerryPalette palette)
     {
-        var background = new SolidColorBrush(palette.Bg);
         var foreground = new SolidColorBrush(palette.Ink);
         var divider = new SolidColorBrush(palette.Line);
         var dialog = new ContentDialog
@@ -466,11 +511,9 @@ public sealed partial class SettingsPage : Page
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot,
             RequestedTheme = palette.IsDark ? ElementTheme.Dark : ElementTheme.Light,
-            Background = background,
             Foreground = foreground,
             BorderBrush = divider
         };
-        dialog.Resources["ContentDialogTopOverlay"] = background;
         dialog.Resources["ContentDialogSeparatorBorderBrush"] = divider;
         dialog.Resources["ContentDialogMinWidth"] = Math.Min(500d, Math.Max(0d, XamlRoot.Size.Width - 48d));
         return dialog;
@@ -482,6 +525,9 @@ public sealed partial class SettingsPage : Page
         SecLibrary.Visibility = canAdmin ? Visibility.Visible : Visibility.Collapsed;
         SecXiaomi.Visibility = canAdmin ? Visibility.Visible : Visibility.Collapsed;
         SecFind.Visibility = canAdmin ? Visibility.Visible : Visibility.Collapsed;
+        NavLibraryBtn.Visibility = NavXiaomiBtn.Visibility = NavFindBtn.Visibility = SecLibrary.Visibility;
+        HighlightSection(canAdmin ? NavLibraryBtn : NavPlayBtn);
+        RefreshModeChoice();
         await RefreshMultiUserCardAsync();
         if (!canAdmin)
         {
@@ -593,7 +639,13 @@ public sealed partial class SettingsPage : Page
             // 4. 来源顺序（仅 2 家及以上来源时展示）
             _orderedLibSources.Clear();
             _orderedLibSources.AddRange(snap.LibrarySources);
-            LibraryOrderExpander.Visibility = _orderedLibSources.Count >= 2 ? Visibility.Visible : Visibility.Collapsed;
+            if (snap.LibraryReported)
+            {
+                var enabled = _orderedLibSources.Where(source => source.Enabled).Select(source => source.Id).ToArray();
+                _services.RememberLibraryKinds(enabled);
+                ArrangeLibraries(enabled);
+            }
+            else if (_services.LastLibraryKinds is null) ArrangeLibraries([]);
             RenderLibraryOrderList();
 
             // 5. 收藏和歌单（按 ListsHasServer 显隐/禁用曲库服务器选项）
@@ -2336,55 +2388,88 @@ public sealed partial class SettingsPage : Page
         RenderShortcutTable();
     }
 
-    /// <summary>快捷键一览：窗口里能用的、全局能用的；被别的程序占掉的单独标出来。</summary>
+    private void OnResetShortcuts(object sender, RoutedEventArgs e)
+    {
+        _services.ResetShortcuts();
+        _services.MainWindow?.ApplyShortcuts();
+        RenderShortcutTable();
+    }
+
+    private async Task EditShortcutAsync(string id, string title)
+    {
+        var current = _services.BindingFor(id);
+        var preview = new TextBlock { Text = current.Label, FontSize = 22, HorizontalAlignment = HorizontalAlignment.Center };
+        var message = new TextBlock { Text = "按下新的组合键，例如 Ctrl + Shift + J", TextWrapping = TextWrapping.Wrap };
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            XamlRoot = XamlRoot,
+            Content = new StackPanel { Spacing = 18, Children = { preview, message } },
+            CloseButtonText = "取消",
+            PrimaryButtonText = "保存",
+            IsPrimaryButtonEnabled = false
+        };
+        dialog.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key is VirtualKey.Escape or VirtualKey.Tab or VirtualKey.Enter) return;
+            args.Handled = true;
+            if (args.Key is VirtualKey.Control or VirtualKey.Menu or VirtualKey.Shift) return;
+            static bool Held(VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+                .HasFlag(global::Windows.UI.Core.CoreVirtualKeyStates.Down);
+            var mods = VirtualKeyModifiers.None;
+            if (Held(VirtualKey.Control)) mods |= VirtualKeyModifiers.Control;
+            if (Held(VirtualKey.Shift)) mods |= VirtualKeyModifiers.Shift;
+            if (Held(VirtualKey.Menu)) mods |= VirtualKeyModifiers.Menu;
+            current = new Shortcut(args.Key, mods);
+            dialog.IsPrimaryButtonEnabled = current.Valid(id.StartsWith("global-"));
+            preview.Text = current.Label;
+            message.Text = dialog.IsPrimaryButtonEnabled ? "保存后立即生效" : "请按住 Ctrl 或 Alt，再按字母、数字、方向键、空格或功能键";
+        };
+        _services.MainWindow?.ApplyShortcuts(false);
+        _services.Hotkeys?.SetEnabled(false);
+        ContentDialogResult result;
+        try { result = await dialog.ShowAsync(); }
+        finally
+        {
+            _services.Hotkeys?.SetEnabled(_services.GlobalHotkeysEnabled);
+            _services.MainWindow?.ApplyShortcuts();
+        }
+        if (result != ContentDialogResult.Primary) return;
+        var error = _services.SaveShortcut(id, current);
+        _services.MainWindow?.ApplyShortcuts();
+        RenderShortcutTable();
+        if (error.Length > 0) _services.MainWindow?.ShowToast(error);
+    }
+
     private void RenderShortcutTable()
     {
         var p = _services.ThemeManager.CurrentPalette;
         var global = _services.GlobalHotkeysEnabled;
-        var rows = new (string Keys, string What)[]
-        {
-            ("空格", "播放 / 暂停"),
-            ("Ctrl+← / →", "上一首 / 下一首"),
-            ("Ctrl+↑ / ↓", "音量加 / 减"),
-            ("Ctrl+M", "静音"),
-            ("Ctrl+F", "搜索"),
-            ("Ctrl+L", "全屏歌词"),
-            ("Ctrl+Q", "播放队列"),
-            ("Ctrl+D", "桌面歌词"),
-            ("F11", "全屏"),
-        };
-        var globals = new (string Keys, string What)[]
-        {
-            ("Ctrl+Alt+空格", "播放 / 暂停"),
-            ("Ctrl+Alt+← / →", "上一首 / 下一首"),
-            ("Ctrl+Alt+↑ / ↓", "音量加 / 减"),
-            ("Ctrl+Alt+L", "桌面歌词"),
-            ("Ctrl+Alt+Shift+L", "锁定 / 解锁桌面歌词"),
-        };
         ShortcutTable.Children.Clear();
         ShortcutTable.ColumnDefinitions.Clear();
         ShortcutTable.RowDefinitions.Clear();
         for (var c = 0; c < 2; c++)
             ShortcutTable.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        void Column(int col, string head, (string Keys, string What)[] list, bool dim)
+        void Column(int col, string head, (string Id, string Name, Shortcut Default)[] list, bool dim)
         {
             var panel = new StackPanel { Spacing = 6, Opacity = dim ? 0.45 : 1 };
             panel.Children.Add(new TextBlock { Text = head, FontSize = 11.5, Foreground = new SolidColorBrush(p.Ink3) });
-            foreach (var (keys, what) in list)
+            foreach (var (id, what, _) in list)
             {
                 var row = new Grid { ColumnSpacing = 12 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.Children.Add(new TextBlock { Text = what, FontSize = 12.5, Foreground = new SolidColorBrush(p.Ink2), VerticalAlignment = VerticalAlignment.Center });
-                var key = new Border
+                var key = new Button
                 {
-                    CornerRadius = new CornerRadius(5),
-                    Padding = new Thickness(7, 2, 7, 3),
-                    Background = new SolidColorBrush(p.Bg),
-                    BorderBrush = new SolidColorBrush(p.Line),
-                    BorderThickness = new Thickness(1),
-                    Child = new TextBlock { Text = keys, FontSize = 11.5, FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI"), Foreground = new SolidColorBrush(p.Ink) }
+                    MinWidth = col == 0 ? 110 : 148,
+                    CornerRadius = new CornerRadius(7),
+                    Padding = new Thickness(10, 5, 10, 5),
+                    FontSize = 12,
+                    Content = _services.BindingFor(id).Label
                 };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(key, $"{head} {what} {key.Content}");
+                key.Click += async (_, _) => await EditShortcutAsync(id, $"{head} · {what}");
                 Grid.SetColumn(key, 1);
                 row.Children.Add(key);
                 panel.Children.Add(row);
@@ -2392,12 +2477,12 @@ public sealed partial class SettingsPage : Page
             Grid.SetColumn(panel, col);
             ShortcutTable.Children.Add(panel);
         }
-        Column(0, "窗口里", rows, false);
-        Column(1, global ? "全局（在其他程序里也能用）" : "全局（已关闭）", globals, !global);
+        Column(0, "窗口内", Shortcut.Window, false);
+        Column(1, global ? "全局" : "全局（已关闭）", Shortcut.Global, !global);
         var conflicts = global ? _services.Hotkeys?.Conflicts : null;
         HotkeyConflictText.Visibility = conflicts is { Count: > 0 } ? Visibility.Visible : Visibility.Collapsed;
         if (conflicts is { Count: > 0 })
-            HotkeyConflictText.Text = $"{string.Join("、", conflicts)} 被别的程序占用了，这几个全局快捷键不起作用；关掉占用的程序后重启 TrackFerry 即可。";
+            HotkeyConflictText.Text = $"{string.Join("、", conflicts)} 已被其他程序占用，点击对应按键可重新设置。";
     }
 
     private async void OnHaEnabledToggled(object sender, RoutedEventArgs e)
@@ -2915,7 +3000,15 @@ public sealed partial class SettingsPage : Page
     }
 
     private async void OnLogoutServerClick(object sender, RoutedEventArgs e)
-        => NotifyFeedback((await _services.ApiClient.LogoutAsync()).Message);
+    {
+        if (_services.IsLocalPlayer && _services.LiveApiClient is { } client)
+        {
+            _services.HandleTokenRevoked("已退出登录");
+            await client.LogoutDeviceAsync();
+            return;
+        }
+        NotifyFeedback((await _services.ApiClient.LogoutAsync()).Message);
+    }
 
     private async void OnSaveUpdateProxyClick(object sender, RoutedEventArgs e)
         => NotifyFeedback((await _services.ApiClient.SaveUpdateProxyAsync(UpdateProxyBox.Text)).Message);
@@ -3201,19 +3294,74 @@ public sealed partial class SettingsPage : Page
     }
 
     private void OnOpenPartnersClick(object sender, RoutedEventArgs e)
-        => Frame?.Navigate(typeof(PartnersPage));
+        => _services.MainWindow?.NavigateToSection("console", "partners:settings");
+
+    private void ArrangeLibraries(string[]? enabled)
+    {
+        (string Kind, string Name, Expander Card)[] cards = [
+            ("feiniu", "飞牛音乐", FeiniuLibrary), ("navidrome", "Navidrome", NavidromeLibrary), ("jellyfin", "Jellyfin", JellyfinLibrary),
+            ("emby", "Emby", EmbyLibrary), ("files", "音乐文件夹", FilesLibrary)
+        ];
+        var other = new List<string>();
+        var insertAt = 1;
+        foreach (var (kind, name, card) in cards)
+        {
+            var hidden = enabled is { Length: > 0 } && !enabled.Contains(kind);
+            if (hidden) other.Add(name);
+            var parent = hidden ? OtherLibraries : SecLibrary;
+            var position = hidden ? other.Count - 1 : insertAt++;
+            if (parent.Children.IndexOf(card) == position) continue;
+            if (SecLibrary.Children.Contains(card)) SecLibrary.Children.Remove(card);
+            else OtherLibraries.Children.Remove(card);
+            parent.Children.Insert(position, card);
+        }
+        LibraryOrderExpander.Visibility = enabled is { Length: >= 2 } ? Visibility.Visible : Visibility.Collapsed;
+        MoreLibraries.Visibility = other.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        OtherLibrariesNames.Text = string.Join("、", other);
+        OtherLibrariesCount.Text = $"{other.Count} 个未启用";
+        if (other.Count == 0) _moreLibrariesOpen = false;
+        UpdateLibraryToggle();
+    }
+
+    private void UpdateLibraryToggle()
+    {
+        OtherLibraries.Visibility = _moreLibrariesOpen ? Visibility.Visible : Visibility.Collapsed;
+        OtherLibrariesTitle.Text = _moreLibrariesOpen ? "收起其他曲库" : "更多曲库";
+        OtherLibrariesArrow.Glyph = _moreLibrariesOpen ? "\uE70E" : "\uE70D";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(MoreLibraries, $"{OtherLibrariesTitle.Text}，{OtherLibrariesCount.Text}");
+    }
+
+    private void OnMoreLibrariesClick(object sender, RoutedEventArgs e)
+    {
+        _moreLibrariesOpen = !_moreLibrariesOpen;
+        UpdateLibraryToggle();
+    }
+
+    private void OnLocalCacheClick(object sender, RoutedEventArgs e) => _services.MainWindow?.NavigateToSection("downloads");
+
+    private void HighlightSection(MenuFlyoutItem item)
+    {
+        if (SectionPicker.Content as string != item.Text) SectionPicker.Content = item.Text;
+    }
+
+    private void OnSettingsViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (!IsLoaded || SettingsScroll.Content is not UIElement content) return;
+        (MenuFlyoutItem Tab, FrameworkElement Section)[] sections = [
+            (NavLibraryBtn, SecLibrary), (NavPlayBtn, SecPlay), (NavXiaomiBtn, SecXiaomi),
+            (NavFindBtn, SecFind), (NavDeviceBtn, SecDevice), (NavAboutBtn, SecAbout)
+        ];
+        var active = sections.LastOrDefault(item => item.Section.Visibility == Visibility.Visible &&
+            item.Section.TransformToVisual(content).TransformPoint(default).Y <= SettingsScroll.VerticalOffset + 24);
+        if (SettingsScroll.ScrollableHeight > 0 && SettingsScroll.VerticalOffset >= SettingsScroll.ScrollableHeight - 1)
+            HighlightSection(NavAboutBtn);
+        else if (active.Tab != null) HighlightSection(active.Tab);
+    }
 
     private void OnJumpSectionClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button btn || btn.Tag is not string key) return;
-        var p = _services.ThemeManager.CurrentPalette;
-        foreach (var nb in new[] { NavLibraryBtn, NavPlayBtn, NavXiaomiBtn, NavFindBtn, NavDeviceBtn, NavAboutBtn })
-        {
-            var active = nb == btn;
-            nb.Foreground = new SolidColorBrush(active ? p.Stone : p.Ink3);
-            nb.BorderBrush = new SolidColorBrush(active ? p.Stone : Colors.Transparent);
-            nb.FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
-        }
+        if (sender is not MenuFlyoutItem btn || btn.Tag is not string key) return;
+        HighlightSection(btn);
         FrameworkElement? target = key switch
         {
             "library" => SecLibrary,

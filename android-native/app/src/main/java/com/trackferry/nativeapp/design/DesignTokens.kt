@@ -242,6 +242,9 @@ object DesignTokens {
         val searchBoxHeightDp = 52.dp
         val searchBoxRadiusDp = 26.dp
         val trackRowMinHeightDp = 66.dp
+        val listenSourceMinWidthDp = 86.dp
+        val listenActionWidthDp = 123.dp
+        val listenOptionHeightDp = 64.dp
         val trackCoverSizeDp = 48.dp
         val trackCoverRadiusDp = 8.dp
         val hairlineDp = 1.dp

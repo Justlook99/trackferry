@@ -15,6 +15,7 @@ public sealed partial class AlbumDetailPage : Page
     public AlbumDetailPage()
     {
         InitializeComponent();
+        if (!_services.CanUseHomeControl) PushAlbumBtn.Visibility = Visibility.Collapsed;
     }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)

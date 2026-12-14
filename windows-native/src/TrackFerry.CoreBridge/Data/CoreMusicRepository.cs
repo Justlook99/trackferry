@@ -23,6 +23,10 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     private readonly SandboxMusicRepository _fallback;
     private readonly NetworkRouteManager _routeManager;
     private readonly string _dataDirectory;
+    private string _mediaRoot;
+    public string MediaRoot => _mediaRoot;
+    public string StreamCacheDirectory => Path.Combine(_mediaRoot, "stream-cache");
+    private string LocationFile => Path.Combine(_dataDirectory, "media-location.txt");
     private readonly string _deviceName;
     private readonly HttpClient _http;
     private readonly HttpClient _mediaHttp;
@@ -42,6 +46,12 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     private string? _deviceToken;
     private int _revocationNotified;
     private bool _snapshotLoaded;
+    private volatile bool _homeControlAllowed = true;
+    public bool HomeControlAllowed
+    {
+        get => _homeControlAllowed;
+        set => _homeControlAllowed = value;
+    }
 
     private sealed class LibrarySnapshotDto
     {
@@ -65,6 +75,12 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     /// <summary>本机改了歌单（新建、加歌）后丢掉缓存，下次直接读新的。</summary>
     private void ForgetPlaylists() => _cachedPlaylists = null;
 
+    public void NotifyPlaylistsChanged()
+    {
+        ForgetPlaylists();
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     public bool HasNativeCore => _coreHandle is not null && !_coreHandle.IsInvalid;
     // 正式连接仓储永不自动退回沙盒假数据；演示模式只能由用户主动切换到 SandboxMusicRepository。
     public bool IsSandboxMode => false;
@@ -81,6 +97,17 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         SandboxMusicRepository? fallback = null)
     {
         _dataDirectory = string.IsNullOrWhiteSpace(dataDirectory) ? AppContext.BaseDirectory : dataDirectory;
+        _mediaRoot = _dataDirectory;
+        try
+        {
+            if (File.Exists(LocationFile))
+            {
+                var saved = File.ReadAllText(LocationFile);
+                if (Path.IsPathFullyQualified(saved) && Directory.Exists(saved)) _mediaRoot = saved;
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
         _deviceName = string.IsNullOrWhiteSpace(deviceName) ? Environment.MachineName : deviceName;
         _routeManager = routeManager;
         _fallback = fallback ?? new SandboxMusicRepository();
@@ -839,7 +866,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     /// <summary>从服务端读歌单；读不到返回 null，不动缓存。</summary>
     private async Task<List<PlaylistItem>?> FetchPlaylistsAsync(CancellationToken ct)
     {
-        using var doc = await GetClientV1Async("/api/client/v1/playlists", ct).ConfigureAwait(false);
+        using var doc = await GetClientV1Async("/api/client/v1/playlists?source=all", ct).ConfigureAwait(false);
         if (doc is not null && doc.RootElement.TryGetProperty("playlists", out var arr) && arr.ValueKind == JsonValueKind.Array)
         {
             var baseUrl = ActiveBaseUrl ?? "";
@@ -882,7 +909,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     LastPlayedPosition: TimeSpan.Zero,
                     LastPlayedAt: null,
                     TrackCount: trackCount,
-                    SourceKind: isLocal ? "local" : from,
+                    SourceKind: isLocal ? "local" : guid.IndexOf('~') is var separator && separator > 0 ? guid[..separator] : from,
                     IsReadOnly: readOnly,
                     CanManage: canManage,
                     ManagersLabel: mgrNames.Count > 0 ? string.Join("、", mgrNames) : ""));
@@ -891,6 +918,21 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             return list;
         }
         return null;
+    }
+
+    public async Task<IReadOnlyList<(string Id, string Name)>> GetPlaylistDestinationsAsync(CancellationToken ct = default)
+    {
+        using var doc = await GetClientV1Async("/api/client/v1/playlists?source=local", ct).ConfigureAwait(false);
+        if (doc is null || !doc.RootElement.TryGetProperty("sources", out var sources) || sources.ValueKind != JsonValueKind.Array)
+            return [];
+        var destinations = new List<(string, string)>();
+        foreach (var source in sources.EnumerateArray())
+        {
+            var id = GetStr(source, "id");
+            if (string.IsNullOrWhiteSpace(id) || !GetBool(source, "can_create")) continue;
+            destinations.Add((id, GetStr(source, "name") ?? SourceNames.Of(id)));
+        }
+        return destinations;
     }
 
     public async Task<PlaylistItem?> GetPlaylistAsync(string playlistId, CancellationToken ct = default)
@@ -1141,6 +1183,13 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     /// 避开不参与随机的歌单），Wall 是从全部有封面的专辑里随机抽的一批。连不上服务器时返回 null，
     /// 由调用方退回本机已同步的那部分里抽。
     /// </summary>
+    public async Task<IReadOnlyList<TrackItem>> GetRandomLibraryTracksAsync(CancellationToken ct = default)
+    {
+        using var doc = await GetClientV1Async("/api/here?source=library_random", ct).ConfigureAwait(false);
+        return doc is not null && doc.RootElement.TryGetProperty("songs", out var songs) && songs.ValueKind == JsonValueKind.Array
+            ? ParseClientTracks(songs) : [];
+    }
+
     public async Task<(IReadOnlyList<TrackItem> Picks, IReadOnlyList<AlbumItem> Wall)?> GetLibraryShelfAsync(CancellationToken ct = default)
     {
         using var doc = await GetClientV1Async("/api/library/shelf", ct).ConfigureAwait(false);
@@ -1412,7 +1461,9 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         {
             new("local", "本机高解析输出 (WASAPI)", OutputTargetKind.LocalDesktop, "Windows 桌面端", true, true, null)
         };
+        if (!HomeControlAllowed) return list;
         using var doc = await GetClientV1Async("/api/client/v1/outputs", ct).ConfigureAwait(false);
+        if (!HomeControlAllowed) return list;
         if (doc is not null)
         {
             var r = doc.RootElement;
@@ -1470,7 +1521,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         string? playlistId = null,
         CancellationToken ct = default)
     {
-        if (queue.Count == 0) return false;
+        if (!HomeControlAllowed || queue.Count == 0) return false;
         if (IsSandboxMode)
         {
             await _fallback.PushTrackToRemoteTargetAsync(targetId, queue[Math.Clamp(index, 0, queue.Count - 1)], position, ct).ConfigureAwait(false);
@@ -1501,7 +1552,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         }
 
         var (ok, text) = await SendClientV1Async(HttpMethod.Post, "/api/client/v1/handoff", body, ct, waitForConfirmation: true).ConfigureAwait(false);
-        if (!ok) return false;
+        if (!ok || !HomeControlAllowed) return false;
         try
         {
             using var response = JsonDocument.Parse(text);
@@ -1651,7 +1702,23 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     private bool _wifiOnlyLossless = true;
     private bool _downloadsLoaded;
 
-    private string DownloadsDir => Path.Combine(_dataDirectory, "downloads");
+    private string DownloadsDir => Path.Combine(_mediaRoot, "downloads");
+    private readonly Dictionary<string, string> _offlinePaths = new();
+
+    public void SetMediaFolder(string? parent)
+    {
+        var root = parent is null ? _dataDirectory : Path.Combine(Path.GetFullPath(parent), "TrackFerry");
+        EnsureDownloadsLoaded();
+        foreach (var folder in new[] { "downloads", "stream-cache" })
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(root, folder));
+            using var probe = new FileStream(Path.Combine(directory.FullName, Path.GetRandomFileName()),
+                FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+        }
+        File.WriteAllText(LocationFile + ".tmp", root);
+        File.Move(LocationFile + ".tmp", LocationFile, overwrite: true);
+        _mediaRoot = root;
+    }
     private string DownloadsManifestPath => Path.Combine(_dataDirectory, "downloads-manifest.json");
 
     private void EnsureDownloadsLoaded()
@@ -1694,6 +1761,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                         }
                     }
                     var exists = !string.IsNullOrWhiteSpace(file) && File.Exists(file);
+                    if (exists) _offlinePaths[tid] = file!;
                     var bytes = exists ? new FileInfo(file!).Length : GetLong(el, "bytes");
                     _localDownloads.Add(new DownloadTaskItem(
                         GetStr(el, "task_id") ?? Guid.NewGuid().ToString("N"),
@@ -1748,6 +1816,10 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
 
     private string? TryFindOfflineFile(string trackId, bool persistIfMigrated = true)
     {
+        lock (_localDownloads)
+        {
+            if (_offlinePaths.TryGetValue(trackId, out var stored) && File.Exists(stored)) return stored;
+        }
         if (!Directory.Exists(DownloadsDir)) return null;
         var safe = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(trackId))).ToLowerInvariant()[..20];
         foreach (var file in Directory.EnumerateFiles(DownloadsDir, $"{safe}.*"))
@@ -1817,6 +1889,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         var url = $"{baseUrl}/api/client/v1/download/{Uri.EscapeDataString(refVal)}?quality={q}&title={Uri.EscapeDataString(track.Title)}&artist={Uri.EscapeDataString(track.ArtistName)}";
         var taskId = $"dl-{Guid.NewGuid():N}"[..12];
         var outPrefix = GetOfflineFilePrefix(track.Id);
+        var downloadFolder = Path.GetDirectoryName(outPrefix)!;
         var fallbackExt = quality == AudioQuality.Original && track.Format.Contains("FLAC", StringComparison.OrdinalIgnoreCase)
             ? ".flac"
             : ".mp3";
@@ -1838,7 +1911,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 return failed;
             }
 
-            Directory.CreateDirectory(DownloadsDir);
+            Directory.CreateDirectory(downloadFolder);
             var contentType = resp.Content.Headers.ContentType?.MediaType;
             var total = resp.Content.Headers.ContentLength ?? 0;
             await using var input = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
@@ -1858,7 +1931,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 await input.CopyToAsync(output, ct).ConfigureAwait(false);
             }
             // 删除同曲旧残留不同扩展名文件，避免重复占盘
-            foreach (var old in Directory.EnumerateFiles(DownloadsDir, $"{Path.GetFileName(outPrefix)}.*"))
+            foreach (var old in Directory.EnumerateFiles(downloadFolder, $"{Path.GetFileName(outPrefix)}.*"))
             {
                 if (!string.Equals(old, tmpPath, StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(old, outPath, StringComparison.OrdinalIgnoreCase))
@@ -1871,6 +1944,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             var done = new DownloadTaskItem(taskId, track.Id, track.Title, track.ArtistName, quality, Math.Max(finalBytes, total), finalBytes, "Completed", DateTimeOffset.UtcNow);
             lock (_localDownloads)
             {
+                _offlinePaths[track.Id] = outPath;
                 _localDownloads.RemoveAll(x => x.TrackId == track.Id);
                 _localDownloads.Insert(0, done);
             }
@@ -1902,13 +1976,14 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 pinnedCount++;
             }
         }
-        var streamCacheDir = Path.Combine(_dataDirectory, "stream-cache");
+        var streamCacheDir = StreamCacheDirectory;
         long autoCache = 0;
         int autoCount = 0;
         if (Directory.Exists(streamCacheDir))
         {
             foreach (var f in new DirectoryInfo(streamCacheDir).GetFiles())
             {
+                if (!IsStreamCacheFile(f.Name)) continue;
                 autoCache += f.Length;
                 autoCount++;
             }
@@ -1929,6 +2004,13 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         SaveDownloadsManifest();
     }
 
+    public static bool IsStreamCacheFile(string name)
+    {
+        var stem = Path.GetFileNameWithoutExtension(name);
+        return stem.Length == 24 && stem.All(Uri.IsHexDigit) &&
+            Path.GetExtension(name).ToLowerInvariant() is ".flac" or ".mp3" or ".wav" or ".ogg" or ".opus" or ".aac" or ".m4a" or ".mp4" or ".audio";
+    }
+
     public async Task ClearCachePoolAsync(CancellationToken ct = default)
     {
         if (IsSandboxMode)
@@ -1936,11 +2018,12 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             await _fallback.ClearCachePoolAsync(ct).ConfigureAwait(false);
             return;
         }
-        var streamCacheDir = Path.Combine(_dataDirectory, "stream-cache");
+        var streamCacheDir = StreamCacheDirectory;
         if (Directory.Exists(streamCacheDir))
         {
             foreach (var f in new DirectoryInfo(streamCacheDir).GetFiles())
             {
+                if (!IsStreamCacheFile(f.Name)) continue;
                 try { f.Delete(); } catch { }
             }
         }

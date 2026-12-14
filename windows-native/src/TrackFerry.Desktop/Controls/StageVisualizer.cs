@@ -21,7 +21,7 @@ internal sealed class StageSpectrum
     public readonly float[] Bands = new float[Count];
     public readonly float[] Peaks = new float[Count];
     private readonly float[] _peakVel = new float[Count];
-    private readonly float[] _raw = new float[72];
+    private readonly float[] _raw = new float[TrackFerry.CoreBridge.Native.AudioSpectrumReader.BandCount];
     private float _bassAvg = 0.2f;
     private double _sinceBeat;
     private double _spinSpeed;
@@ -62,9 +62,9 @@ internal sealed class StageSpectrum
         for (var i = 0; i < Count; i++)
         {
             float target;
-            if (!playing)
+            if (!playing || hasReal && !any)
             {
-                target = 0.02f;
+                target = 0;
             }
             else if (any)
             {
@@ -117,23 +117,15 @@ internal sealed class StageSpectrum
         Arm += (armTarget - Arm) * (float)(1 - Math.Exp(-dt * 3.2));
     }
 
-    /// <summary>拿不到本机频谱时（比如正在遥控音箱）按节拍造一份像样的律动。</summary>
     private float Synth(int i)
     {
-        var t = Time;
-        var n = i / (double)(Count - 1);
-        var beatPhase = t * 2.05 % 1.0;
-        var kick = Math.Exp(-beatPhase * 7) * Math.Exp(-n * 4.5) * 0.85;
-        var body = (Math.Sin(t * 1.7 + i * 0.33) * 0.5 + 0.5) * Math.Sin(n * Math.PI) * 0.45;
-        var air = (Math.Sin(t * 3.3 - i * 0.61) * 0.5 + 0.5) * n * 0.32;
-        var floor = 0.10 + (Math.Sin(t * 0.8 + i * 0.15) * 0.5 + 0.5) * 0.12;
-        return (float)Math.Clamp(kick + body + air + floor, 0.04, 0.98);
+        var position = i / (double)(Count - 1);
+        return (float)(Math.Sin(position * Math.PI) * (0.16 + 0.09 * Math.Sin(Time * 1.4 - position * 10)));
     }
 }
 
 internal enum StageLayer
 {
-    /// <summary>铺满整页，在底部画音波。</summary>
     Wave,
     /// <summary>封面后面：唱片盘、律动点环、涟漪、星轨后半圈、光晕。</summary>
     CoverBack,
@@ -185,6 +177,7 @@ public sealed class StageVisualizer : UserControl
         var h = (float)sender.ActualHeight;
         if (w < 20 || h < 20) return;
         var ds = args.DrawingSession;
+        ds.Antialiasing = CanvasAntialiasing.Antialiased;
 
         switch (Layer)
         {
@@ -202,7 +195,6 @@ public sealed class StageVisualizer : UserControl
 
     // ───────────────────────── 颜色 ─────────────────────────
 
-    /// <summary>只在当前主题的青色和主色之间过渡，不另造颜色。</summary>
     private Color Spectral(double t, double alpha = 1)
     {
         var a = Palette.Teal;
@@ -260,12 +252,13 @@ public sealed class StageVisualizer : UserControl
     private void DrawWave(ICanvasResourceCreator rc, CanvasDrawingSession ds, float w, float h, StageSpectrum s)
     {
         var baseY = h - (float)WaveBottom;
-        var top = baseY - (float)WaveHeight;
+        if (!s.Playing && s.Energy < 0.015f) return;
+        var top = Math.Max(4f, baseY - (float)WaveHeight);
         var left = WaveSide;
         var right = w - WaveSide;
         if (right - left < 80) return;
 
-        WithGlow(rc, ds, Palette.IsDark ? 9f : 6f, Palette.IsDark ? 0.85f : 0.35f, g =>
+        WithGlow(rc, ds, Palette.IsDark ? 5f : 3f, Palette.IsDark ? 0.45f : 0.18f, g =>
         {
             switch (WaveStyle)
             {
@@ -293,48 +286,31 @@ public sealed class StageVisualizer : UserControl
         return s.Peaks[idx];
     }
 
-    /// <summary>经典柱状：一列列圆点堆起来，顶上一颗峰值点慢慢落下，底下一点倒影。</summary>
     private void DrawDottedBars(CanvasDrawingSession g, float left, float right, float top, float baseY, StageSpectrum s)
     {
-        const int cols = 46;
+        var cols = Math.Clamp((int)((right - left) / 8), 42, 192);
         var step = (right - left) / cols;
-        var r = Math.Min(step * 0.30f, 3.6f);
-        var pitch = r * 2.7f;
-        var rows = (int)((baseY - top) / pitch);
-        for (var c = 0; c < cols; c++)
+        var radius = Math.Min(step * 0.21f, 2.4f);
+        for (var column = 0; column < cols; column++)
         {
-            var t = c / (double)(cols - 1);
-            var x = left + step * (c + 0.5f);
-            var v = BandAt(s, t);
-            var lit = v * rows;
-            var color = Spectral(t);
-            for (var k = 0; k < rows; k++)
-            {
-                var y = baseY - pitch * (k + 0.5f);
-                var on = Math.Clamp(lit - k, 0, 1);
-                if (on <= 0.02) break;
-                var fade = 1 - k / (double)rows * 0.35;
-                g.FillCircle(x, y, r * (0.75f + 0.25f * (float)on), WithAlpha(color, on * fade));
-            }
-            var py = baseY - pitch * (PeakAt(s, t) * rows + 0.9f);
-            g.FillCircle(x, py, r * 0.9f, Glint(0.9));
-            for (var k = 0; k < 3 && k < lit; k++)
-            {
-                g.FillCircle(x, baseY + pitch * (k + 0.7f), r * 0.7f, WithAlpha(color, 0.18 - k * 0.05));
-            }
+            var fraction = column / (double)(cols - 1);
+            var center = left + step * (column + 0.5f);
+            var height = (baseY - top) * MathF.Sqrt(BandAt(s, fraction));
+            if (height < 1) continue;
+            g.FillRoundedRectangle(new Rect(center - radius, baseY - height, radius * 2, height),
+                radius, radius, Spectral(fraction, 0.38 + 0.6 * height / (baseY - top)));
         }
     }
 
     /// <summary>方块电平：一格格亮起的电平表，下青上暖，熄灭的格子留一点底色。</summary>
     private void DrawLevelBlocks(CanvasDrawingSession g, float left, float right, float top, float baseY, StageSpectrum s)
     {
-        const int cols = 32;
-        const int rows = 14;
+        var cols = Math.Clamp((int)((right - left) / 14), 32, 148);
+        const int rows = 9;
         var step = (right - left) / cols;
-        var bw = step * 0.78f;
+        var bw = Math.Min(11, step * 0.65f);
         var pitch = (baseY - top) / rows;
         var bh = pitch * 0.68f;
-        var idle = Palette.IsDark ? Color.FromArgb(18, 255, 255, 255) : WithAlpha(Palette.Ink, 0.05);
         for (var c = 0; c < cols; c++)
         {
             var t = c / (double)(cols - 1);
@@ -355,10 +331,6 @@ public sealed class StageVisualizer : UserControl
                 {
                     g.FillRoundedRectangle(rect, 2.2f, 2.2f, Glint(0.75));
                 }
-                else
-                {
-                    g.FillRoundedRectangle(rect, 2.2f, 2.2f, idle);
-                }
             }
         }
     }
@@ -366,11 +338,11 @@ public sealed class StageVisualizer : UserControl
     /// <summary>镜像声波：以中线为轴上下对称的点列，越往外越淡越小。</summary>
     private void DrawMirrorDots(CanvasDrawingSession g, float left, float right, float top, float baseY, StageSpectrum s)
     {
-        const int cols = 58;
+        var cols = Math.Clamp((int)((right - left) / 10), 52, 180);
         var mid = (top + baseY) / 2;
         var half = (baseY - top) / 2;
         var step = (right - left) / cols;
-        var r = Math.Min(step * 0.27f, 3.0f);
+        var r = Math.Min(step * 0.18f, 1.75f);
         var pitch = r * 2.6f;
         var rows = (int)(half / pitch);
         for (var c = 0; c < cols; c++)
@@ -399,12 +371,12 @@ public sealed class StageVisualizer : UserControl
     /// <summary>点阵：整片点阵都在，被音乐点亮的那部分变大变亮，熄灭处只剩细小的底点。</summary>
     private void DrawDotMatrix(CanvasDrawingSession g, float left, float right, float top, float baseY, StageSpectrum s)
     {
-        const int cols = 64;
-        const int rows = 12;
+        var cols = Math.Clamp((int)((right - left) / 7), 64, 220);
+        const int rows = 8;
         var stepX = (right - left) / cols;
         var stepY = (baseY - top) / rows;
         var rMax = Math.Min(stepX, stepY) * 0.36f;
-        var idle = Palette.IsDark ? Color.FromArgb(26, 255, 255, 255) : WithAlpha(Palette.Ink, 0.08);
+        var idle = WithAlpha(Palette.Ink, 0.035);
         var sweep = s.Time * 0.35 % 1.0;
         for (var c = 0; c < cols; c++)
         {
@@ -588,7 +560,7 @@ public sealed class StageVisualizer : UserControl
     private void DrawHalo(ICanvasResourceCreator rc, CanvasDrawingSession ds, Vector2 c, float r, StageSpectrum s, float reach)
     {
         var strength = Palette.IsDark ? 0.26 + s.Bass * 0.34 + s.Beat * 0.12 : 0.14 + s.Bass * 0.18;
-        var tint = Spectral((s.Time * 0.04) % 1.0);
+        var tint = Spectral(0.5 + 0.45 * Math.Sin(s.Time * 0.23));
         using var brush = new CanvasRadialGradientBrush(rc, new[]
         {
             new CanvasGradientStop { Position = 0.55f, Color = WithAlpha(tint, strength) },
@@ -672,7 +644,7 @@ public sealed class StageVisualizer : UserControl
             using var sheen = new CanvasRadialGradientBrush(rc, new[]
             {
                 new CanvasGradientStop { Position = 0.3f, Color = Color.FromArgb(0, 255, 255, 255) },
-                new CanvasGradientStop { Position = 0.75f, Color = Color.FromArgb(30, 255, 255, 255) },
+                new CanvasGradientStop { Position = 0.75f, Color = Spectral(0.72, 0.21) },
                 new CanvasGradientStop { Position = 1f, Color = Color.FromArgb(6, 255, 255, 255) },
             })
             {

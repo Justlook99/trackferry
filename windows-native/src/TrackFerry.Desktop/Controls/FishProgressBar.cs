@@ -42,6 +42,8 @@ public sealed class FishProgressBar : UserControl
     private double _swimPhase;
     private bool _isWaiting;
     private double _shimmerPhase;
+    private long _lastUpdate;
+    public bool MotionEnabled { get; set; } = true;
 
     public event EventHandler<double>? ScrubStarted;
     public event EventHandler<double>? ScrubChanged;
@@ -154,18 +156,21 @@ public sealed class FishProgressBar : UserControl
             _positionSeconds = Math.Clamp(positionSeconds, 0, _durationSeconds);
         }
 
-        var animate = _ui.AnimationsEnabled;
+        var stamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        var seconds = Math.Min(0.1, System.Diagnostics.Stopwatch.GetElapsedTime(_lastUpdate, stamp).TotalSeconds);
+        _lastUpdate = stamp;
+        var animate = MotionEnabled && _ui.AnimationsEnabled;
         _shimmer.Visibility = _isWaiting && animate ? Visibility.Visible : Visibility.Collapsed;
         if (_isWaiting && animate)
         {
-            _shimmerPhase = (_shimmerPhase + 0.025) % 1.4;
-            _swimPhase += 0.3;
+            _shimmerPhase = (_shimmerPhase + seconds * 1.5) % 1.4;
+            _swimPhase += seconds * 12;
             _fishTransform.Rotation = Math.Sin(_swimPhase) * 7;
             _fishTransform.TranslateY = Math.Sin(_swimPhase * 1.4) * 2;
         }
         else if (isPlaying && animate)
         {
-            _swimPhase += 0.14;
+            _swimPhase += seconds * 5;
             _fishTransform.Rotation = Math.Sin(_swimPhase) * 4.2;
             _fishTransform.TranslateY = Math.Sin(_swimPhase * 1.4) * 1.4;
         }
@@ -219,7 +224,9 @@ public sealed class FishProgressBar : UserControl
         var h = _trackCanvas.ActualHeight;
         if (w <= 4 || h <= 4) return;
 
-        var barH = _isCompact ? 3.0 : (_isDragging || _isHovered ? 5.5 : 4.0);
+        var scale = XamlRoot?.RasterizationScale ?? 1;
+        double Snap(double value) => Math.Round(value * scale) / scale;
+        var barH = Snap(_isCompact ? 3.0 : (_isDragging || _isHovered ? 5.5 : 4.0));
         _bgTrack.Height = barH;
         _bgTrack.RadiusX = barH / 2;
         _bgTrack.RadiusY = barH / 2;
@@ -230,7 +237,7 @@ public sealed class FishProgressBar : UserControl
         _playedTrack.RadiusX = barH / 2;
         _playedTrack.RadiusY = barH / 2;
 
-        var trackY = (h - barH) * 0.5;
+        var trackY = Snap((h - barH) * 0.5);
         var activePos = _isDragging ? _dragPreviewSeconds : _positionSeconds;
         var ratio = Math.Clamp(activePos / _durationSeconds, 0.0, 1.0);
         var bufRatio = Math.Clamp(_bufferedSeconds / _durationSeconds, 0.0, 1.0);
@@ -239,11 +246,11 @@ public sealed class FishProgressBar : UserControl
         Canvas.SetLeft(_bgTrack, 0);
         Canvas.SetTop(_bgTrack, trackY);
 
-        _bufferedTrack.Width = w * bufRatio;
+        _bufferedTrack.Width = Snap(w * bufRatio);
         Canvas.SetLeft(_bufferedTrack, 0);
         Canvas.SetTop(_bufferedTrack, trackY);
 
-        var playedW = w * ratio;
+        var playedW = Snap(w * ratio);
         _playedTrack.Width = playedW;
         Canvas.SetLeft(_playedTrack, 0);
         Canvas.SetTop(_playedTrack, trackY);

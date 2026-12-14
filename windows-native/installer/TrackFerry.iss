@@ -61,6 +61,7 @@ Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
 Name: "{group}\TrackFerry"; Filename: "{app}\TrackFerry.Desktop.exe"
+Name: "{group}\TrackFerry 使用模式"; Filename: "{app}\TrackFerry.Desktop.exe"; Parameters: "--action=experience"
 ; 选目录页上自己画的勾选框直接决定；任务页被跳过时 WizardSelectTasks 的选择会被默认值盖掉
 Name: "{userdesktop}\TrackFerry"; Filename: "{app}\TrackFerry.Desktop.exe"; Check: WantDesktopIcon
 

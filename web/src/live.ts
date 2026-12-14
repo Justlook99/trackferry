@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { notifyExperience } from './experience';
 import type { Intent, Layer, LayerName, Route, TakeoverRun, WatchState } from './api';
 
 export interface Flow {
@@ -19,30 +20,53 @@ const subs = new Set<() => void>();
 const tell = () => { clearTimeout(later); later = 0; subs.forEach((f) => f()); };
 let later = 0;
 const set = (s: Partial<Live>) => { state = { ...state, ...s }; tell(); };
+let enabled = true;
+export function setRemoteLiveEnabled(value: boolean) {
+  if (enabled === value) return;
+  enabled = value;
+  clearTimeout(timer);
+  if (!value) {
+    es?.close();
+    es = null;
+    set({ on: false, flows: [], pulses: {}, skew: 0 });
+  } else if (subs.size) open();
+}
 
 function open() {
+  if (!enabled || es) return;
   es = new EventSource('/api/live');
+  const stream = es;
+  es.addEventListener('experience_changed', () => {
+    if (stream !== es) return;
+    setRemoteLiveEnabled(false);
+    notifyExperience();
+  });
   es.addEventListener('hello', (e) => {
+    if (stream !== es) return;
     const d = JSON.parse((e as MessageEvent).data);
     set({ on: true, flows: d.flows ?? [], pulses: d.pulses ?? {}, skew: d.now_ms - Date.now() });
   });
   es.addEventListener('flow', (e) => {
+    if (stream !== es) return;
     const f: Flow = JSON.parse((e as MessageEvent).data);
     set({ flows: [...state.flows.filter((x) => x.id !== f.id), f].sort((a, b) => a.id - b.id).filter((x, i, l) => i >= l.length - 12 || !x.done) });
   });
   es.addEventListener('pulse', (e) => {
+    if (stream !== es) return;
     const p: Pulse = JSON.parse((e as MessageEvent).data);
     // Heartbeats come every second from every speaker: shown together.
     state = { ...state, pulses: { ...state.pulses, [p.device_id]: p } };
     later ||= window.setTimeout(tell, 500);
   });
   es.onerror = () => {
+    if (stream !== es) return;
     set({ on: false });
-    if (es?.readyState === EventSource.CLOSED) { es = null; timer = window.setTimeout(() => subs.size && open(), 5000); }
+    if (es?.readyState === EventSource.CLOSED) { es = null; notifyExperience(); timer = window.setTimeout(() => subs.size && open(), 5000); }
   };
 }
 
 function subscribe(f: () => void) {
+  if (!enabled) return () => {};
   subs.add(f);
   if (!es) { clearTimeout(timer); open(); }
   return () => {

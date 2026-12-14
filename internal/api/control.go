@@ -62,6 +62,9 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "device_off", "这台音箱没有接入。先在音箱页把它设为「观察」或「接管」")
 		return
 	}
+	if !s.requireHomeControl(w, r) {
+		return
+	}
 	switch req.Action {
 	case takeover.ControlVolume:
 		err = s.Engine.SetVolume(r.Context(), d.DeviceID, *req.Volume)

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, type Controls, type Device, type Hush, type Mode, type PlayMode, type Press, type WatchStatus } from '../api';
 import { here, hereName, useHere } from '../here';
+import { localPlayer } from '../experience';
 import { onDeck, songOf, useLive } from '../live';
 import { Deck, playModes } from './Deck';
 import { HereQueue, SpeakerQueue } from './Queue';
@@ -296,7 +297,7 @@ export function HereButtons({ foot, tail }: { foot?: ReactNode; tail?: ReactNode
       {open && <HereQueue onClose={() => setOpen(false)} />}
       {sound && <Sheet title="音效" onClose={() => setSound(false)}>
         <EQPicker value={h.eq} onPick={(name) => { if (!here.eq(name)) say({ tone: 'bad', text: '这个浏览器不能调音效' }); }} />
-        <p className="eq-note">只作用在这台设备上。小爱音箱不接受外来音效；电视在电视上选。</p>
+        <p className="eq-note">{localPlayer() ? '音效只作用在这台设备上。' : '只作用在这台设备上。小爱音箱不接受外来音效；电视在电视上选。'}</p>
       </Sheet>}
       {toast}
     </>
@@ -308,7 +309,7 @@ const bandName = (hz: number) => hz >= 1000 ? `${Math.round(hz / 100) / 10}k` : 
 const fullScale = 7;
 
 /** Sound presets: the five bands of the chosen one as faders, and the presets as a plain list. */
-function EQPicker({ value, onPick }: { value: string; onPick: (name: EQName) => void }) {
+export function EQPicker({ value, onPick }: { value: string; onPick: (name: EQName) => void }) {
   const p = eqPreset(value);
   return (
     <div className="fx">

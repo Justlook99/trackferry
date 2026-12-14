@@ -16,9 +16,13 @@
             </Grid>
 
             <!-- 2. 主聚焦舞台：原话 + 命中来源 + 渡河节点 + 分段耗时比例时间轴 Scrub -->
-            <Border CornerRadius="20" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="26,22">
+            <Border x:Name="FocusPanel" Visibility="Collapsed" CornerRadius="20" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="26,22">
                 <StackPanel Spacing="18">
-                    <Grid>
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
                         <StackPanel Spacing="6">
                             <TextBlock x:Name="FocusSpokenText" Text="“播放林渡舟的夜渡潮声”" FontSize="24" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" TextWrapping="Wrap" />
                             <StackPanel Orientation="Horizontal" Spacing="10">
@@ -30,7 +34,7 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Spacing="2">
+                        <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Top" Spacing="2">
                             <TextBlock x:Name="FocusTotalMsText" Text="1,180 ms" FontSize="18" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" HorizontalAlignment="Right" />
                             <TextBlock x:Name="FocusDeviceTimeText" Text="客厅小爱 · 10:41" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" HorizontalAlignment="Right" />
                         </StackPanel>

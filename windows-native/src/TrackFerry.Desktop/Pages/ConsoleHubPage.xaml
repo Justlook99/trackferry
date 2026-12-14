@@ -198,19 +198,29 @@
             </Grid.RowDefinitions>
 
             <Grid Padding="28,10,28,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <Button Style="{StaticResource TfIconButtonStyle}" Click="OnBackToMoreClick" Padding="8,6">
+                    <Button Style="{StaticResource TfIconButtonStyle}" Click="OnBackClick" Padding="8,6">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <controls:MorphIcon Kind="Back" Size="12" />
-                            <TextBlock Text="更多" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" />
+                            <TextBlock x:Name="ParentTitleText" Text="更多" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" />
                         </StackPanel>
                     </Button>
                     <TextBlock Text="/" FontSize="13" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
                     <TextBlock x:Name="SubPageTitleText" Text="设置" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
                 </StackPanel>
+                <HyperlinkButton x:Name="ClaimLink" Grid.Column="1" Visibility="Collapsed" NavigateUri="https://tfapi.iuio.de/claim" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <controls:MorphIcon Kind="Edit" Size="12" Foreground="{ThemeResource TfStoneHiBrush}" />
+                        <TextBlock Text="凭单号修改我的名片" FontSize="13" Foreground="{ThemeResource TfInkBrush}" />
+                    </StackPanel>
+                </HyperlinkButton>
             </Grid>
 
-            <Frame x:Name="HubFrame" Grid.Row="1" Background="Transparent" />
+            <Frame x:Name="HubFrame" Grid.Row="1" Background="Transparent" Navigated="OnHubNavigated" />
         </Grid>
     </Grid>
 </Page>

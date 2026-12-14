@@ -159,10 +159,26 @@ components:
             - type: array
               items:
                 type: string
-          description: 可管理闹钟的音箱列表；管理员为 "*"
+          description: 全功能管理员为 "*"，纯听模式固定为空数组
         manage_lists:
           type: string
           enum: [all, some]
+
+    PlaybackExperience:
+      type: object
+      required: [policy, mode, can_change_mode]
+      properties:
+        policy: { type: string, enum: [switchable, local_only] }
+        mode: { type: string, enum: [home_control, local_player] }
+        can_change_mode: { type: boolean }
+      oneOf:
+        - properties:
+            policy: { const: switchable }
+            can_change_mode: { const: true }
+        - properties:
+            policy: { const: local_only }
+            mode: { const: local_player }
+            can_change_mode: { const: false }
 
     ClientMeResponse:
       type: object
@@ -172,6 +188,9 @@ components:
           $ref: '#/components/schemas/ClientUser'
         can:
           $ref: '#/components/schemas/ClientCapabilities'
+        server_id: { type: string }
+        experience:
+          $ref: '#/components/schemas/PlaybackExperience'
 
     DeviceMetaRequest:
       type: object
@@ -564,7 +583,7 @@ paths:
         - DeviceBearer: []
       responses:
         '200': { description: 服务端版本状态 }
-        '403': { description: 仅管理员可检查服务端更新 }
+        '403': { description: 仅全功能管理员可检查服务端更新，纯听模式返回 local_only }
   /api/client/v1/update/server/install:
     post:
       summary: 管理员安装服务端新版并重启
@@ -572,7 +591,7 @@ paths:
         - DeviceBearer: []
       responses:
         '202': { description: 服务端已开始准备更新 }
-        '403': { description: 仅管理员可更新服务端 }
+        '403': { description: 仅全功能管理员可更新服务端，纯听模式返回 local_only }
         '409': { description: 当前不可安装 }
 
   /api/client/v1/ping:
@@ -876,6 +895,11 @@ paths:
   /api/client/v1/me:
     get:
       summary: 获取当前设备所属用户身份与权限能力
+      parameters:
+        - name: X-TrackFerry-Experience
+          in: header
+          description: 传 1 时返回当前服务端标识和有效播放体验。权限裁决始终生效。
+          schema: { type: string, enum: ['1'] }
       tags: [Auth]
       security:
         - DeviceBearer: []
@@ -888,6 +912,50 @@ paths:
                 $ref: '#/components/schemas/ClientMeResponse'
         '401':
           description: 未登录或设备令牌已失效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/client/v1/me/experience:
+    put:
+      summary: 切换当前原生客户端的播放体验
+      tags: [Auth]
+      security:
+        - DeviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              additionalProperties: false
+              properties:
+                mode:
+                  type: string
+                  enum: [local_player, home_control]
+      responses:
+        '200':
+          description: 当前设备播放体验已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [experience]
+                properties:
+                  experience:
+                    $ref: '#/components/schemas/PlaybackExperience'
+        '400':
+          description: 播放体验无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 设备令牌失效
+        '403':
+          description: 账号被锁定为纯听模式
           content:
             application/json:
               schema:
@@ -1190,11 +1258,13 @@ paths:
         - DeviceQueryToken: []
       responses:
         '200':
-          description: text/event-stream 事件流
+          description: text/event-stream 事件流。使用模式变更后收到 experience_changed 时重读身份。
           content:
             text/event-stream:
               schema:
                 type: string
+        '403':
+          description: 纯听模式不订阅家庭事件，错误码 local_only
 
   /api/client/v1/search:
     get:
@@ -1550,9 +1620,10 @@ paths:
         - DeviceBearer: []
       responses:
         '200':
-          description: 输出设备列表
+          description: 输出设备列表。纯听模式返回空列表，不访问家庭设备。
           content:
             application/json:
+              example: { speakers: [], tvs: [], now_ms: 1700000000000 }
               schema:
                 type: object
                 required: [speakers, tvs, now_ms]
@@ -1584,6 +1655,8 @@ paths:
       responses:
         '200':
           description: 电视播放状态和当前队列
+        '403':
+          description: 纯听模式禁止读取快照，错误码 local_only
         '409':
           description: 设备离线
 
@@ -1609,6 +1682,8 @@ paths:
       responses:
         '200':
           description: 设备已确认操作
+        '403':
+          description: 纯听模式禁止远程控制，错误码 local_only
         '202':
           description: 指令已下发，尚未确认
         '409':
@@ -1644,6 +1719,8 @@ paths:
                   confirmed:
                     type: boolean
                     enum: [true]
+        '403':
+          description: 纯听模式禁止接力，错误码 local_only
         '504':
           description: 目标未及时确认，源设备继续播放
         '202':

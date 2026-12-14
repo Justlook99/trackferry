@@ -101,10 +101,15 @@ class LiveEventClient(
     val state: StateFlow<LiveSnapshot> = _state.asStateFlow()
 
     private var streamJob: Job? = null
+    private var streamCall: okhttp3.Call? = null
+    private var generation = 0L
     internal var onUpdate: ((String, String) -> Unit)? = null
+    internal var onExperienceChanged: ((String) -> Unit)? = null
 
+    @Synchronized
     fun ensureRunning() {
         if (streamJob?.isActive == true) return
+        val epoch = ++generation
         streamJob = scope.launch(Dispatchers.IO) {
             while (isActive) {
                 val conn = runCatching { connectionProvider() }.getOrNull()
@@ -121,7 +126,12 @@ class LiveEventClient(
                     if (token.isNotBlank()) {
                         reqBuilder.header("Authorization", "Bearer $token")
                     }
-                    sseClient.newCall(reqBuilder.build()).execute().use { resp ->
+                    val call = sseClient.newCall(reqBuilder.build())
+                    synchronized(this@LiveEventClient) {
+                        if (generation != epoch || !isActive) return@launch
+                        streamCall = call
+                    }
+                    call.execute().use { resp ->
                         if (!resp.isSuccessful) error("SSE HTTP ${resp.code}")
                         val body = resp.body ?: error("empty SSE body")
                         val reader = BufferedReader(InputStreamReader(body.byteStream(), Charsets.UTF_8))
@@ -137,8 +147,15 @@ class LiveEventClient(
                                 }
                                 line.isBlank() -> {
                                     if (dataBuf.isNotEmpty()) {
-                                        if (eventName == "update") onUpdate?.invoke(token, dataBuf.toString())
-                                        else handleEvent(eventName, dataBuf.toString())
+                                        if (eventName == "experience_changed") {
+                                            if (isActive) onExperienceChanged?.invoke(token)
+                                            return@launch
+                                        }
+                                        synchronized(this@LiveEventClient) {
+                                            if (generation != epoch || !isActive) return@launch
+                                            if (eventName == "update") onUpdate?.invoke(token, dataBuf.toString())
+                                            else handleEvent(eventName, dataBuf.toString())
+                                        }
                                         dataBuf.setLength(0)
                                     }
                                     eventName = ""
@@ -146,16 +163,30 @@ class LiveEventClient(
                             }
                         }
                     }
+                }.onFailure {
+                    if (isActive && onExperienceChanged != null) {
+                        delay(3_000L)
+                        if (isActive) onExperienceChanged?.invoke(token)
+                        return@launch
+                    }
                 }
-                _state.value = _state.value.copy(connected = false)
+                synchronized(this@LiveEventClient) {
+                    if (generation != epoch || !isActive) return@launch
+                    streamCall = null
+                    _state.value = _state.value.copy(connected = false)
+                }
                 delay(3_000L)
             }
         }
     }
 
+    @Synchronized
     fun stop() {
+        generation++
         streamJob?.cancel()
         streamJob = null
+        streamCall?.cancel()
+        streamCall = null
         _state.value = LiveSnapshot()
     }
 

@@ -7,6 +7,7 @@ import { Sheet } from './Sheet';
 import { useToast } from './Toast';
 import { WriteResults } from './WriteResults';
 import { useServersSaid } from '../servers-said';
+import { localPlayer } from '../experience';
 
 const listIcon = <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2 5h11M2 10h11M2 15h7M15.5 11v7M12 14.5h7" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>;
 const plusIcon = <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 3.5v13M3.5 10h13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>;
@@ -80,7 +81,7 @@ export function AddToSheet({ song, title, onClose, say }: { song: SongRef; title
       return () => { live = false; };
     }
     Promise.all([
-      api.acquire().catch(() => null),
+      localPlayer() ? Promise.resolve(null) : api.acquire().catch(() => null),
       api.playlists('all').catch(() => api.playlists('local')),
     ]).then(([acq, pl]) => {
       if (!live) return;
@@ -103,7 +104,12 @@ export function AddToSheet({ song, title, onClose, say }: { song: SongRef; title
     setBusy(true);
     setError('');
     try {
-      const r = await api.addToPlaylists(ids, song);
+      const r = localPlayer() ? { targets: await Promise.all(ids.map(async (id): Promise<WriteTarget> => {
+        try {
+          const response = await api.addToPlaylist(id, song.track_id ? { track_id: song.track_id } : { key: song.key! });
+          return { id, name, status: response.queued ? 'queued' : response.changed ? 'changed' : 'unchanged' };
+        } catch (err) { return { id, name, status: 'failed', message: (err as Error).message }; }
+      })) } : await api.addToPlaylists(ids, song);
       const targets = [...(previous ?? []).filter((target) => !ids.includes(target.id)), ...r.targets];
       const changed = targets.filter((target) => target.status === 'changed').length;
       const queued = targets.filter((target) => target.status === 'queued').length;

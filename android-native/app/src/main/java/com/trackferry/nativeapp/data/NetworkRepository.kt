@@ -335,7 +335,10 @@ class NetworkRepository(
     private val _library = MutableStateFlow(LibrarySnapshot())
     override val library: StateFlow<LibrarySnapshot> = _library.asStateFlow()
 
-    val liveClient = LiveEventClient(scope = scope) { resolveConnection() }
+    @Volatile private var homeAllowed = true
+    val canUseHomeControl get() = homeAllowed
+    private val homeGeneration = AtomicLong()
+    val liveClient = LiveEventClient(scope = scope) { if (homeAllowed) resolveConnection() else null }
     val liveState: StateFlow<LiveSnapshot> = liveClient.state
 
     private val _outputTargets = MutableStateFlow(
@@ -617,6 +620,17 @@ class NetworkRepository(
                 put("title", it.title)
                 put("artist", it.artist)
             }
+        }
+        if (!homeAllowed) {
+            song.remove("title")
+            song.remove("artist")
+            val reply = confirmedWrite("POST", "/api/library/playlists/${encodePathSegment(playlistId)}/tracks", song).getOrThrow()
+            if (reply.optBoolean("queued")) onWriteError("正在转存，入库后自动加入歌单")
+            else if (reply.getBoolean("changed")) {
+                if (track != null) playlistTracksCache.computeIfPresent(playlistId) { _, rows -> rows + track }
+                updatePlaylist(playlistId) { it.copy(trackIds = it.trackIds + trackId, trackCount = it.trackCount + 1) }
+            }
+            return
         }
         val body = JSONObject().put("ids", JSONArray().put(playlistId)).put("song", song)
         val response = confirmedWrite("POST", "/api/lists/playlist-writes", body).getOrThrow()
@@ -1220,21 +1234,28 @@ class NetworkRepository(
 
     private suspend fun refreshLibrarySideData(gen: Long, baseUrl: String, token: String) {
         // 顺带刷新可接力输出设备、在线音源元信息（含 Subsonic 名称/角标）与网易云关注歌单，失败不影响曲库同步结果
-        liveClient.ensureRunning()
-        apiService.getOutputs(baseUrl, token).onSuccess { targets ->
-            if (targets.isNotEmpty() && gen == syncGeneration.get()) {
-                _outputTargets.value = targets
-            }
+        val epoch = homeGeneration.get()
+        fun current() = homeAllowed && epoch == homeGeneration.get() && gen == syncGeneration.get()
+        if (current()) {
+            liveClient.ensureRunning()
+        } else {
+            return
         }
+        apiService.getOutputs(baseUrl, token).onSuccess { targets ->
+            publishOutputs(epoch, targets)
+        }
+        if (!current()) return
         postAdminJson(baseUrl, token, "GET", "/api/sources", null).onSuccess { res ->
-            if (gen == syncGeneration.get()) {
+            if (current()) {
                 SourceCatalog.learnFromSourcesJson(res.optJSONArray("sources"), whole = true)
             }
         }
         // 拉取完整歌单列表（含飞牛音乐、Navidrome、Jellyfin、Emby 与本地歌单），解决 /api/client/v1/library/sync 仅返回部分本地歌单的问题
+        if (!current()) return
         refreshPlaylists()
+        if (!current()) return
         postAdminJson(baseUrl, token, "GET", "/api/lists/netease", null).onSuccess { res ->
-            if (gen != syncGeneration.get()) return@onSuccess
+            if (!current()) return@onSuccess
             val linkedFlag = if (res.has("linked")) res.optBoolean("linked", false) else null
             val arr = res.optJSONArray("lists") ?: res.optJSONArray("playlists") ?: res.optJSONArray("items")
             val parsed: List<NeteasePlaylist>? = if (arr != null) {
@@ -1267,8 +1288,9 @@ class NetworkRepository(
                 )
             }
         }
+        if (!current()) return
         postAdminJson(baseUrl, token, "GET", "/api/lists/netease/mine", null).onSuccess { res ->
-            if (gen != syncGeneration.get()) return@onSuccess
+            if (!current()) return@onSuccess
             val arr = res.optJSONArray("lists") ?: res.optJSONArray("playlists") ?: res.optJSONArray("items")
             val followedIds = _library.value.neteasePlaylists.map { it.id.substringAfterLast(':') }.toSet()
             val hasLiked = _library.value.neteasePlaylists.any { it.liked }
@@ -1305,6 +1327,28 @@ class NetworkRepository(
             _library.update { cur -> cur.copy(neteaseLinked = true, neteaseAccountPlaylists = parsed) }
         }
 
+    }
+
+    @Synchronized
+    private fun publishOutputs(epoch: Long, targets: List<OutputTarget>) {
+        if (homeAllowed && epoch == homeGeneration.get() && targets.isNotEmpty()) _outputTargets.value = targets
+    }
+
+    @Synchronized
+    fun setHomeControlAllowed(allowed: Boolean) {
+        if (homeAllowed == allowed) return
+        homeAllowed = allowed
+        homeGeneration.incrementAndGet()
+        if (!allowed) {
+            liveClient.stop()
+            _outputTargets.update { targets -> targets.filter { it.kind == OutputKind.Local } }
+        }
+    }
+
+    fun resumeHomeControl() {
+        val (base, token) = resolveConnection() ?: return
+        val generation = syncGeneration.get()
+        scope.launch { refreshLibrarySideData(generation, base, token) }
     }
 
     override suspend fun loginWithPassword(
@@ -1347,12 +1391,20 @@ class NetworkRepository(
 
     /** 主动刷新可接力输出设备列表（打开「看哪台音箱」或「切换输出」前调用）。 */
     suspend fun refreshOutputs(): Result<List<OutputTarget>> {
+        val epoch = homeGeneration.get()
+        if (!homeAllowed) {
+            val local = _outputTargets.value.firstOrNull { it.kind == OutputKind.Local } ?: OutputTarget(
+                id = "local", name = "本机", subtitle = "Android 手机 · 实时直出",
+                kind = OutputKind.Local, isOnline = true, volume = 0.85f,
+            )
+            _outputTargets.value = listOf(local)
+            return Result.success(listOf(local))
+        }
         val (baseUrl, token) = resolveConnection()
             ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
-        return apiService.getOutputs(baseUrl, token).onSuccess { targets ->
-            if (targets.isNotEmpty()) {
-                _outputTargets.value = targets
-            }
+        return apiService.getOutputs(baseUrl, token).map { targets ->
+            publishOutputs(epoch, targets)
+            if (epoch == homeGeneration.get() && homeAllowed) targets else _outputTargets.value
         }
     }
 
@@ -1371,6 +1423,7 @@ class NetworkRepository(
     }
 
     suspend fun takeSpeakerSnapshot(deviceId: String, qualityKey: String = "original"): Result<SpeakerHandoffSnapshot> {
+        if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
         val (baseUrl, token) = resolveConnection()
             ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
         return apiService.getSpeakerHandoffSnapshot(baseUrl, token, deviceId, qualityKey)
@@ -1383,12 +1436,14 @@ class NetworkRepository(
     }
 
     suspend fun fetchSpeakerControlState(deviceId: String): Result<SpeakerControlState> {
+        if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
         val (baseUrl, token) = resolveConnection()
             ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
         return apiService.getSpeakerControlState(baseUrl, token, deviceId)
     }
 
     suspend fun enqueueAcquire(track: Track): Result<String> {
+        if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
         val (baseUrl, token) = resolveConnection()
             ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
         val onlineKey = resolveOnlineKeyForTrack(track)
@@ -1423,6 +1478,7 @@ class NetworkRepository(
     }
 
     suspend fun pauseSpeakerHandoff(deviceId: String, runId: Long): Result<Boolean> {
+        if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
         val (baseUrl, token) = resolveConnection()
             ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
         return apiService.pauseSpeakerHandoff(baseUrl, token, deviceId, runId)
@@ -1452,6 +1508,7 @@ class NetworkRepository(
         sessionMs: Long = 0L,
         explicitItems: List<HandoffRefItem>? = null,
     ): Result<Boolean> {
+        if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
         val (baseUrl, token) = resolveConnection()
             ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
         val targetType = when (target.kind) {
@@ -1499,6 +1556,7 @@ class NetworkRepository(
     )
 
     suspend fun tvSnapshot(id: String): Result<TvSnapshot> = withContext(Dispatchers.IO) {
+        if (!homeAllowed) return@withContext Result.failure(IllegalStateException("当前使用纯听模式"))
         val (base, token) = resolveConnection()
             ?: return@withContext Result.failure(IllegalStateException("未连接服务器"))
         postAdminJson(base, token, "GET", "/api/client/v1/outputs/${encodePathSegment(id)}/snapshot", null).mapCatching { response ->
@@ -1517,6 +1575,7 @@ class NetworkRepository(
     }
 
     suspend fun tvQueueCommand(snapshot: TvSnapshot, action: String, index: Int): Result<Unit> {
+        if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
         if (snapshot.revision.isBlank() || index !in snapshot.tracks.indices)
             return Result.failure(IllegalStateException("队列已更新，请刷新"))
         val body = JSONObject().put("action", action).put("index", index).put("revision", snapshot.revision)
@@ -1526,6 +1585,7 @@ class NetworkRepository(
     }
 
     suspend fun queueRemote(target: OutputTarget, track: Track, next: Boolean): Result<String> {
+        if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
         val tv = target.kind == OutputKind.Tv || target.kind == OutputKind.Cast
         val body = TfCoreBridge.clientPolicy("queue_insert") {
             put("tv", tv)
@@ -1551,6 +1611,7 @@ class NetworkRepository(
         mode: String? = null,
         positionMs: Long? = null,
     ): Result<JSONObject> {
+        if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
         val (baseUrl, token) = resolveConnection()
             ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
         if (target.kind == OutputKind.Local) return Result.success(JSONObject())

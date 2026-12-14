@@ -142,7 +142,7 @@ func (s *Server) libraryPlaylists(w http.ResponseWriter, r *http.Request) {
 		var err error
 		if source == "all" {
 			all, unavailable, err = s.Lists.PlaylistInventory(ctx)
-			if err == nil && strings.HasPrefix(r.URL.Path, tvAPI+"/") {
+			if err == nil && (strings.HasPrefix(r.URL.Path, tvAPI+"/") || r.URL.Path == clientAPI+"/playlists") {
 				if synced, syncErr := s.Lists.Mirrors(ctx); syncErr == nil {
 					all = append(all, synced...)
 				}

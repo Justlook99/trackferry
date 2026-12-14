@@ -1644,6 +1644,7 @@ private const val PARTNERS_PAGE_SIZE = 8
 fun PartnersFullScreen(
     funding: FundingViewData,
     onBack: () -> Unit,
+    backLabel: String = "设置",
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
@@ -1735,7 +1736,7 @@ fun PartnersFullScreen(
                 start = DesignTokens.Layout.gutterDp,
                 end = DesignTokens.Layout.gutterDp,
                 top = DesignTokens.Layout.dockBottomMarginDp,
-                bottom = DesignTokens.Layout.nowBarBottomOffsetDp * 2,
+                bottom = DesignTokens.Layout.nowBarBottomOffsetDp * 2 + navBarBottom(),
             ),
             verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.gutterDp),
         ) {
@@ -1746,7 +1747,7 @@ fun PartnersFullScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    GlassBackPill(label = "设置", onClick = onBack)
+                    GlassBackPill(label = backLabel, onClick = onBack)
                     Text(
                         text = "凭单号修改名片 ↗",
                         color = palette.stone,
@@ -2608,6 +2609,7 @@ fun PartnersFullScreen(
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) {
             (LocalView.current.parent as? DialogWindowProvider)?.window?.setDimAmount(0f)
+            val blurred = com.trackferry.nativeapp.design.dialogBackdrop(true)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2620,6 +2622,7 @@ fun PartnersFullScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(enabled = false) {},
+                    fillOverride = palette.sheetSolid.copy(alpha = if (blurred) 0.72f else 1f),
                     elevation = DesignTokens.Layout.dockCapsulePaddingDp * 0,
                     shape = RoundedCornerShape(DesignTokens.Layout.dockCapsuleRadiusDp),
                 ) {

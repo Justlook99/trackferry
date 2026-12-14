@@ -378,9 +378,11 @@ class ClientApiService(
     }
 
     /** 查询当前设备所属用户与权限能力（`GET /api/client/v1/me`）。 */
-    suspend fun fetchMe(baseUrl: String, token: String): Result<com.trackferry.nativeapp.model.ClientMeInfo> = withContext(Dispatchers.IO) {
+    suspend fun fetchMe(baseUrl: String, token: String, known: Boolean = false, expectedServer: String = ""): Result<com.trackferry.nativeapp.model.ClientMeInfo> = withContext(Dispatchers.IO) {
         runCatching {
-            val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/client/v1/me", token).get().build()
+            val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/client/v1/me", token)
+                .header("X-TrackFerry-Experience", "1")
+                .get().build()
             baseClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) error(extractErrorMessage(body, "获取账号信息失败：HTTP ${resp.code}"))
@@ -389,6 +391,21 @@ class ClientApiService(
                 val canObj = root.getJSONObject("can")
                 val role = userObj.getString("role")
                 val isAdmin = role.equals("admin", ignoreCase = true)
+                val server = root.optString("server_id", "")
+                val confirmed = userObj.optLong("id") > 0L && role in listOf("admin", "member") &&
+                    userObj.optString("name").isNotBlank() && canObj.opt("settings") is Boolean &&
+                    (!root.has("experience") || server.isNotBlank()) &&
+                    (server.isBlank() || expectedServer.isBlank() || expectedServer == server)
+                check(confirmed) { "暂时无法确认播放权限" }
+                val experience = TfCoreBridge.clientPolicy("experience") {
+                    put("confirmed", confirmed)
+                    put("known", known)
+                    put("present", root.has("experience"))
+                    put("value", root.opt("experience"))
+                } as? JSONObject ?: if (!known && !root.has("experience")) JSONObject().put("mode", "legacy").put("can_change_mode", false)
+                else error("暂时无法确认播放权限")
+                val mode = experience.getString("mode")
+                check(mode != "unconfirmed") { "暂时无法确认播放权限" }
                 val alarmRaw = canObj.opt("alarm_devices")
                 var allAlarms = false
                 val alarmSet = mutableSetOf<String>()
@@ -407,11 +424,27 @@ class ClientApiService(
                     username = userObj.optString("username"),
                     displayName = userObj.optString("name").ifBlank { "身份待确认" },
                     role = role,
-                    canSettings = isAdmin && canObj.optBoolean("settings"),
-                    allAlarmDevices = allAlarms,
-                    alarmDevices = alarmSet,
+                    canSettings = mode != "local_player" && isAdmin && canObj.optBoolean("settings"),
+                    allAlarmDevices = mode != "local_player" && allAlarms,
+                    alarmDevices = if (mode == "local_player") emptySet() else alarmSet,
                     manageLists = canObj.optString("manage_lists", "none"),
+                    experienceMode = mode,
+                    canChangeMode = experience.getBoolean("can_change_mode"),
+                    serverId = server.ifBlank { expectedServer },
                 )
+            }
+        }
+    }
+
+    suspend fun setExperience(baseUrl: String, token: String, mode: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(mode == "home_control" || mode == "local_player")
+            val request = authorizedBuilder("${baseUrl.trimEnd('/')}/api/client/v1/me/experience", token)
+                .put(JSONObject().put("mode", mode).toString().toRequestBody(jsonMediaType)).build()
+            baseClient.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) error(extractErrorMessage(raw, "无法保存使用模式"))
+                check(JSONObject(raw).getJSONObject("experience").getString("mode") == mode) { "暂时无法确认播放权限" }
             }
         }
     }
@@ -811,9 +844,11 @@ class ClientApiService(
         baseUrl: String,
         token: String,
         qualityKey: String = "original",
+        libraryRandom: Boolean = false,
     ): Result<Pair<String, List<Track>>> = withContext(Dispatchers.IO) {
         runCatching {
-            val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/here?source=random", token)
+            val source = if (libraryRandom) "library_random" else "random"
+            val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/here?source=$source", token)
                 .get()
                 .build()
             baseClient.newCall(req).execute().use { resp ->

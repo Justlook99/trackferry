@@ -315,6 +315,12 @@ class PlaybackStore(
         syncClockAnchor(curPos, _state.value.durationMs, playing)
     }
 
+    internal fun remotePlayAction(playing: Boolean, sandbox: Boolean): String? {
+        if (sandbox || _state.value.outputTargetId == "local") return null
+        setOptimisticPlaying(playing)
+        return if (playing) "play" else "pause"
+    }
+
     fun setBuffering(buffering: Boolean) {
         _state.update { it.copy(isBuffering = buffering) }
     }

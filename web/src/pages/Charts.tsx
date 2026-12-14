@@ -13,6 +13,7 @@ import { songPicture, useBackdrop } from '../stage/Stage';
 import { lookFor } from './Search';
 import { sourceDisplayName, sourceTooltip } from '../route';
 import { useFit } from '../fit';
+import { localPlayer } from '../experience';
 
 type Nav = (p: Place, from?: Element | null) => void;
 type Detail = { list: ListInfo; entries: ListEntry[]; tracks: Track[]; summary: ListSummary };
@@ -214,7 +215,7 @@ export function Charts({ at, devices, navigate }: { at?: string; devices: Device
               {plays > 0 && <Play what={{ collection: from }} title={show === 'library' ? `${title}里曲库有的歌` : title} devices={devices} label={show === 'library' ? `播放这 ${s.library} 首` : plays < s.total ? `播放 ${plays} 首` : `播放全榜 ${plays} 首`} ordered="按名次" />}
               <button type="button" className="btn btn-small btn-line" disabled={busy} onClick={save}>{busy ? '正在存…' : '存成歌单'}</button>
             </div>
-            <p className="bd-when num">{p?.name} · {ago(d.list.synced_ms)}更新{s.library < s.total && <> · <a href={`/api/lists/${encodeURIComponent(id)}/missing.csv`} download>导出曲库没有的</a></>}</p>
+            <p className="bd-when num">{p?.name} · {ago(d.list.synced_ms)}更新{!localPlayer() && s.library < s.total && <> · <a href={`/api/lists/${encodeURIComponent(id)}/missing.csv`} download>导出曲库没有的</a></>}</p>
             {p && !p.plays && <p className="bd-when">QQ 音乐的歌这里放不了：曲库没有的，按歌名到开着的平台上找。</p>}
             {dead > 0 && <p className="bd-when">{dead} 首刚试过放不了（多是会员歌，别家也没有），放的时候自动跳过，半天后再试；点一下去搜别的版本。</p>}
             {none - dead > 0 && <p className="bd-when">{none - dead} 首在开着的音源上都没找到，放的时候跳过；点一下去搜。</p>}

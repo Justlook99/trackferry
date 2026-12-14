@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { HERE, lookAt, selectNewTV, usePick } from '../ear';
 import { hereNow } from '../here';
 import { takesNewTV } from '../output-rule';
@@ -26,6 +26,7 @@ export function TVPresence({ place, navigate, pairing, setPairing }: { place: Pl
   const ignored = useRef('');
   const [notice, setNotice] = useState('');
   const [code, setCode] = useState('');
+  const [password, setPassword] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const blocked = place.page === 'welcome';
@@ -58,14 +59,17 @@ export function TVPresence({ place, navigate, pairing, setPairing }: { place: Pl
 
   const close = () => {
     if (pending) ignored.current = pending.id;
-    setCode(''); setError(''); setPairing(false);
+    setCode(''); setPassword(undefined); setError(''); setPairing(false);
   };
   const pair = async (e: FormEvent) => {
     e.preventDefault();
     if (busy || code.length !== 6) return;
     setBusy(true); setError('');
-    try { await api.pairTV(code); close(); }
-    catch (e) { setError((e as Error).message); }
+    try { await api.pairTV(code, password); close(); }
+    catch (error) {
+      if (error instanceof ApiError && error.code === 'tv_password_required') setPassword('');
+      else setError((error as Error).message);
+    }
     finally { setBusy(false); }
   };
   const arrived = outputs.find((d) => d.online && d.id === notice);
@@ -81,8 +85,13 @@ export function TVPresence({ place, navigate, pairing, setPairing }: { place: Pl
       <form className="device-pair-form" onSubmit={pair}>
         <p>{pending ? `${pending.name} 正在等待配对。` : '打开电视上的 TrackFerry，选择这台服务器。'}</p>
         <label htmlFor="device-code">电视上的 6 位数字</label>
-        <input id="device-code" autoComplete="off" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} placeholder="000000" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} />
-        <button className="btn btn-primary" disabled={busy || code.length !== 6}>{busy ? '正在配对…' : '确认配对'}</button>
+        <input id="device-code" disabled={busy} autoComplete="off" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} placeholder="000000" value={code} onChange={(event) => { setCode(event.target.value.replace(/\D/g, '').slice(0, 6)); setPassword(undefined); setError(''); }} />
+        {password !== undefined && <>
+          <p>这台电视通过反代或外网连接。请核对电视上的配对码，再输入管理员密码。</p>
+          <label htmlFor="tv-admin-password">管理员密码</label>
+          <input id="tv-admin-password" autoFocus type="password" autoComplete="current-password" required value={password} disabled={busy} onChange={(event) => setPassword(event.target.value)} />
+        </>}
+        <button className="btn btn-primary" disabled={busy || code.length !== 6 || password === ''}>{busy ? '正在配对…' : '确认配对'}</button>
         {error && <p className="field-error" role="alert">{error}</p>}
       </form>
     </Sheet>}

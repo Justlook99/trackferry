@@ -79,8 +79,9 @@ func (s *Store) CreateSessionForUser(ctx context.Context, userID int64, token st
 		userID = 1
 	}
 	name = s.FreeName(ctx, name)
-	_, err := s.db.ExecContext(ctx, "INSERT INTO sessions(token_hash, created_at, expires_at, name, user_id) VALUES (?, ?, ?, ?, ?)",
-		hashToken(token), ts(time.Now()), ts(expires), name, userID)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions(token_hash, created_at, expires_at, name, user_id, experience_mode)
+		VALUES (?, ?, ?, ?, ?, `+initialModeSQL+`)`,
+		hashToken(token), ts(time.Now()), ts(expires), name, userID, userID)
 	return err
 }
 

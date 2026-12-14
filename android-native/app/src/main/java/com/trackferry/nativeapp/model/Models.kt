@@ -189,10 +189,15 @@ data class ClientMeInfo(
     val allAlarmDevices: Boolean = true,
     val alarmDevices: Set<String> = emptySet(),
     val manageLists: String = "all",
+    val experienceMode: String = "legacy",
+    val canChangeMode: Boolean = false,
+    val serverId: String = "",
 ) {
+    val isLocalPlayer: Boolean get() = experienceMode == "local_player"
+    val canUseHomeControl: Boolean get() = experienceMode == "home_control" || experienceMode == "legacy"
     val isAdmin: Boolean get() = role.equals("admin", ignoreCase = true)
     companion object {
-        val Unconfirmed = ClientMeInfo(0L, "", "身份待确认", "unknown", false, false, emptySet(), "none")
+        val Unconfirmed = ClientMeInfo(0L, "", "身份待确认", "unknown", false, false, emptySet(), "none", "unconfirmed")
     }
     val canManageAnyAlarm: Boolean get() = alarmAccess(null)
     fun canManageSpeakerAlarm(deviceId: String): Boolean = alarmAccess(deviceId)

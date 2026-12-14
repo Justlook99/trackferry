@@ -1,6 +1,7 @@
 // Thin client for the TrackFerry management API. Every mutating request carries the
 // CSRF header the server requires for cookie sessions.
 import { learnSources } from './route';
+import { experienceVersion, notifyExperience, remoteEnabled, type Mode as ExperienceMode, type Experience } from './experience.ts';
 
 /** 赞赏进度：仓库里 funding/progress.json 的内容，和它从哪里读到。 */
 export interface Funding { raised: number; backers?: number; updated?: string; note?: string; goals: { at: number; title: string; detail?: string; was?: number; why?: string }[];
@@ -93,7 +94,7 @@ export interface Hook extends Omit<HookConfig, 'signing_secret' | 'clear_signing
 export interface HookResult { at_ms: number; hook: string; url: string; event: string; ok: boolean; status?: number; error?: string; tries: number; cancelled?: boolean; sample?: boolean }
 export type HookTemplateFields = Partial<Record<HookEvent, string[]>>;
 /** What can be sent to a speaker to play. */
-export type Collection = { source: 'favorites'; id?: string } | { source: 'playlist' | 'album'; id: string; /** only the library's songs of the list */ only?: 'library'; /** an album's songs by their titles */ order?: 'title' } | { source: 'artist'; name: string };
+export type Collection = { source: 'library_random' } | { source: 'favorites'; id?: string } | { source: 'playlist' | 'album'; id: string; /** only the library's songs of the list */ only?: 'library'; /** an album's songs by their titles */ order?: 'title' } | { source: 'artist'; name: string };
 export type Single = { source: 'track'; track_id: number } | { source: 'online'; id: string; title?: string; artist?: string };
 /** Online songs in the order shown, played from one of them: what a search typed as an artist or an album found. */
 export type SongList = { source: 'songs'; list: string; songs: { key?: string; track_id?: number; title: string; artist: string }[]; start: number };
@@ -107,7 +108,7 @@ export interface Prep { state?: 'ready' | 'asking' | 'dead'; why?: string; as?: 
 /** A song that comes: where it stands on the list, or which wish it is. */
 export interface Coming { wish?: number; at: number; id: number; title: string; artist: string; cover?: string; duration_ms?: number; source?: string; origin?: string; online?: string; prep?: Prep }
 export interface Queue { on: boolean; list: string; total: number; aside: boolean; mode: PlayMode | ''; wishes: Coming[]; songs: Coming[]; left: number }
-export interface HereListed { id: number; online?: string; ref?: string; source?: string; origin?: string; title: string; artist: string; album?: string; cover?: string; duration_ms: number }
+export interface HereListed { id: number; online?: string; ref?: string; source?: string; origin?: string; title: string; artist: string; album?: string; album_id?: string; cover?: string; duration_ms: number }
 
 export type Mode = 'off' | 'observe' | 'takeover';
 
@@ -628,6 +629,7 @@ export interface UserRecord {
   device_count: number;
   list_ids: string[];
   alarm_devices: string[];
+  experience_policy?: 'local_only' | 'switchable';
 }
 
 export interface UserDevice {
@@ -642,6 +644,8 @@ export interface UserDevice {
 }
 
 export interface Session {
+  experience?: Experience;
+  server_id?: string;
   setup_required: boolean;
   /** 飞牛应用包的安装。 */
   packaged?: boolean;
@@ -783,8 +787,12 @@ export function setUnauthorizedHandler(f: () => void) {
   onUnauthorized = f;
 }
 
-async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, cache?: RequestCache): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, cache?: RequestCache, negotiated = false): Promise<T> {
   const headers: Record<string, string> = { 'X-Requested-With': 'trackferry' };
+  const version = experienceVersion();
+  if (!remoteEnabled() && /^\/api\/(?:devices|tv|cast|observer|commands|takeover|xiaomi|alarms|playing|listening|sources|acquire|feiniu|library\/missing|intent|route|public-url|home|live)(?:[/?]|$)/.test(path))
+    throw new ApiError(403, 'local_only', '当前使用纯听模式');
+  if (path === '/api/session' || negotiated) headers['X-TrackFerry-Experience'] = '1';
   const file = body instanceof Blob ? body : undefined;
   if (body !== undefined) headers['Content-Type'] = file ? file.type || 'application/octet-stream' : 'application/json';
   let res: Response;
@@ -801,6 +809,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     if (signal?.aborted) throw error;
     throw new ApiError(0, 'offline', '连不上 TrackFerry，请确认 NAS 上的服务在运行');
   }
+  if (version !== experienceVersion()) throw new DOMException('登录状态已变化', 'AbortError');
   if (res.status === 204) return undefined as T;
   let data: any = null;
   try {
@@ -808,7 +817,9 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   } catch {
     /* non-JSON error page */
   }
+  if (version !== experienceVersion()) throw new DOMException('登录状态已变化', 'AbortError');
   if (!res.ok) {
+    if (res.status === 403 && data?.error === 'local_only') notifyExperience();
     if (res.status === 401 && !path.startsWith('/api/login') && !path.startsWith('/api/password') && !path.startsWith('/api/me/password') && !path.startsWith('/api/xiaomi/password') && !(path === '/api/feiniu' && method === 'POST')) onUnauthorized();
     throw new ApiError(res.status, data?.error ?? 'http_' + res.status, data?.message ?? (res.status >= 502 && res.status <= 504 ? 'TrackFerry 这会儿没回话，可能正在重启，稍后再试' : res.status >= 500 ? 'TrackFerry 出了点问题，稍后再试' : `没办成（${res.status}）`), data?.detail);
   }
@@ -863,7 +874,7 @@ export const api = {
   castScan: () => request<CastListing>('POST', '/api/cast/scan'),
   castSet: (id: string, on: boolean) => request<CastListing>('PUT', `/api/cast/${encodeURIComponent(id)}`, { on }),
   tvDevices: (signal?: AbortSignal) => request<{ devices: TVDevice[] }>('GET', '/api/tv/devices', undefined, signal),
-  pairTV: (code: string) => request<TVDevice>('POST', '/api/tv/devices', { code }),
+  pairTV: (code: string, password?: string) => request<TVDevice>('POST', '/api/tv/devices', { code, password }),
   renameTV: (id: string, name: string) => request<TVDevice>('PUT', `/api/tv/devices/${encodeURIComponent(id)}`, { name }),
   revokeTV: (id: string) => request<void>('DELETE', `/api/tv/devices/${encodeURIComponent(id)}`),
   update: () => request<UpdateStatus>('GET', '/api/update'),
@@ -873,6 +884,11 @@ export const api = {
   installUpdate: () => request<UpdateStatus>('POST', '/api/update/install'),
   earlyUpdate: (on: boolean) => request<UpdateStatus>('PUT', '/api/update/early', { on }),
   session: () => request<Session>('GET', '/api/session'),
+  setExperience: (mode: ExperienceMode, signal?: AbortSignal) => request<{ experience: Experience }>('PUT', '/api/me/experience', { mode }, signal),
+  experienceMembers: () => request<{ users: UserRecord[] }>('GET', '/api/users', undefined, undefined, 'no-store', true),
+  setExperiencePolicy: (id: number, experience_policy: Experience['policy']) => request<UserRecord>('PATCH', `/api/users/${id}`, { experience_policy }, undefined, 'no-store', true),
+  addExperienceMember: (body: { username: string; display_name: string; password: string; experience_policy: Experience['policy'] }) =>
+    request<UserRecord>('POST', '/api/users', body, undefined, 'no-store', true),
   setup: (setup_code: string, password: string) => request('POST', '/api/setup', { setup_code, password }),
   publicURL: (fresh = false) => request<PublicURL>('GET', '/api/public-url', undefined, undefined, fresh ? 'no-store' : undefined),
   setPublicURL: (url: string) => request<PublicURL>('PUT', '/api/public-url', { url }),
@@ -883,9 +899,9 @@ export const api = {
   changePassword: (current: string, next: string) => request('PUT', '/api/me/password', { current, new: next }),
   meDevices: () => request<{ devices: UserDevice[] }>('GET', '/api/me/devices'),
   kickMeDevice: (kind: 'web' | 'client', devId: string) => request<void>('DELETE', `/api/me/devices/${kind}/${encodeURIComponent(devId)}`),
-  users: () => request<{ users: UserRecord[] }>('GET', '/api/users'),
-  createUser: (d: { username: string; display_name: string; password: string }) => request<UserRecord>('POST', '/api/users', d),
-  updateUser: (id: number, d: { username?: string; display_name?: string; disabled?: boolean }) => request<UserRecord>('PATCH', `/api/users/${id}`, d),
+  users: () => request<{ users: UserRecord[] }>('GET', '/api/users', undefined, undefined, 'no-store', true),
+  createUser: (d: { username: string; display_name: string; password: string; experience_policy?: 'local_only' | 'switchable' }) => request<UserRecord>('POST', '/api/users', d, undefined, undefined, true),
+  updateUser: (id: number, d: { username?: string; display_name?: string; disabled?: boolean; experience_policy?: 'local_only' | 'switchable' }) => request<UserRecord>('PATCH', `/api/users/${id}`, d, undefined, undefined, true),
   resetUserPassword: (id: number, password: string) => request<{ ok: boolean }>('PUT', `/api/users/${id}/password`, { password }),
   deleteUser: (id: number) => request<void>('DELETE', `/api/users/${id}`),
   userDevices: (id: number) => request<{ devices: UserDevice[] }>('GET', `/api/users/${id}/devices`),
@@ -952,7 +968,7 @@ export const api = {
   searchLibrary: (q: string) => request<{ tracks: Track[] | null; artists?: Artist[] | null; albums?: Album[] | null }>('GET', `/api/library/search?q=${encodeURIComponent(q)}`),
   missing: () => request<{ songs: Missing[] }>('GET', '/api/library/missing'),
   dismissMissing: (title: string, artist: string, back = false) => request<{ songs: Missing[] }>('POST', '/api/library/missing/dismiss', { title, artist, back }),
-  addToPlaylist: (guid: string, song: SongRef) => request<{ changed: boolean }>('POST', `/api/library/playlists/${encodeURIComponent(guid)}/tracks`, song),
+  addToPlaylist: (guid: string, song: SongRef) => request<{ changed: boolean; queued?: boolean }>('POST', `/api/library/playlists/${encodeURIComponent(guid)}/tracks`, song),
   isOnlineFavorite: (key: string) => request<FavoriteState>('GET', `/api/library/online/favorite?key=${encodeURIComponent(key)}`),
   favoriteOnline: (key: string, on: boolean, targets?: string[]) => request<FavoriteState>('PUT', '/api/library/online/favorite', { key, on, targets }),
   listsHome: () => request<ListsHome>('GET', '/api/lists'),
@@ -1028,7 +1044,7 @@ export const api = {
   rename: (name: string) => request<{ name: string }>('PUT', '/api/me', { name }),
   favorites: (from = 0, source = '', limit = 0) => request<{ tracks: Track[] | null; entries?: ListEntry[]; total: number; sources?: PlaylistSource[]; unavailable?: PlaylistSource[] | null }>('GET', `/api/library/favorites?from=${from}&source=${encodeURIComponent(source)}${limit ? `&limit=${limit}` : ''}`),
   playlists: (source?: string) => request<{ playlists: ListInfo[]; sources?: PlaylistSource[]; unavailable?: PlaylistSource[] | null; linked?: boolean; home?: ListsHome['home']; writable?: boolean }>('GET', `/api/library/playlists${source ? `?source=${encodeURIComponent(source)}` : ''}`),
-  playlist: (guid: string) => request<{ name: string; coverId?: string; local: boolean; from?: string; tracks: Track[]; entries: ListEntry[]; total: number; random_excluded: boolean; listening: PlaylistListening; resume?: PlaylistResume | null; can_manage?: boolean; managers?: ListManager[] }>('GET', `/api/library/playlists/${encodeURIComponent(guid)}`),
+  playlist: (guid: string) => request<{ name: string; coverId?: string; local: boolean; from?: string; tracks: Track[]; entries: ListEntry[]; total: number; random_excluded: boolean; listening: PlaylistListening; resume?: PlaylistResume | null; read_only?: boolean; can_manage?: boolean; managers?: ListManager[] }>('GET', `/api/library/playlists/${encodeURIComponent(guid)}`),
   setPlaylistListening: (id: string, rules: PlaylistListening) => request<PlaylistListening>('PUT', `/api/lists/${encodeURIComponent(id)}/listening`, rules),
   setRandomExcluded: (id: string, exclude: boolean) => request<{ random_excluded: boolean }>('PUT', `/api/lists/${encodeURIComponent(id)}/random-exclusion`, { exclude }),
   listCovers: () => request<{ ids: string[] }>('GET', '/api/lists/covers'),

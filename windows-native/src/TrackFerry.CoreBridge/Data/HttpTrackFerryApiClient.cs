@@ -29,6 +29,37 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     public event EventHandler<CommandFlowRecord>? LiveFlowReceived;
     public event EventHandler<string>? TokenRevoked;
+    public event EventHandler? ExperienceChanged;
+    public bool HomeControlAllowed { get; set; } = true;
+
+    private void CheckMode(HttpResponseMessage response, string body)
+    {
+        if (response.StatusCode != HttpStatusCode.Forbidden || !HomeControlAllowed) return;
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            if (document.RootElement.ValueKind == JsonValueKind.Object && GetString(document.RootElement, "error") == "local_only")
+                ExperienceChanged?.Invoke(this, EventArgs.Empty);
+        }
+        catch (JsonException) { }
+    }
+
+    private bool AllowsRequest(string path)
+    {
+        if (HomeControlAllowed) return true;
+        var route = path.Split('?')[0];
+        return route is "/api/client/v1/me" or "/api/client/v1/me/experience" or "/api/client/v1/logout"
+            or "/api/client/v1/update" or "/api/client/v1/update/app" or "/api/client/v1/update/app/file"
+            or "/api/me" or "/api/me/password" or "/api/me/devices" or "/api/tech" or "/api/versions"
+            or "/api/here" or "/api/comments" or "/api/charts" or "/api/about/funding" or "/api/lists"
+            || route.StartsWith("/api/me/devices/", StringComparison.Ordinal)
+            || route.StartsWith("/api/charts/", StringComparison.Ordinal)
+            || route.StartsWith("/api/library/playlists/", StringComparison.Ordinal)
+            || route.StartsWith("/api/lists/", StringComparison.Ordinal) && route != "/api/lists/playlist-writes" &&
+               !route.EndsWith("/managers", StringComparison.Ordinal) && !route.EndsWith("/sync", StringComparison.Ordinal)
+            || route.StartsWith("/api/client/v1/", StringComparison.Ordinal) && route.Split('/').ElementAtOrDefault(4)
+                is "playlists" or "favorites" or "lyrics" or "tracks" or "comments" or "charts" or "search";
+    }
 
     public HttpTrackFerryApiClient(string baseUrl, string? bearerToken = null, SandboxTrackFerryApiClient? fallback = null)
     {
@@ -91,16 +122,22 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         }
     }
 
-    private async Task<JsonDocument?> GetJsonAsync(string path, CancellationToken ct)
+    private async Task<JsonDocument?> GetJsonAsync(string path, CancellationToken ct, bool experience = false)
     {
+        if (!AllowsRequest(path)) return null;
         try
         {
             var (req, sentToken) = CreateRequest(HttpMethod.Get, Url(path));
+            if (experience) req.Headers.Add("X-TrackFerry-Experience", "1");
             using (req)
             using (var resp = await _http.SendAsync(req, ct))
             {
                 CheckTokenRejection(resp, sentToken);
-                if (!resp.IsSuccessStatusCode) return null;
+                if (!resp.IsSuccessStatusCode)
+                {
+                    if (resp.StatusCode == HttpStatusCode.Forbidden) CheckMode(resp, await resp.Content.ReadAsStringAsync(ct));
+                    return null;
+                }
                 var text = await resp.Content.ReadAsStringAsync(ct);
                 return string.IsNullOrWhiteSpace(text) ? null : JsonDocument.Parse(text);
             }
@@ -116,11 +153,14 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         string path,
         object? payload,
         CancellationToken ct,
-        TimeSpan? timeoutOverride = null)
+        TimeSpan? timeoutOverride = null,
+        bool experience = false)
     {
+        if (!AllowsRequest(path)) return (false, null, "当前使用纯听模式");
         try
         {
             var (req, sentToken) = CreateRequest(method, Url(path));
+            if (experience) req.Headers.Add("X-TrackFerry-Experience", "1");
             using (req)
             {
                 if (payload is not null)
@@ -144,6 +184,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 {
                     CheckTokenRejection(resp, sentToken);
                     var text = await resp.Content.ReadAsStringAsync(ct);
+                    CheckMode(resp, text);
                     JsonDocument? doc = null;
                     if (!string.IsNullOrWhiteSpace(text))
                     {
@@ -216,6 +257,9 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     public Task<ApiActionResult> LogoutAsync(CancellationToken ct = default)
         => SendJsonAsync(HttpMethod.Post, "/api/logout", new { }, "已退出管理员登录。", ct);
+
+    public Task<ApiActionResult> LogoutDeviceAsync(CancellationToken ct = default)
+        => SendJsonAsync(HttpMethod.Post, "/api/client/v1/logout", new { }, "已退出登录", ct);
 
     // ==================== 2. 小爱音箱与控制 ====================
 
@@ -1261,7 +1305,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     deviceId,
                     "口令试跑",
                     spokenText,
-                    $"{decision} · {source}",
+                    decision == "native" ? "交给小爱" : $"命中{SourceNames.Of(source)}",
                     decision,
                     source,
                     title,
@@ -1269,7 +1313,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     decision == "native" ? "交回小爱" : "命中可接管",
                     ms,
                     DateTimeOffset.Now,
-                    new[] { new FlowStageNode("route", "真实路由试算", "arrived", ms, $"{source} · {title} {artist}".Trim()) });
+                    new[] { new FlowStageNode("route", "试走结果", "arrived", ms, $"{SourceNames.Of(source)} · {title} {artist}".Trim()) });
             }
         }
         return new CommandFlowRecord(
@@ -1291,6 +1335,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     public Task StartLiveStreamAsync(CancellationToken ct = default)
     {
         StopLiveStream();
+        if (!HomeControlAllowed) return Task.CompletedTask;
         _sseCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var token = _sseCts.Token;
         _ = Task.Run(async () =>
@@ -1306,6 +1351,11 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     CheckTokenRejection(resp, sentToken);
                     if (!resp.IsSuccessStatusCode)
                     {
+                        if (resp.StatusCode == HttpStatusCode.Forbidden && ExperienceChanged is not null)
+                        {
+                            CheckMode(resp, await resp.Content.ReadAsStringAsync(token));
+                            if (!HomeControlAllowed) return;
+                        }
                         if (resp.StatusCode == HttpStatusCode.Unauthorized && Volatile.Read(ref _revocationNotified) == 1)
                         {
                             break;
@@ -1316,7 +1366,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     await using var stream = await resp.Content.ReadAsStreamAsync(token);
                     using var reader = new StreamReader(stream);
                     var currentEvent = "";
-                    while (!reader.EndOfStream && !token.IsCancellationRequested)
+                    while (!token.IsCancellationRequested)
                     {
                         var line = await reader.ReadLineAsync(token);
                         if (line is null) break;
@@ -1333,11 +1383,22 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                         if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
                         var json = line["data:".Length..].Trim();
                         if (string.IsNullOrWhiteSpace(json)) continue;
+                        if (token.IsCancellationRequested || !HomeControlAllowed) return;
+                        if (currentEvent == "experience_changed")
+                        {
+                            ExperienceChanged?.Invoke(this, EventArgs.Empty);
+                            return;
+                        }
                         TryDispatchSseEvent(currentEvent, json);
                     }
                 }
                 catch when (!token.IsCancellationRequested)
                 {
+                    if (ExperienceChanged is not null)
+                    {
+                        ExperienceChanged.Invoke(this, EventArgs.Empty);
+                        return;
+                    }
                     await Task.Delay(3000, token);
                 }
                 catch
@@ -1395,12 +1456,16 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             return;
         }
 
-        var idVal = root.TryGetProperty("id", out var idEl) && idEl.ValueKind != JsonValueKind.Null
-            ? $"live-{idEl}"
-            : $"live-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
+        var commandId = GetLong(root, "command_id");
+        var liveId = GetLong(root, "id");
+        if (commandId <= 0 && liveId <= 0) return;
+        var idVal = commandId > 0 ? commandId.ToString() : $"live-{liveId}";
+        var seen = GetLong(root, "seen_ms");
+        var started = GetLong(root, "upstream_ms", seen);
+        var totalMs = 0;
 
         var decision = "takeover";
-        var source = "library";
+        var source = "";
         var title = "";
         var artist = "";
         if (root.TryGetProperty("route", out var rt) && rt.ValueKind == JsonValueKind.Object)
@@ -1409,18 +1474,27 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             source = GetString(rt, "source") ?? source;
             title = GetString(rt, "title") ?? title;
             artist = GetString(rt, "artist") ?? artist;
+            totalMs = GetInt(rt, "ms");
         }
 
-        var outcome = GetBool(root, "done") ? "已完成" : "进行中";
+        var done = GetBool(root, "done");
+        var outcome = SourceNames.Outcome(null, done);
         if (root.TryGetProperty("run", out var runEl) && runEl.ValueKind == JsonValueKind.Object)
         {
-            outcome = GetString(runEl, "outcome") ?? outcome;
-            if (string.IsNullOrWhiteSpace(title) && runEl.TryGetProperty("song", out var sEl) && sEl.ValueKind == JsonValueKind.Object)
+            outcome = SourceNames.Outcome(GetString(runEl, "outcome"), done);
+            var finished = GetLong(runEl, "finished_ms");
+            var began = seen > 0 ? seen : GetLong(runEl, "started_ms");
+            if (began > 0 && finished > began) totalMs = (int)Math.Min(int.MaxValue, finished - began);
+            if (runEl.TryGetProperty("song", out var sEl) && sEl.ValueKind == JsonValueKind.Object)
             {
                 title = GetString(sEl, "title") ?? title;
                 artist = GetString(sEl, "artist") ?? artist;
+                var online = GetString(sEl, "online");
+                source = GetLong(sEl, "track_id") > 0 ? "library" : GetString(sEl, "source") ?? source;
+                if (source.Length == 0 && online?.IndexOf(':') is > 0) source = online[..online.IndexOf(':')];
             }
         }
+        if (decision == "native") source = "xiaomi";
 
         var stage = GetString(root, "note") ?? outcome;
         if (root.TryGetProperty("player", out var plEl) && plEl.ValueKind == JsonValueKind.Object)
@@ -1434,7 +1508,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     "paused" => "已暂停",
                     "talking" => "小爱在说话",
                     "resuming" => "正在接着放",
-                    _ => phase
+                    _ => outcome
                 };
             }
         }
@@ -1447,17 +1521,16 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 if (prop.Value.ValueKind != JsonValueKind.Object) continue;
                 var lState = GetString(prop.Value, "state") ?? (GetBool(prop.Value, "hit") ? "arrived" : "done");
                 var lMs = GetInt(prop.Value, "ms");
-                var lNote = GetString(prop.Value, "note") ?? GetString(prop.Value, "detail") ?? prop.Name;
-                nodes.Add(new FlowStageNode(prop.Name, prop.Name, lState, lMs, lNote));
+                var lNote = GetString(prop.Value, "note") ?? GetString(prop.Value, "detail") ?? SourceNames.State(lState);
+                nodes.Add(new FlowStageNode(prop.Name, SourceNames.Of(prop.Name), lState, lMs, lNote));
             }
         }
         if (nodes.Count == 0)
         {
-            nodes.Add(new FlowStageNode("live", "实时流转", "arrived", GetInt(root, "route_ms"), stage));
+            nodes.Add(new FlowStageNode("live", "实时流转", "arrived", totalMs, stage));
         }
 
-        var updatedMs = GetLong(root, "updated_ms", GetLong(root, "seen_ms"));
-        var ts = updatedMs > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(updatedMs).ToLocalTime() : DateTimeOffset.Now;
+        var ts = started > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(started) : DateTimeOffset.Now;
 
         var rec = new CommandFlowRecord(
             idVal,
@@ -1470,7 +1543,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             title,
             artist,
             outcome,
-            GetInt(root, "route_ms"),
+            totalMs,
             ts,
             nodes);
         LiveFlowReceived?.Invoke(this, rec);
@@ -1725,6 +1798,26 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     public async Task<ApiActionResult> AddTrackToServerPlaylistsAsync(IReadOnlyList<string> playlistIds, TrackItem track, CancellationToken ct = default)
     {
+        if (!HomeControlAllowed)
+        {
+            object reference = long.TryParse(track.Id, out var trackId) ? new { track_id = trackId } : new { key = track.Id };
+            var added = 0;
+            var pending = 0;
+            var failed = new List<string>();
+            foreach (var id in playlistIds.Distinct())
+            {
+                var (written, result, reason) = await SendJsonWithBodyAsync(HttpMethod.Post,
+                    $"/api/library/playlists/{Uri.EscapeDataString(id)}/tracks", reference, ct);
+                using var reply = result;
+                if (!written || reply is null || !reply.RootElement.TryGetProperty("changed", out _))
+                    failed.Add(reason.Length > 0 ? reason : "未收到写入结果");
+                else if (GetBool(reply.RootElement, "queued")) pending++;
+                else if (GetBool(reply.RootElement, "changed")) added++;
+            }
+            var summary = $"已加入 {added} 张歌单，排队 {pending} 张";
+            return failed.Count == 0 ? new(true, added + pending > 0 ? summary : "歌单中已有这首歌")
+                : new(false, $"{summary}，失败 {failed.Count} 张。{failed[0]}");
+        }
         object song = long.TryParse(track.Id, out var numId)
             ? new { track_id = numId }
             : new { key = track.Id, title = track.Title, artist = track.ArtistName, album = track.AlbumTitle };
@@ -2019,6 +2112,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
         // 3. 曲库 & 线上源健康状态 & 音质 & 补全元数据
         var libSources = new List<LibrarySourceItem>();
+        var libraryReported = false;
         var onlineSources = new List<OnlineSourceItem>();
         var onlineQuality = "high";
         var castMp3 = false;
@@ -2100,6 +2194,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     var orderIdx = 1;
                     if (useEl.TryGetProperty("order", out var ordArr) && ordArr.ValueKind == JsonValueKind.Array)
                     {
+                        libraryReported = true;
                         foreach (var o in ordArr.EnumerateArray())
                         {
                             var kind = o.GetString() ?? "";
@@ -2621,6 +2716,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         return new ServerSettingsSnapshot(
             Xiaomi: xiaomi,
             LibrarySources: libSources,
+            LibraryReported: libraryReported,
             OnlineSources: onlineSources,
             Webhooks: webhooks,
             PublicBaseUrl: publicBaseUrl,
@@ -3522,11 +3618,62 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         }
     }
 
+    public bool ExperienceKnown { get; set; }
+    public string ExpectedServerId { get; set; } = "";
+
+    public sealed record PlaybackMember(long Id, string Name, string Policy, bool Disabled, bool Admin);
+
+    public async Task<IReadOnlyList<PlaybackMember>> GetPlaybackMembersAsync(CancellationToken ct = default)
+    {
+        using var document = await GetJsonAsync("/api/users", ct, experience: true);
+        if (document is null || !document.RootElement.TryGetProperty("users", out var users) || users.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("暂时无法读取成员");
+        var members = new List<PlaybackMember>();
+        foreach (var user in users.EnumerateArray())
+        {
+            var policy = GetString(user, "experience_policy");
+            if (policy is not ("switchable" or "local_only")) throw new InvalidDataException("请先更新服务端");
+            members.Add(new(GetLong(user, "id"), GetString(user, "display_name") ?? GetString(user, "username") ?? "",
+                policy, GetBool(user, "disabled"), GetString(user, "role") == "admin"));
+        }
+        return members;
+    }
+
+    public async Task<ApiActionResult> SavePlaybackMemberAsync(long id, string policy, string login = "",
+        string name = "", string password = "", CancellationToken ct = default)
+    {
+        if (policy is not ("switchable" or "local_only") || id < 0) return new(false, "请选择有效的播放权限");
+        if (id == 0 && (login.Length is 0 or > 20 || login.Any(char.IsWhiteSpace) || name.Length > 20 || password.Length < 8))
+            return new(false, "请检查用户名、显示名和初始密码");
+        object data = id == 0
+            ? new { username = login, display_name = name, password, experience_policy = policy }
+            : new { experience_policy = policy };
+        var (ok, document, error) = await SendJsonWithBodyAsync(id == 0 ? HttpMethod.Post : HttpMethod.Patch,
+            id == 0 ? "/api/users" : $"/api/users/{id}", data, ct, experience: true);
+        using var response = document;
+        if (!ok) return new(false, error);
+        if (response is null || GetString(response.RootElement, "experience_policy") != policy)
+            return new(false, "暂时无法确认播放权限");
+        return new(true, id == 0 ? "成员已添加" : policy == "local_only" ? "已设为仅纯听模式" : "已允许自由切换，各设备仍保持纯听模式");
+    }
+
+    public async Task<ApiActionResult> SetExperienceAsync(string mode, CancellationToken ct = default)
+    {
+        if (mode is not ("local_player" or "home_control")) return new(false, "请选择有效的使用模式");
+        var (ok, response, error) = await SendJsonWithBodyAsync(HttpMethod.Put, "/api/client/v1/me/experience", new { mode }, ct);
+        using var body = response;
+        if (!ok) return new(false, error);
+        if (body is null || body.RootElement.ValueKind != JsonValueKind.Object ||
+            ClientPolicy.Experience(true, true, body.RootElement) is not { } current || GetString(current, "mode") != mode)
+            return new(false, "暂时无法确认播放权限");
+        return new(true, "使用模式已保存");
+    }
+
     public async Task<ClientMeInfo> GetClientMeAsync(CancellationToken ct = default)
     {
         try
         {
-            using var doc = await GetJsonAsync("/api/client/v1/me", ct).ConfigureAwait(false);
+            using var doc = await GetJsonAsync("/api/client/v1/me", ct, experience: true).ConfigureAwait(false);
             if (doc is null) return ClientMeInfo.Unconfirmed;
             var root = doc.RootElement;
             if (!root.TryGetProperty("user", out var uEl) || uEl.ValueKind != JsonValueKind.Object)
@@ -3566,7 +3713,20 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     }
                 }
             }
-            return new ClientMeInfo(user, new ClientCanInfo(settings, allAlarms, alarmDevs, manageLists));
+            var server = GetString(root, "server_id") ?? "";
+            var confirmed = user.Id > 0 && user.Role is "admin" or "member" &&
+                !string.IsNullOrWhiteSpace(GetString(uEl, "name")) && canEl.ValueKind == JsonValueKind.Object &&
+                canEl.TryGetProperty("settings", out var flag) && flag.ValueKind is JsonValueKind.True or JsonValueKind.False &&
+                (!root.TryGetProperty("experience", out _) || !string.IsNullOrWhiteSpace(server)) &&
+                (server.Length == 0 || ExpectedServerId.Length == 0 || ExpectedServerId == server);
+            var state = ClientPolicy.Experience(confirmed, ExperienceKnown, root);
+            var mode = state is { } result ? GetString(result, "mode") : (!ExperienceKnown && !root.TryGetProperty("experience", out _) ? "legacy" : null);
+            if (!confirmed || mode is null or "unconfirmed")
+                return new ClientMeInfo(user, new ClientCanInfo(false, false, Array.Empty<string>(), "none"), "unconfirmed");
+            ExperienceKnown |= mode != "legacy";
+            if (mode == "local_player") { allAlarms = false; alarmDevs.Clear(); }
+            return new ClientMeInfo(user, new ClientCanInfo(settings, allAlarms, alarmDevs, manageLists),
+                mode, state is { } valid && GetBool(valid, "can_change_mode"), server.Length > 0 ? server : ExpectedServerId);
         }
         catch
         {

@@ -1161,12 +1161,12 @@ a.lib-search { display: flex; align-items: center; gap: 11px; min-height: 52px; 
      Like every other page the document scrolls normally and the dock stays fixed; the scene is just the visible height. */
   .at-home .content, .at-home .home { min-width: 0; }
   /* The progress bar already says how it plays and how long; the verdict line only repeated it, low on the screen. */
-  .at-home .below .verdict { display: none; }
+  .at-home .below { display: none; }
   .at-home .scene, .at-home .scene.player, .at-home .scene.with-spks { height: 100vh; height: calc(100dvh + var(--vp-short, 0px)); min-height: 0; overflow: hidden; touch-action: none; }
   .at-home .sheet-words { touch-action: pan-y; overscroll-behavior: contain; }
   .at-home .words { min-width: 0; }
   .at-home .sheet-words li { overflow-wrap: anywhere; }
-  .at-home .scene:not(.player) { --raft: min(62vw, 27svh); justify-content: safe center; } .at-home .scene:not(.player) .raft { margin-top: 0; } .at-home .scene:not(.player) .words { width: 100%; } .scene:not(.player) .transport { margin-top: 14px; } .scene:not(.player) .ctls { margin-top: 10px; }
+  .at-home .scene:not(.player) { --raft: min(62vw, 27svh); justify-content: safe center; } .at-home .scene:not(.player) .raft { margin-top: 0; } .at-home .scene:not(.player) .words { width: 100%; } .scene:not(.player) .transport { margin-top: 8px; }
 }
 
 /* The dock keeps its anchor while the now-playing bar moves between its two layouts. */
@@ -1189,7 +1189,14 @@ a.lib-search { display: flex; align-items: center; gap: 11px; min-height: 52px; 
   .folded .nowbar-next { display: none; }
   .folded .nowbar-switch { display: none; }
 }
-@media (max-width: 760px) and (max-height: 720px) { .at-home .scene:not(.player) { --raft: min(50vw, 20svh); } .at-home .scene:not(.player) .words { margin-top: 14px; } .at-home .scene:not(.player) .words h1 { -webkit-line-clamp: 1; } .at-home .scene:not(.player) .below { margin-top: 4px; } }
+@media (max-width: 760px) and (max-height: 720px) { .at-home .scene:not(.player) { --raft: min(50vw, 20svh); } .at-home .scene:not(.player) .words { margin-top: 14px; } .at-home .scene:not(.player) .words h1 { -webkit-line-clamp: 1; } }
+@media (max-width: 760px) and (max-height: 620px) {
+  .at-home .scene:not(.player) .title .said { display: none; }
+  .at-home .scene:not(.player) .words h1 { font-size: 28px; }
+}
+@media (max-width: 374px) {
+  .at-home .foot-acts:has(> :nth-child(6)) .foot-btn { width: 11vw; }
+}
 
 @media (max-width: 360px) { .lyric-tools { gap: 5px; } .lyric-tools > div button { min-width: 27px; padding: 0 5px; } .lyric-x { width: 30px; } }
 
@@ -1265,7 +1272,8 @@ button.quality { cursor: pointer; } button.quality:hover { color: var(--ink2); b
    sit while lyrics show, not right under the title with the rest of a tall screen empty below them. */
 @media (max-width: 760px) {
   .at-home .scene:not(.player) .words { flex: 1; display: flex; flex-direction: column; }
-  .at-home .scene:not(.player) .words > .ctls { margin-top: auto; }
+  .at-home .scene:not(.player) .words > .title { margin-bottom: auto; }
+  .at-home .scene:not(.player) .title > .by { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
 
 /* A record of the log, opened: what was asked, what came of it, and once more. */

@@ -107,6 +107,9 @@ func (s *Server) queueChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var err error
+	if !s.requireHomeControl(w, r) {
+		return
+	}
 	dev := r.PathValue("id")
 	switch {
 	case req.Action == "play":

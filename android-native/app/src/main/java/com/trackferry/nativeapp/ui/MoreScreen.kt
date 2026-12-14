@@ -65,13 +65,24 @@ enum class MoreSubPage {
     Flow,
     Settings,
     Diagnostics,
+    About,
 }
 
 private data class MoreRowSpec(
-    val page: MoreSubPage,
+    val page: MoreSubPage? = null,
     val label: String,
     val note: String,
     val iconPath: String,
+    val listen: SheetRoute? = null,
+)
+
+private val listeningRows = listOf(
+    MoreRowSpec(label = "最近播放", note = "在这台设备上听过的歌", iconPath = "M12 7v5l4 2M4 9a8 8 0 1 1 0 6M4 4v5h5", listen = SheetRoute.History),
+    MoreRowSpec(label = "播放设置", note = "睡眠定时、歌词大小", iconPath = "M4 6h7m5 0h4M4 18h4m5 0h7M16 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M13 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0", listen = SheetRoute.PlayerSettings),
+    MoreRowSpec(label = "音质与音效", note = "播放音质、均衡器", iconPath = "M4 9v6M8 5v14M12 2v20M16 6v12M20 10v4", listen = SheetRoute.Sound),
+    MoreRowSpec(label = "我的下载", note = "已下载的歌曲", iconPath = "M12 3v11m-4-4 4 4 4-4M4 16v4h16v-4", listen = SheetRoute.Downloads),
+    MoreRowSpec(label = "我的账号", note = "个人资料、登录设备", iconPath = "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 6 0 0 1 16 0", listen = SheetRoute.Account),
+    MoreRowSpec(label = "关于", note = "TrackFerry", iconPath = "M12 11v6M12 7v.5M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0", page = MoreSubPage.About),
 )
 
 private val moreRows = listOf(
@@ -132,6 +143,7 @@ fun MoreScreen(
     onOpenEqSheet: () -> Unit,
     onOpenQualitySheet: () -> Unit,
     onUpdateSimulation: ((SandboxSimulationState) -> SandboxSimulationState) -> Unit,
+    localPlayerMode: Boolean = false,
     pendingSubPage: MoreSubPage? = null,
     onConsumePendingSubPage: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -145,7 +157,7 @@ fun MoreScreen(
         }
     }
     val actions = LocalTrackFerryActions.current
-    BackHandler(enabled = activeSubPage != null) {
+    BackHandler(enabled = LocalTabActive.current && activeSubPage != null) {
         activeSubPage = null
     }
 
@@ -179,11 +191,12 @@ fun MoreScreen(
         ) { page ->
             when (page) {
                 null -> MoreHomeContent(
-                    themePreset = themePreset,
-                    themeMode = themeMode,
-                    onOpenThemeSheet = { actions?.openThemeSheet() },
-                    onOpenSubPage = { activeSubPage = it },
-                )
+                        themePreset = themePreset,
+                        themeMode = themeMode,
+                        onOpenThemeSheet = { actions?.openThemeSheet() },
+                        onOpenSubPage = { activeSubPage = it },
+                        onListen = if (localPlayerMode) actions?.openPlayerPanel else null,
+                    )
 
                 MoreSubPage.Speakers -> SpeakersAlarmsPage(
                     onBack = { activeSubPage = null },
@@ -205,6 +218,7 @@ fun MoreScreen(
                     onBack = { activeSubPage = null },
                 )
 
+                MoreSubPage.About -> ListeningAbout { activeSubPage = null }
                 MoreSubPage.Settings -> SettingsSubPage(
                     performanceTier = performanceTier,
                     serverConfig = serverConfig,
@@ -232,10 +246,12 @@ internal fun MoreHomeContent(
     themeMode: String = "system",
     onOpenThemeSheet: () -> Unit,
     onOpenSubPage: (MoreSubPage) -> Unit,
+    onListen: ((SheetRoute) -> Unit)? = null,
 ) {
+    val rows = if (onListen == null) moreRows else listeningRows
     val palette = LocalPalette.current
     val fling = rememberIosFlingBehavior()
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
+    val bottomClearance = contentBottomClearance(hasNowBar = true)
     val titleStyle = TextStyle(
         fontSize = DesignTokens.TypeSize.displayLarge,
         lineHeight = 41.sp,
@@ -295,13 +311,15 @@ internal fun MoreHomeContent(
                     .spec(id = "more.group", radius = groupRadius),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    moreRows.forEachIndexed { idx, row ->
-                        val rowHeight = if (idx < moreRows.lastIndex) 71.5.dp else 72.dp
+                    rows.forEachIndexed { idx, row ->
+                        val rowHeight = if (idx < rows.lastIndex) 71.5.dp else 72.dp
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(rowHeight)
-                                .clickable { onOpenSubPage(row.page) }
+                                .then(if (row.listen == SheetRoute.PlayerSettings) Modifier.spec("listen.more.settings",
+                                    padLeft = DesignTokens.Layout.gutterDp, padRight = DesignTokens.Layout.gutterDp) else Modifier)
+                                .clickable { row.page?.let(onOpenSubPage) ?: row.listen?.let { onListen?.invoke(it) } }
                                 .padding(horizontal = DesignTokens.Layout.gutterDp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -333,7 +351,7 @@ internal fun MoreHomeContent(
                                 size = 15.dp,
                             )
                         }
-                        if (idx < moreRows.lastIndex) {
+                        if (idx < rows.lastIndex) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -348,7 +366,7 @@ internal fun MoreHomeContent(
         }
 
         // 列表下方一行小字入口：诊断日志（列表本身与网页保持一致）
-        item {
+        if (onListen == null) item {
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,

@@ -119,10 +119,10 @@
                             <Button Style="{StaticResource TfIconButtonStyle}" Click="OnRowAddToPlaylistClick" Padding="5" ToolTipService.ToolTip="加入歌单（在线曲目自动先下载转存）">
                                 <controls:MorphIcon Kind="Add" Size="12" />
                             </Button>
-                            <Button Style="{StaticResource TfIconButtonStyle}" Click="OnRowPushSpeakerClick" Padding="5" ToolTipService.ToolTip="推送到小爱音箱">
+                            <Button x:Name="RowPushButton" Style="{StaticResource TfIconButtonStyle}" Click="OnRowPushSpeakerClick" Padding="5" ToolTipService.ToolTip="推送到小爱音箱">
                                 <controls:MorphIcon Kind="Speaker" Size="12" />
                             </Button>
-                            <TextBlock Text="{x:Bind DurationLabel}" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" Margin="4,0,0,0" MinWidth="36" TextAlignment="Right" />
+                            <TextBlock Text="{x:Bind DurationLabel}" FontSize="12" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" Margin="4,0,0,0" MinWidth="36" TextAlignment="Right" />
                         </StackPanel>
                     </Grid>
                 </DataTemplate>

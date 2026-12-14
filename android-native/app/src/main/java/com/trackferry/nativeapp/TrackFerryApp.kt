@@ -18,6 +18,7 @@ import com.trackferry.nativeapp.design.DeviceTierDetector
 import com.trackferry.nativeapp.design.TfHaptics
 import com.trackferry.nativeapp.design.ThemePreset
 import com.trackferry.nativeapp.model.PerformanceTier
+import com.trackferry.nativeapp.model.ClientMeInfo
 import com.trackferry.nativeapp.model.RouteKind
 import com.trackferry.nativeapp.model.RouteStatus
 import com.trackferry.nativeapp.model.ServerConfig
@@ -39,6 +40,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -102,25 +106,90 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
 
     private val _currentMe = MutableStateFlow(com.trackferry.nativeapp.model.ClientMeInfo.Unconfirmed)
     val currentMe: StateFlow<com.trackferry.nativeapp.model.ClientMeInfo> = _currentMe.asStateFlow()
+    private val _openExperience = MutableStateFlow(false)
+    val openExperienceSheet: StateFlow<Boolean> = _openExperience.asStateFlow()
+    fun openExperience() {
+        if (signedIn() && _currentMe.value.userId > 0) {
+            appScope.launch { if (confirmIdentity()) _openExperience.value = true }
+        } else _openExperience.value = true
+    }
+    fun consumeExperience() { _openExperience.value = false }
+
+    private val identityMutex = Mutex()
+    private val _identityError = MutableStateFlow(false)
+    val identityError = _identityError.asStateFlow()
+    private val _writingMode = MutableStateFlow(false)
+    val writingMode = _writingMode.asStateFlow()
 
     fun refreshCurrentMe() {
-        val cfg = _serverConfig.value
-        if (cfg.isSandboxMode || cfg.deviceToken.isBlank()) {
-            _currentMe.value = if (cfg.isSandboxMode) com.trackferry.nativeapp.model.ClientMeInfo()
-                else com.trackferry.nativeapp.model.ClientMeInfo.Unconfirmed
-            return
-        }
-        val base = activeBaseUrl().ifBlank { cfg.lanUrl.ifBlank { cfg.wanUrl } }
-        if (base.isBlank()) return
+        if (signedIn()) appScope.launch { confirmIdentity() }
+    }
+
+    private fun onExperienceChanged(token: String) {
+        if (token.isBlank() || token != _serverConfig.value.deviceToken || !networkRepository.canUseHomeControl) return
+        networkRepository.setHomeControlAllowed(false)
         appScope.launch {
-            val result = apiService.fetchMe(base, cfg.deviceToken)
-            synchronized(this@TrackFerryApp) {
-                val current = _serverConfig.value
-                if (current.deviceToken == cfg.deviceToken && current.serverId == cfg.serverId && !current.isSandboxMode) {
-                    _currentMe.value = result.getOrDefault(com.trackferry.nativeapp.model.ClientMeInfo.Unconfirmed)
+            if (_serverConfig.value.deviceToken == token) confirmIdentity(restart = true)
+        }
+    }
+
+    private suspend fun confirmIdentity(restart: Boolean = false): Boolean = identityMutex.withLock {
+        if (!signedIn()) return@withLock false
+        readIdentity(_serverConfig.value, restart)
+    }
+
+    private suspend fun readIdentity(config: ServerConfig, restart: Boolean): Boolean {
+        val server = config.serverId.ifBlank { _routeStatus.value.serverId }
+        val known = preferences.knowsExperience(server)
+        val base = activeBaseUrl()
+        fun sameAccount() = _serverConfig.value.let { it.deviceToken == config.deviceToken &&
+            it.serverId == config.serverId && !it.isSandboxMode && base == activeBaseUrl() }
+        if (base.isBlank() || !sameAccount()) return false
+        val first = apiService.fetchMe(base, config.deviceToken, known, server)
+        if (!sameAccount()) return false
+        val response = if (first.isFailure) apiService.fetchMe(base, config.deviceToken, known, server) else first
+        return withContext(Dispatchers.Main.immediate) {
+            if (!sameAccount()) return@withContext false
+            val previous = _currentMe.value
+            val me = response.getOrNull() ?: ClientMeInfo.Unconfirmed
+            if (me.userId > 0 && previous.userId > 0 && previous.userId != me.userId) {
+                onTokenRejected(config.deviceToken)
+                return@withContext false
+            }
+            if (me.isLocalPlayer || me.experienceMode == "home_control") preferences.rememberExperience(me.serverId)
+            if (me.userId == 0L && response.exceptionOrNull() is java.io.IOException && previous.isLocalPlayer) {
+                networkRepository.setHomeControlAllowed(false)
+                return@withContext false
+            }
+            networkRepository.setHomeControlAllowed(me.canUseHomeControl)
+            if (!me.canUseHomeControl) playbackController.forceLocalExperience()
+            else if (previous.isLocalPlayer || restart) networkRepository.resumeHomeControl()
+            playbackController.listening.bind(me, base, ::sameAccount)
+            if (!sameAccount()) return@withContext false
+            _currentMe.value = me
+            _identityError.value = me.userId == 0L
+            me.userId > 0
+        }
+    }
+
+    suspend fun setExperience(mode: String): Result<Unit> {
+        if (!_writingMode.compareAndSet(false, true)) return Result.failure(IllegalStateException("正在保存…"))
+        val original = _serverConfig.value
+        return try {
+            identityMutex.withLock {
+                runCatching {
+                    check(signedIn() && original == _serverConfig.value && _currentMe.value.canChangeMode) { "账号已变化，请重新打开" }
+                    val restart = networkRepository.canUseHomeControl
+                    networkRepository.setHomeControlAllowed(false)
+                    val result = apiService.setExperience(activeBaseUrl(), original.deviceToken, mode)
+                    check(readIdentity(original, restart)) { "暂时无法确认，点此重试" }
+                    if (_currentMe.value.experienceMode != mode) {
+                        result.getOrThrow()
+                        error("播放权限已变化")
+                    }
                 }
             }
-        }
+        } finally { _writingMode.value = false }
     }
 
     private val _routeStatus = MutableStateFlow(RouteStatus())
@@ -154,6 +223,8 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
                         config = { _serverConfig.value },
                         activeBaseUrl = { _routeStatus.value.activeUrl.takeIf { it.startsWith("http") }.orEmpty() },
                         onTokenRejected = ::onTokenRejected,
+                        allowHome = { ::networkRepository.isInitialized && networkRepository.canUseHomeControl },
+                        onExperienceChanged = ::onExperienceChanged,
                     ),
                 )
                 .build(),
@@ -187,12 +258,14 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         )
         nativeUpdates = com.trackferry.nativeapp.network.NativeUpdates(this, CoroutineScope(appScope.coroutineContext + Dispatchers.Main.immediate))
         networkRepository.liveClient.onUpdate = nativeUpdates::receiveStatus
+        networkRepository.liveClient.onExperienceChanged = ::onExperienceChanged
         switchingRepository = SwitchingRepository(
             sandbox = sandboxRepository,
             network = networkRepository,
             serverConfig = _serverConfig,
         )
         repository = switchingRepository
+        networkRepository.setHomeControlAllowed(false)
 
         audioGenerator = SandboxAudioGenerator(cacheDir)
         audioCacheManager = AudioCacheManager.createAndroid(
@@ -334,11 +407,16 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
                 val wasOffline = _routeStatus.value.kind == RouteKind.Offline
                 probeRoute()
                 if (_routeStatus.value.kind != RouteKind.Offline) {
-                    refreshCurrentMe()
+                    if (!confirmIdentity()) {
+                        if (!foreground) return@launch
+                        delay(RETRY_MS)
+                        continue
+                    }
                     // 同步不跟着选路任务一起取消，否则网络一抖动曲库就同步不完
                     if (wasOffline || syncAfter) appScope.launch { networkRepository.syncLibrary() }
                     return@launch
                 }
+                if (_currentMe.value.userId == 0L) _identityError.value = true
                 if (!foreground) return@launch
                 delay(RETRY_MS)
             }
@@ -436,7 +514,13 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         // 只改地址不算换服务端：选路时会核对 server_id，对不上的地址不会用
         val accountChanged = prev.serverId != config.serverId || prev.deviceToken != config.deviceToken
         val addressChanged = prev.lanUrl != config.lanUrl || prev.wanUrl != config.wanUrl
-        if (accountChanged || modeChanged) _currentMe.value = com.trackferry.nativeapp.model.ClientMeInfo.Unconfirmed
+        if (accountChanged || modeChanged) {
+            networkRepository.setHomeControlAllowed(false)
+            playbackController.listening.detach()
+            _currentMe.value = if (config.isSandboxMode) ClientMeInfo() else ClientMeInfo.Unconfirmed
+            _identityError.value = false
+            if (prev.deviceToken.isNotBlank()) consumeExperience()
+        }
         _serverConfig.value = config
         preferences.saveServerConfig(config)
         preferences.saveWifiOnlyLossless(config.wifiOnlyLosslessDownload)
@@ -445,7 +529,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
 
         if (accountChanged) networkRepository.clearLocalMirrorAndCaches()
         if (accountChanged) nativeUpdates.resetConnection()
-        refreshCurrentMe()
+        if (!modeChanged && !accountChanged && !addressChanged) refreshCurrentMe()
         if (prev.serverId.isNotBlank() && config.serverId.isNotBlank() && prev.serverId != config.serverId) {
             audioCacheManager.clearAll()
         }

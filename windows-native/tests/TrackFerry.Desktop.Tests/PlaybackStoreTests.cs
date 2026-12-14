@@ -8,6 +8,79 @@ namespace TrackFerry.Desktop.Tests;
 
 public sealed class PlaybackStoreTests
 {
+    [Fact]
+    public async Task RecentHistoryOnlyIncludesAudibleLocalStartsAndSeparatesAccounts()
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        var repository = new SandboxMusicRepository();
+        using var store = new PlaybackStore(audio, repository, new NetworkRouteManager());
+        var tracks = (await repository.GetLibraryTracksAsync()).Take(3).ToArray();
+        var started = new List<TrackItem>();
+        store.LocalPlaybackStarted += started.Add;
+        await store.PrepareQueueAsync(tracks);
+        store.SyncFromClock();
+        Assert.Empty(started);
+        await store.PlayQueueAsync(tracks);
+        store.SyncFromClock();
+        store.SyncFromClock();
+        await store.TogglePlayPauseAsync();
+        await store.TogglePlayPauseAsync();
+        store.SyncFromClock();
+        Assert.Single(started);
+        var root = Directory.CreateTempSubdirectory("tf-history-");
+        try
+        {
+            var history = new ListeningHistory(root.FullName);
+            var identity = ClientMeInfo.DefaultAdmin with { ServerId = "demo", ExperienceMode = "local_player" };
+            history.Bind(identity);
+            var heard = started[0] with { CoverUri = "https://demo.invalid/api/client/v1/cover/mock?token=unused" };
+            await history.AddAsync(heard, DateTimeOffset.UtcNow);
+            await history.AddAsync(heard, DateTimeOffset.UtcNow);
+            Assert.Single(history.Items);
+            Assert.DoesNotContain("demo.invalid", File.ReadAllText(root.GetFiles("*.json").Single().FullName));
+            Assert.Equal("https://new.invalid/api/client/v1/cover/mock", history.Items[0].Track("https://new.invalid").CoverUri);
+            history.Bind(identity with { User = identity.User with { Id = 2 } });
+            Assert.Empty(history.Items);
+            history.Bind(identity with { ServerId = "other" });
+            Assert.Empty(history.Items);
+            history.Bind(identity);
+            Assert.Single(history.Items);
+            await history.ClearAsync();
+            Assert.Empty(history.Items);
+            store.SyncFromClock();
+            Assert.Single(started);
+            Assert.Equal(tracks, store.Queue);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
+    public async Task EnteringLocalPlayerRestoresOnlyTheEngineAndRejectsStaleRemoteActions()
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        var repository = new SandboxMusicRepository();
+        using var store = new PlaybackStore(audio, repository, new NetworkRouteManager());
+        var speaker = (await repository.GetOutputTargetsAsync()).First(target => target.Kind == OutputTargetKind.XiaoAiSpeaker);
+        var tracks = (await repository.GetLibraryTracksAsync()).Take(3).ToArray();
+        await store.PlayQueueAsync(tracks, 1, "fictional", TimeSpan.FromSeconds(12));
+        await store.SelectOutputTargetAsync(speaker);
+        store.ForceLocalExperience();
+        Assert.Equal(OutputTargetKind.LocalDesktop, store.ActiveOutputTarget.Kind);
+        Assert.True(store.IsPlaying);
+        Assert.True(store.PositionSeconds >= 12);
+        Assert.Equal(tracks[1], store.CurrentTrack);
+        Assert.Equal(tracks, store.Queue);
+        Assert.Equal("fictional", store.ActivePlaylistId);
+        await store.SelectOutputTargetAsync(speaker);
+        Assert.False(await store.HandoffCurrentToTargetAsync(speaker));
+        Assert.False(await store.PushQueueToTargetAsync(speaker, tracks));
+        Assert.Equal(OutputTargetKind.LocalDesktop, store.ActiveOutputTarget.Kind);
+        Assert.NotEqual(0, audio.ReadClockSnapshot().IsPlaying);
+        store.SetHomeControlAllowed(true);
+        await store.SelectOutputTargetAsync(speaker);
+        Assert.Equal(speaker, store.ActiveOutputTarget);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

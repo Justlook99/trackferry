@@ -15,6 +15,7 @@ import { MyAccountCard } from '../components/MyAccount';
 import { FamilyMembersCard } from '../components/FamilyMembers';
 import { AlarmsPanel } from '../components/Alarms';
 import { openSetting, Setting, SettingGroup, type Light } from '../components/Setting';
+import { ModeRow, ModeSheet, type ModeActions } from './Experience';
 import { SourceIcon } from '../components/SourceIcon';
 import { useInstall } from '../pwa';
 import { Signature } from '../components/Signature';
@@ -51,7 +52,8 @@ type LibKey = LibSource | 'order';
 const LIBS_SEEN = 'tf-settings-libs';
 const seenLibs = (): Partial<Record<LibKey, Light>> => { try { return JSON.parse(localStorage.getItem(LIBS_SEEN) || '{}') ?? {}; } catch { return {}; } };
 
-export function Account({ account, devices = [], build, startScanning, onChanged, onLogout }: {
+export function Account({ account, devices = [], build, startScanning, onChanged, onLogout, modeActions }: {
+  modeActions: ModeActions;
   account: AccountT;
   devices?: Device[];
   build: { version: string; commit: string };
@@ -60,8 +62,9 @@ export function Account({ account, devices = [], build, startScanning, onChanged
   onLogout: () => void;
 }) {
   useBackdrop();
-  const { canSettings, canManageAnyAlarm } = useSession();
-  const groups = visibleSettingGroups(canSettings, canManageAnyAlarm);
+  const { canSettings, canManageAnyAlarm, session } = useSession();
+  const [modeOpen, setModeOpen] = useState(false);
+  const groups = visibleSettingGroups(canSettings, canManageAnyAlarm, session?.experience?.can_change_mode);
   const [alarmCreateTick, setAlarmCreateTick] = useState(0);
   const [scanning, setScanning] = useState(startScanning);
   const [linkedNow, setLinkedNow] = useState<LinkResult | null>(null);
@@ -128,7 +131,7 @@ export function Account({ account, devices = [], build, startScanning, onChanged
     lists: <ListsSettings />,
   };
   const mine: Light = !account.linked ? 'warn' : account.relink_required ? 'bad' : 'ok';
-  const [at, setAt] = useState<Part>(canSettings ? 'feiniu' : 'quality');
+  const [at, setAt] = useState<Part>(canSettings ? 'feiniu' : session?.experience?.can_change_mode ? 'experience' : 'quality');
   useEffect(() => {
     const f = () => {
       const tops = parts.flatMap(([p]) => {
@@ -174,6 +177,10 @@ export function Account({ account, devices = [], build, startScanning, onChanged
       )}
 
       <SettingGroup title="播放">
+      {session?.experience?.can_change_mode && <>
+        <ModeRow onClick={() => setModeOpen(true)} />
+        {modeOpen && <ModeSheet session={session} {...modeActions} close={() => setModeOpen(false)} />}
+      </>}
       <QualityCard />
       </SettingGroup>
 
@@ -254,14 +261,14 @@ export function Account({ account, devices = [], build, startScanning, onChanged
   );
 }
 
-function About({ build, onLight }: { build: { version: string; commit: string }; onLight: (l: Light | null) => void }) {
+export function About({ build, onLight }: { build: { version: string; commit: string }; onLight?: (l: Light | null) => void }) {
   const install = useInstall();
   const { canSettings } = useSession(); // 检查和安装更新只有管理员能做，成员不发这个请求
   const [up, setUp] = useState<UpdateStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { if (canSettings) api.update().then(setUp).catch(() => {}); }, [canSettings]);
-  useEffect(() => { onLight(up?.newer ? 'warn' : null); }, [up?.newer, onLight]);
+  useEffect(() => { onLight?.(up?.newer ? 'warn' : null); }, [up?.newer, onLight]);
   const check = async () => {
     setBusy(true);
     setError(null);

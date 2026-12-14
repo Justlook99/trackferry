@@ -16,10 +16,7 @@
             HorizontalAlignment="Right"
             VerticalAlignment="Top"
             Margin="16,52,18,16"
-            CornerRadius="14"
-            Background="{ThemeResource TfSheetSolidBrush}"
-            BorderBrush="{ThemeResource TfLineBrush}"
-            BorderThickness="1"
+            Style="{StaticResource TfSheetSurface}"
             Padding="22,20,22,22">
             <StackPanel Spacing="16">
                 <Grid>

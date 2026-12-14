@@ -100,6 +100,33 @@ func TestFind(t *testing.T) {
 	}
 }
 
+func TestChartSongFoundByNameCanBePlayedByKey(t *testing.T) {
+	mock := platform{kuwo: kuwo(kitem("21", "潮汐来信", "示例歌手", 0)), migu: `[]`, size: full}
+	service := mock.start(t)
+	saved := make(chan map[string]Saved, 1)
+	service.Remember = func(songs map[string]Saved) { saved <- songs }
+
+	found, err := service.Take(t.Context(), NameKey("潮汐来信", "示例歌手"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const key = "kuwo:21"
+	if found.Candidate.Key != key {
+		t.Fatalf("got key %q, want %q", found.Candidate.Key, key)
+	}
+	if _, err := service.Take(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case songs := <-saved:
+		if len(songs) != 1 || songs[key].Title != "潮汐来信" {
+			t.Fatalf("unexpected saved songs: %+v", songs)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("resolved song was not saved")
+	}
+}
+
 func TestOpenerRenewsExpiredAddress(t *testing.T) {
 	p := platform{kuwo: kuwo(kitem("1", "晴天", "周杰伦", 0)), migu: `[]`, size: full}
 	s := p.start(t)

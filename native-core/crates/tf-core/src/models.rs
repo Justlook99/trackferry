@@ -325,6 +325,17 @@ impl Default for Can {
 pub struct MeInfo {
     pub user: User,
     pub can: Can,
+    #[serde(default)]
+    pub server_id: Option<String>,
+    #[serde(default)]
+    pub experience: Option<PlaybackExperience>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaybackExperience {
+    pub policy: String,
+    pub mode: String,
+    pub can_change_mode: bool,
 }
 
 /// 歌单管理者简要信息。

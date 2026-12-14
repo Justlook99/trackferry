@@ -117,6 +117,10 @@ public partial class App : Application
         {
             _mainWindow?.OpenImmersiveOverlay("lyrics");
         }
+        else if (rawArgs.Contains("--action=experience", StringComparison.OrdinalIgnoreCase))
+        {
+            if (_mainWindow is not null) await _mainWindow.OpenExperienceDialogAsync();
+        }
     }
 
     private void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)

@@ -20,6 +20,14 @@ import (
 )
 
 func (s *Server) libraryStatus(w http.ResponseWriter, r *http.Request) {
+	if principal, ok := principalFromContext(r.Context()); ok && principal.IsLocalPlayer() {
+		status := s.Library.Status()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"library": library.Status{Running: status.Running, Seen: status.Seen, Tracks: status.Tracks, Artists: status.Artists},
+			"ffmpeg":  s.Stream != nil && s.Stream.FFmpeg(), "server_mp3": s.serverMP3(), "quality": s.Router.Quality(),
+		})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"library": s.Library.Status(), "sources": s.Router.Online.Health(),
 		"every_minutes": s.Library.Every(r.Context()), "quality": s.Router.Quality(), "folder": s.folder(),
 		"use": s.Library.Sources(r.Context()), "fill": s.fillStatus(r.Context()),

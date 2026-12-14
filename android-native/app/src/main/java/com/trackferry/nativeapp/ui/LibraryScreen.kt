@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -156,7 +157,7 @@ fun LibraryScreen(
     val mirrorRepository = application?.networkRepository?.takeIf { library.trackCount != null }
 
     LaunchedEffect(pendingRoute) {
-        if (pendingRoute != null) {
+        if (pendingRoute != null && (application?.currentMe?.value?.isLocalPlayer != true || pendingRoute != LibraryRoute.Missing)) {
             route = pendingRoute
             onConsumePendingRoute()
         }
@@ -178,7 +179,7 @@ fun LibraryScreen(
             onOpenSearch("")
         }
     }
-    BackHandler(enabled = route != LibraryRoute.Root) {
+    BackHandler(enabled = LocalTabActive.current && route != LibraryRoute.Root) {
         val r = route
         if (r is LibraryRoute.OnlineShelfDetail) leaveOnlineShelf(r) else route = LibraryRoute.Root
     }
@@ -532,14 +533,16 @@ private fun LibraryHomeContent(
     val isLive = AdminApiHelper.rememberIsLive(app)
     val fling = rememberIosFlingBehavior()
     var missingCount by remember { mutableStateOf(0) }
+    val listen = LocalListening.current
     LaunchedEffect(app, isLive) {
         if (isLive && app != null) {
             launch { app.networkRepository.refreshPlaylists() }
         }
+        if (listen) return@LaunchedEffect
         val (loaded, _) = loadMissingTracks(app)
         missingCount = loaded.size
     }
-    val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
+    val bottomClearance = contentBottomClearance(hasNowBar = currentTrackId != null)
     var favorites by remember(mirrorRepository) { mutableStateOf(library.tracks.filter { it.isFavorite }) }
     var favoriteTotal by remember(mirrorRepository) { mutableStateOf<Int?>(null) }
     val favoriteScope = rememberCoroutineScope()
@@ -593,6 +596,8 @@ private fun LibraryHomeContent(
         allSongs.load(app, mirrorRepository, library, isLive)
     }
     val allSongsScope = rememberCoroutineScope()
+    var drawingSongs by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
     LazyColumn(
         state = homeListState,
@@ -605,7 +610,7 @@ private fun LibraryHomeContent(
         // 顶行：与 PWA 曲库页一致，左对齐「播放到 本机 ▾」液态玻璃胶囊（x=18, y=24, h=44, r=22）
         item {
             Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
+                if (!listen) Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(DesignTokens.Layout.chipHeightDp)
@@ -628,7 +633,7 @@ private fun LibraryHomeContent(
                         hint = "第一次打开要把曲库同步到这台手机，歌多的话需要一会儿",
                     )
                 } else if (library.tracks.isEmpty()) {
-                    Spacer(Modifier.height(14.dp))
+                    if (!listen) Spacer(Modifier.height(DesignTokens.Layout.space2xlDp))
                     val noticeRadius = 6.dp
                     Box(
                         modifier = Modifier
@@ -644,6 +649,7 @@ private fun LibraryHomeContent(
                             text = when {
                                 library.isSyncing -> "正在从服务端同步曲库…"
                                 library.syncError != null -> "曲库没同步下来：${library.syncError}"
+                                listen -> "曲库里还没有歌，可以去搜索已接入的音乐。"
                                 else -> "曲库里还没有歌，去设置里关联飞牛音乐或曲库服务器。"
                             },
                             color = palette.ink2,
@@ -663,20 +669,34 @@ private fun LibraryHomeContent(
                     .fillMaxWidth()
                     .padding(horizontal = DesignTokens.Layout.gutterDp),
             ) {
-                Spacer(Modifier.height(14.dp))
+                if (!listen || library.tracks.isEmpty()) Spacer(Modifier.height(DesignTokens.Layout.space2xlDp))
                 val titleStyle = TextStyle(
                     fontSize = DesignTokens.TypeSize.lyricIdleLineHeight,
                     lineHeight = 36.sp,
                     fontWeight = FontWeight(480),
                 )
-                Box(
+                val count = library.trackCount ?: library.tracks.size
+                if (listen) Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceXlDp),
+                ) {
+                    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f)) {
+                        val label = "%,d 首歌".format(java.util.Locale.CHINA, count)
+                        val compact = maxWidth < DesignTokens.Layout.gutterDp * label.length
+                        val style = if (compact) titleStyle.copy(fontSize = DesignTokens.TypeSize.lyricActive) else titleStyle
+                        Text(label, color = palette.inkBright, style = style, maxLines = 1,
+                            modifier = Modifier.spec("library.title", font = style))
+                    }
+                    RandomPlay(app, count > 0)
+                } else Box(
                     modifier = Modifier
                         .height(36.dp)
                         .spec(id = "library.title", font = titleStyle),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Text(
-                        text = "${library.trackCount ?: library.tracks.size} 首歌",
+                        text = "$count 首歌",
                         color = palette.inkBright,
                         style = titleStyle,
                     )
@@ -1119,6 +1139,22 @@ private fun LibraryHomeContent(
 
         allSongsSection(
             state = allSongs,
+            drawingSongs = drawingSongs,
+            onRandom = {
+                if (!drawingSongs) allSongsScope.launch {
+                    drawingSongs = true
+                    try {
+                        val songs = if (isLive && app != null) {
+                            app.apiService.getHereRandomList(
+                                app.activeBaseUrl(), app.serverConfig.value.deviceToken,
+                                app.playbackStore.state.value.qualityTier.key, libraryRandom = true,
+                            ).getOrNull()?.second.orEmpty()
+                        } else library.tracks.shuffled().take(ListRules.FOLLOW)
+                        if (songs.isNotEmpty()) onPlayQueue(songs, 0)
+                        else android.widget.Toast.makeText(context, "暂时没有可随机播放的歌曲", android.widget.Toast.LENGTH_SHORT).show()
+                    } finally { drawingSongs = false }
+                }
+            },
             currentTrackId = currentTrackId,
             onPlayQueue = onPlayQueue,
             onToggleFavorite = onToggleFavorite,
@@ -1245,6 +1281,8 @@ internal class AllSongsState {
 
 private fun androidx.compose.foundation.lazy.LazyListScope.allSongsSection(
     state: AllSongsState,
+    drawingSongs: Boolean,
+    onRandom: () -> Unit,
     currentTrackId: String?,
     onPlayQueue: (List<Track>, Int) -> Unit,
     onToggleFavorite: (String) -> Unit,
@@ -1271,6 +1309,15 @@ private fun androidx.compose.foundation.lazy.LazyListScope.allSongsSection(
                 )
                 Spacer(Modifier.weight(1f))
                 if (state.items.isNotEmpty()) {
+                    Text(
+                        text = if (drawingSongs) "取歌中" else "随机播放",
+                        color = palette.stone,
+                        fontSize = DesignTokens.TypeSize.caption,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(DesignTokens.Layout.spaceMdDp))
+                            .clickable(enabled = !drawingSongs, onClick = onRandom)
+                            .padding(horizontal = DesignTokens.Layout.spaceMdDp, vertical = DesignTokens.Layout.spaceSmDp),
+                    )
                     Text(
                         text = "播放本页",
                         color = palette.ink2,
@@ -1857,6 +1904,12 @@ fun OutputPillBadge(
     activeOutput: OutputTarget,
     onClick: () -> Unit,
 ) {
+    if (LocalListening.current) {
+        val app = LocalContext.current.applicationContext as? TrackFerryApp
+        if (app?.playbackStore?.state?.collectAsState()?.value?.currentTrack != null)
+            ListenPill("播放列表", "M4 6h10M4 11h8M4 16h5M19 4v12a3 3 0 1 1-3-3h3M19 4l3 1", "listen.detail.queue", onClick)
+        return
+    }
     val palette = LocalPalette.current
     LiquidGlassSurface(
         shape = RoundedCornerShape(22.dp),

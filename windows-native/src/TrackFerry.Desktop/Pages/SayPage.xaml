@@ -110,7 +110,10 @@
                         <TextBlock Text="去哪里找（查找顺序）" FontSize="15.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                         <StackPanel Spacing="12">
                             <StackPanel Spacing="3">
-                                <TextBlock Text="1. 你的曲库" FontSize="13.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Text="1. 你的曲库" FontSize="13.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
+                                    <Image x:Name="WhereLibraryImg" Width="24" Height="24" />
+                                </StackPanel>
                                 <TextBlock Text="先放你收藏的，再按原唱与高码率优先匹配。" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" />
                             </StackPanel>
                             <StackPanel Spacing="4">

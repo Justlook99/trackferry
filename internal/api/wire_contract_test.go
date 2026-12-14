@@ -147,7 +147,10 @@ func TestGoRustWireContractGolden(t *testing.T) {
 		Restricted: false,
 	}
 
+	listener := userPrincipal(store.User{ID: 2, Role: store.RoleMember, DisplayName: "听众", ExperiencePolicy: store.LocalOnly, ExperienceMode: store.LocalPlayer}, "test", "")
+	identity, access := (&Server{}).buildUserCapabilities(t.Context(), listener)
 	golden := map[string]any{
+		"client_me":        map[string]any{"user": identity, "can": access, "experience": listener.experienceView(), "server_id": "test-server"},
 		"library_sync":     syncResp,
 		"online_candidate": onlineCand,
 		"song_tech": map[string]any{

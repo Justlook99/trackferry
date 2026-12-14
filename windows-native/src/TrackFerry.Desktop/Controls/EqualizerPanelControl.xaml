@@ -15,10 +15,7 @@
             Width="680"
             HorizontalAlignment="Center"
             VerticalAlignment="Center"
-            CornerRadius="14"
-            Background="{ThemeResource TfSheetSolidBrush}"
-            BorderBrush="{ThemeResource TfLineBrush}"
-            BorderThickness="1">
+            Style="{StaticResource TfSheetSurface}">
             <ScrollViewer
                 HorizontalScrollMode="Disabled"
                 HorizontalScrollBarVisibility="Disabled"

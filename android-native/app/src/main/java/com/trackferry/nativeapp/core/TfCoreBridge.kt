@@ -22,7 +22,13 @@ object TfCoreBridge {
         nativeLoaded = try {
             val testLibrary = System.getProperty("trackferry.test.nativeLibrary")
                 ?.takeIf { System.getProperty("java.vm.name") != "Dalvik" }
-            if (testLibrary == null) System.loadLibrary("tf_core") else System.load(testLibrary)
+            // 单元测试：同一个库文件在一个进程里只能被一个类加载器加载，而 Robolectric 每种配置各用一个类加载器，
+            // 所以每次加载一份临时副本，各测试类互不占用
+            if (testLibrary == null) System.loadLibrary("tf_core")
+            else System.load(java.io.File.createTempFile("tf_core", ".lib").also { copy ->
+                copy.deleteOnExit()
+                java.io.File(testLibrary).copyTo(copy, overwrite = true)
+            }.absolutePath)
             true
         } catch (_: UnsatisfiedLinkError) {
             false
@@ -31,7 +37,7 @@ object TfCoreBridge {
 
     val isNativeAvailable: Boolean get() = nativeLoaded
     val hasCompatiblePolicyContract: Boolean
-        get() = (clientPolicy("contract") {} as? Number)?.toInt() == 3 && guarded("dsp_contract") {
+        get() = (clientPolicy("contract") {} as? Number)?.toInt() == 4 && guarded("dsp_contract") {
             val handle = nativeDspOpen(48000, 2)
             if (handle == 0L) return@guarded false
             try {

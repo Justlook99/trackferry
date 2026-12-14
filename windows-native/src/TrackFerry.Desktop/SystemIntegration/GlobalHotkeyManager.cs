@@ -1,4 +1,6 @@
 using TrackFerry.CoreBridge.State;
+using TrackFerry.Desktop.Services;
+using Windows.System;
 
 namespace TrackFerry.Desktop.SystemIntegration;
 
@@ -20,6 +22,7 @@ public sealed class GlobalHotkeyManager : IDisposable
     private readonly PlaybackStore _store;
     private readonly Action _toggleDesktopLyrics;
     private readonly Action? _toggleDesktopLyricsLock;
+    private readonly Func<string, Shortcut> _bindingFor;
     private readonly Win32Interop.SubclassProc _subclassProc;
     private bool _disposed;
 
@@ -27,12 +30,14 @@ public sealed class GlobalHotkeyManager : IDisposable
         IntPtr hwnd,
         PlaybackStore store,
         Action toggleDesktopLyrics,
-        Action? toggleDesktopLyricsLock = null)
+        Action? toggleDesktopLyricsLock,
+        Func<string, Shortcut> bindingFor)
     {
         _hwnd = hwnd;
         _store = store;
         _toggleDesktopLyrics = toggleDesktopLyrics;
         _toggleDesktopLyricsLock = toggleDesktopLyricsLock;
+        _bindingFor = bindingFor;
         _subclassProc = WindowSubclassProc;
 
         Win32Interop.SetWindowSubclass(_hwnd, _subclassProc, SubclassId, UIntPtr.Zero);
@@ -54,21 +59,32 @@ public sealed class GlobalHotkeyManager : IDisposable
     public IReadOnlyList<string> Conflicts => _conflicts;
     private readonly List<string> _conflicts = new();
 
+    public void Refresh()
+    {
+        if (!_enabled || _disposed) return;
+        UnregisterAll();
+        RegisterAll();
+    }
+
     private void RegisterAll()
     {
-        const uint mod = Win32Interop.MOD_CONTROL | Win32Interop.MOD_ALT | Win32Interop.MOD_NOREPEAT;
         _conflicts.Clear();
-        void Reg(int id, uint m, uint vk, string name)
+        void Reg(int id, string action)
         {
-            if (!Win32Interop.RegisterHotKey(_hwnd, id, m, vk)) _conflicts.Add(name);
+            var shortcut = _bindingFor(action);
+            var mods = Win32Interop.MOD_NOREPEAT;
+            if (shortcut.Modifiers.HasFlag(VirtualKeyModifiers.Control)) mods |= Win32Interop.MOD_CONTROL;
+            if (shortcut.Modifiers.HasFlag(VirtualKeyModifiers.Menu)) mods |= Win32Interop.MOD_ALT;
+            if (shortcut.Modifiers.HasFlag(VirtualKeyModifiers.Shift)) mods |= Win32Interop.MOD_SHIFT;
+            if (!Win32Interop.RegisterHotKey(_hwnd, id, mods, (uint)shortcut.Key)) _conflicts.Add(shortcut.Label);
         }
-        Reg(HotkeyPlayPause, mod, Win32Interop.VK_SPACE, "Ctrl+Alt+空格");
-        Reg(HotkeyPrev, mod, Win32Interop.VK_LEFT, "Ctrl+Alt+←");
-        Reg(HotkeyNext, mod, Win32Interop.VK_RIGHT, "Ctrl+Alt+→");
-        Reg(HotkeyVolUp, mod, Win32Interop.VK_UP, "Ctrl+Alt+↑");
-        Reg(HotkeyVolDown, mod, Win32Interop.VK_DOWN, "Ctrl+Alt+↓");
-        Reg(HotkeyDesktopLyrics, mod, Win32Interop.VK_L, "Ctrl+Alt+L");
-        Reg(HotkeyToggleLyricsLock, mod | Win32Interop.MOD_SHIFT, Win32Interop.VK_L, "Ctrl+Alt+Shift+L");
+        Reg(HotkeyPlayPause, "global-play");
+        Reg(HotkeyPrev, "global-prev");
+        Reg(HotkeyNext, "global-next");
+        Reg(HotkeyVolUp, "global-up");
+        Reg(HotkeyVolDown, "global-down");
+        Reg(HotkeyDesktopLyrics, "global-lyrics");
+        Reg(HotkeyToggleLyricsLock, "global-lock");
         if (_conflicts.Count > 0)
             TrackFerry.CoreBridge.Diagnostics.DiagLog.W("快捷键", $"被别的程序占用：{string.Join("、", _conflicts)}");
     }

@@ -153,7 +153,6 @@ public sealed partial class MainWindow
         {
             XamlRoot = RootShell.XamlRoot,
             RequestedTheme = palette.IsDark ? ElementTheme.Dark : ElementTheme.Light,
-            Background = new SolidColorBrush(palette.Elevated),
             Foreground = new SolidColorBrush(palette.Ink),
             BorderBrush = new SolidColorBrush(palette.Line),
             CornerRadius = new CornerRadius(22),
@@ -167,7 +166,6 @@ public sealed partial class MainWindow
         dialog.Resources["AccentButtonForeground"] = new SolidColorBrush(palette.Bg);
         dialog.Resources["AccentButtonForegroundPointerOver"] = new SolidColorBrush(palette.Bg);
         dialog.Resources["AccentButtonForegroundPressed"] = new SolidColorBrush(palette.Bg);
-        dialog.Resources["ContentDialogTopOverlay"] = new SolidColorBrush(palette.Bg);
         proxy.Click += (_, _) =>
         {
             dialog.Hide();

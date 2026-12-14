@@ -2,6 +2,9 @@ import { useSyncExternalStore } from 'react';
 import { api, type Collection, type HereListed, type OnlineSong, type PlayMode, type PlaylistProgress, type QueueScope, type Track } from './api';
 import { singer } from './copy';
 import { lookAt } from './ear';
+import { playerScope, bindIdentityScope } from './experience';
+import { addHistory, PlayerStore, readPlayer, type HistoryItem, type Source } from './local-player/storage';
+import type { Session } from './api';
 import { art as drawnArt, coverURL, findCoverURL } from './stage/art';
 import { serverNow, type Sounding } from './live';
 import { arrange, putNext, step, takeOff, type Slot } from './playlist';
@@ -11,7 +14,7 @@ import { QUEUE_MAX_QUEUE } from './listRules';
 
 // Songs played by the browser itself, on the phone or computer that shows this page.
 
-export interface HereSong extends Slot { title: string; artist: string; album?: string; cover?: string; duration_ms: number; track_id?: number; online?: string; source?: OnlineSong['source']; origin?: string; automatic?: boolean }
+export interface HereSong extends Slot { title: string; artist: string; album?: string; album_id?: string; cover?: string; duration_ms: number; track_id?: number; online?: string; source?: OnlineSong['source']; origin?: string; automatic?: boolean }
 type New = Omit<HereSong, 'n'>;
 export interface Here extends QueueScope { songs: HereSong[]; i: number; list: string; mode: PlayMode; on: boolean; waiting: boolean; at: number; since: number; total: number; drift: boolean; seeking: number | null; seekable: MediaRange[]; buffered: MediaRange[]; volume: number; canVolume: boolean; canEQ: boolean; eq: EQName; kbps: number; /** what a smaller copy is made as (#55) */ codec: HereCodec; said: { text: string; n: number } | null }
 
@@ -47,6 +50,94 @@ try { if (localStorage.getItem(CODEC_KEY) === 'aac') s = { ...s, codec: 'aac' };
 const subs = new Set<() => void>();
 const set = (x: Partial<Here>) => { s = { ...s, ...x }; subs.forEach((f) => f()); };
 const say = (text: string) => set({ said: { text, n: (s.said?.n ?? 0) + 1 } });
+let store: PlayerStore | undefined;
+let source: Source | undefined;
+let recent: HistoryItem[] = [];
+let sleepUntil = 0;
+let sleepTimeout = 0;
+let lastHistoryLoad = -1;
+let autoAdvance = false;
+let previousVersion: { song: HereSong; at: number; on: boolean; load: number } | undefined;
+const playerUpdates = new Set<() => void>();
+const changed = () => playerUpdates.forEach((notify) => notify());
+const watchPlayer = (notify: () => void) => { playerUpdates.add(notify); return () => { playerUpdates.delete(notify); }; };
+export const useRecent = () => useSyncExternalStore(watchPlayer, () => recent);
+export const useSleepUntil = () => useSyncExternalStore(watchPlayer, () => sleepUntil);
+export const useSource = () => useSyncExternalStore(watchPlayer, () => source);
+export function playbackSource(next?: Source) {
+  if (!store) return;
+  source = next;
+  changed();
+  keep();
+}
+export function clearRecent() {
+  recent = [];
+  changed();
+  void store?.history(null);
+}
+export function sleepAfter(minutes: number) {
+  clearTimeout(sleepTimeout);
+  sleepUntil = minutes ? Date.now() + minutes * 60_000 : 0;
+  if (sleepUntil) sleepTimeout = window.setTimeout(checkSleep, minutes * 60_000);
+  changed();
+}
+function checkSleep() {
+  if (!sleepUntil || Date.now() < sleepUntil) return false;
+  sleepAfter(0);
+  stolen = null;
+  if (s.on) here.toggle();
+  return true;
+}
+
+export async function bindPlayer(session: Session | null) {
+  const { previous, next, sameUser, reset } = bindIdentityScope(session);
+  if (sameUser && previous === next) return;
+  const preserve = sameUser && !!hereSong(s);
+  if (store) keep();
+  store = undefined;
+  sleepAfter(0);
+  recent = [];
+  source = undefined;
+  previousVersion = undefined;
+  if (reset || (next && !preserve)) {
+    newIntent();
+    ++loadID;
+    clearTimeout(seekTimer);
+    loaded = '';
+    wanted = null;
+    stolen = null;
+    if (audio) { pause(audio); audio.removeAttribute('src'); audio.load(); }
+    set({ songs: [], i: 0, at: 0, total: 0, on: false, waiting: false, seeking: null, buffered: [], seekable: [],
+      drift: false, list: '', playlist_id: undefined, session_ms: undefined, said: null, mode: 'loop' });
+    tell(null);
+    savedSongs = undefined;
+  }
+  changed();
+  if (!next) return;
+  let warned = false;
+  const failure = () => {
+    if (!warned && playerScope() === next) say('本次播放进度可能无法保存');
+    warned = true;
+  };
+  const storage = store = new PlayerStore(next, failure);
+  const initial = intent;
+  if (preserve) { storage.claim(); keep(); }
+  try {
+    const restored = await readPlayer(next);
+    if (store !== storage || intent !== initial) return;
+    recent = restored.history;
+    const state = restored.snapshot;
+    if (state && state.songs.length && !preserve) {
+      const song = state.songs[state.i];
+      source = state.source;
+      set({ songs: state.songs, i: state.i, list: state.list, drift: state.drift, mode: state.mode,
+        playlist_id: state.playlist_id, session_ms: state.playlist_id ? Date.now() : undefined,
+        volume: state.volume, at: Math.max(0, state.at), total: song.duration_ms, on: false, waiting: false });
+      tell(song);
+    }
+    changed();
+  } catch { failure(); }
+}
 /** Only the play mode: a page that shows it need not redraw as the song goes on. */
 export const useHereMode = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => s.mode);
 export const useHere = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => s);
@@ -70,6 +161,11 @@ function savePlaylistPosition(finished = false, force = false) {
 
 function keep() {
   const state = { i: s.i, list: s.list, drift: s.drift, playlist_id:s.playlist_id, session_ms:s.session_ms, mode: s.mode, volume: s.volume, at: Math.round(where()) };
+  if (store) {
+    const { session_ms: _session, ...position } = state;
+    void store.save({ ...position, songs: s.songs, source });
+    return;
+  }
   try {
     if (savedSongs !== s.songs) {
       const revision = `${Date.now()}-${Math.random()}`;
@@ -256,6 +352,15 @@ function element() {
   a.addEventListener('waiting', () => { if (loaded && !a.paused) mark({ waiting: true }); });
   a.addEventListener('playing', () => {
     if (!loaded || a.paused) return;
+    if (checkSleep()) return;
+    previousVersion = undefined;
+    const current = hereSong(s);
+    if (store && current && current.key === loaded && lastHistoryLoad !== loadID) {
+      lastHistoryLoad = loadID;
+      recent = addHistory(recent, current, Date.now());
+      void store.history(current);
+      changed();
+    }
     missed = 0;
     syncRanges(a);
     if (wanted !== null) {
@@ -272,6 +377,7 @@ function element() {
     lastMediaTime = nativePosition(a);
     mark({ at: lastMediaTime, seeking: null, waiting: !a.paused && a.readyState < 3 });
     keep();
+    if (store) savePlaylistPosition(false, true);
   });
   for (const name of ['canplay', 'progress']) a.addEventListener(name, () => { if (loaded) syncRanges(a); });
   a.addEventListener('loadedmetadata', () => {
@@ -284,6 +390,7 @@ function element() {
   let last = -1, lastLoad = -1;
   a.addEventListener('timeupdate', () => {
     if (!loaded) return;
+    if (checkSleep()) return;
     const t = a.currentTime;
     // Self-healing: the element plays on from a jump whose end was never told (it happens on
     // iOS); the clock goes by the element again, so the words do not stay stuck or run off.
@@ -303,10 +410,11 @@ function element() {
       savePlaylistPosition();
     }
   });
-  a.addEventListener('ended', () => { savePlaylistPosition(true,true); go(1,false); });
+  a.addEventListener('ended', () => { if (checkSleep()) return; savePlaylistPosition(true,true); go(1,false); });
   a.addEventListener('error', broken);
   addEventListener('pagehide', () => { keep(); savePlaylistPosition(false,true); });
   document.addEventListener('visibilitychange', () => {
+    if (checkSleep()) return;
     if (document.hidden) { hiddenAt = performance.now(); if (s.on) keep(); return; }
     revived = 0;
     // Back on the screen after the system stopped it there: it starts where it was, once.
@@ -337,18 +445,33 @@ async function broken() {
     if (!r.ok) why = (await r.json()).message ?? why; else r.body?.cancel();
   } catch { why = '连不上 TrackFerry'; }
   if (load !== loadID || action !== intent || hereSong(s)?.key !== x.key) return;
+  if (store && previousVersion?.load === load) {
+    const before = previousVersion;
+    previousVersion = undefined;
+    const songs = [...s.songs];
+    songs[s.i] = before.song;
+    set({ songs });
+    start(s.i, before.at, before.on);
+    say('这个版本暂时放不了，已回到原来的版本');
+    return;
+  }
   missed++;
   say(`《${x.title}》${why}`);
   const last = missed >= Math.min(5, s.songs.length) || why.startsWith('连不上');
-  if (!last && s.on) { const to = step(s.songs.length, s.i, 1, 'loop', true); if (to !== null && to !== s.i) return start(to); }
+  if (!last && s.on && (!store || autoAdvance && s.mode !== 'one')) {
+    const to = step(s.songs.length, s.i, 1, store ? s.mode : 'loop', true);
+    if (to !== null && to !== s.i) return start(to, 0, true, true);
+  }
   missed = 0;
   mark({ on: false, waiting: false });
 }
 
 /** Puts a song on. Called in the tap itself: a browser lets nothing else make sound. */
-function start(i: number, at = 0, sound = true) {
+function start(i: number, at = 0, sound = true, automatic = false) {
   const x = s.songs[i];
   if (!x) return;
+  autoAdvance = automatic;
+  if (store && !automatic) store.claim();
   const a = element();
   loadID++;
   clearTimeout(seekTimer);
@@ -385,7 +508,7 @@ async function drift() {
   const action = intent;
   try {
     const r = await api.hereList({ source: 'random' });
-    if (!s.drift || !hereSong(s) || s.songs.length !== 1 || action !== intent || f !== filling) return;
+    if (!s.drift || !hereSong(s) || (!store && s.songs.length !== 1) || action !== intent || f !== filling) return;
     const had = new Set(s.songs.map((y) => y.key));
     let n = Math.max(0, ...s.songs.map((y) => y.n));
     const more = r.songs.map(ofListed).filter((y) => !had.has(y.key) && had.add(y.key)).map((y) => ({ ...y, n: ++n, automatic: true }));
@@ -412,7 +535,7 @@ function go(dir: 1 | -1, by: boolean) {
     set(next);
     to = next.songs.findIndex((x) => x !== on);
   }
-  start(to);
+  start(to, 0, true, !by);
 }
 
 type Picker = HTMLAudioElement & { webkitShowPlaybackTargetPicker?: () => void; remote?: { prompt(): Promise<void> } };
@@ -431,11 +554,13 @@ export async function sendOn(): Promise<string> {
 }
 export const here = {
   toggle() {
+    if (store) store.claim();
     newIntent();
     const a = element(), x = hereSong(s);
     if (!x) return;
     if (s.on) { savePlaylistPosition(false,true); pause(a); mark({ on: false, waiting: false }); } else if (loaded !== x.key) start(s.i, s.at);
     else { finishedLoad = -1; set({ on: true, waiting: true }); sing(a); void drift(); }
+    if (store) keep();
   },
   next: () => go(1, true),
   previous() { if (where() > 4000 && s.seekable.length) here.seek(0); else go(-1, true); },
@@ -499,6 +624,7 @@ export const here = {
     if (!cur) return;
     newIntent();
     const at = Math.round(where());
+    if (store) previousVersion = { song: cur, at, on: s.on, load: loadID + 1 };
     const songs = [...s.songs];
     songs[s.i] = { ...x, key: `${x.key}@v${Date.now()}`, n: cur.n, automatic: cur.automatic };
     set({ songs });
@@ -512,6 +638,7 @@ export const here = {
     if (was === key) { newIntent(); start(next.i, 0, s.on); } else keep();
   },
   stop() {
+    if (store) { store.claim(); sleepAfter(0); source = undefined; changed(); }
     newIntent();
     loadID++;
     wanted = null;
@@ -550,7 +677,7 @@ export function playHere(x: New, how: 'now' | 'next' | 'last' = 'now') {
 
 const ofListed = (t: HereListed): New => t.online && !t.id
   ? { key: t.online, title: t.title, artist: singer(t.artist), album: singer(t.album), cover: t.cover, duration_ms: t.duration_ms, online: t.online, source: t.source as HereSong['source'], origin: t.origin }
-  : ({ key: `t${t.id}`, title: t.title, artist: singer(t.artist), album: singer(t.album), cover: t.cover, duration_ms: t.duration_ms, track_id: t.id });
+  : ({ key: `t${t.id}`, title: t.title, artist: singer(t.artist), album: singer(t.album), album_id: t.album_id, cover: t.cover, duration_ms: t.duration_ms, track_id: t.id });
 export const trackHere = (t: Track): New => ofListed({ ...t, duration_ms: t.duration_ms ?? 0 });
 export const onlineHere = (o: OnlineSong): New => ({ key: o.key, title: o.title, artist: o.artist, album: o.album, cover: o.cover, duration_ms: o.duration_ms, online: o.key, source: o.source, origin: o.origin });
 

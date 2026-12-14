@@ -108,10 +108,10 @@ public sealed partial class OnlineShelfPage : Page
         var playable = _onlyLibrary ? d.Library : d.Library + d.Online;
         PlayAllLabel.Text = _onlyLibrary ? $"播放这 {d.Library} 首" : $"播放全部 {playable} 首";
         PlayAllBtn.Visibility = playable > 0 ? Visibility.Visible : Visibility.Collapsed;
-        PushBtn.Visibility = playable > 0 ? Visibility.Visible : Visibility.Collapsed;
+        PushBtn.Visibility = _services.CanUseHomeControl && playable > 0 ? Visibility.Visible : Visibility.Collapsed;
         OnlyLibraryBtn.Visibility = d.Library > 0 && d.Library < d.Library + d.Online ? Visibility.Visible : Visibility.Collapsed;
         OnlyLibraryLabel.Text = _onlyLibrary ? "看全部" : "只看曲库有的";
-        ExportMissingBtn.Visibility = d.Library < d.Total ? Visibility.Visible : Visibility.Collapsed;
+        ExportMissingBtn.Visibility = _services.CanUseHomeControl && d.Library < d.Total ? Visibility.Visible : Visibility.Collapsed;
 
         var dead = d.Entries.Count(x => x.Why is not null);
         DeadBar.Title = $"有 {dead} 首刚试过放不了，放的时候会自动跳过";

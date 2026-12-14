@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.trackferry.nativeapp.data.SandboxRepository
@@ -26,12 +27,17 @@ import com.trackferry.nativeapp.model.OutputKind
 import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.model.PerformanceTier
 import com.trackferry.nativeapp.model.PlaybackSnapshot
+import com.trackferry.nativeapp.model.LyricLine
 import com.trackferry.nativeapp.model.SandboxSimulationState
 import com.trackferry.nativeapp.ui.FloatingLiquidDock
 import com.trackferry.nativeapp.ui.FamilyDialog
 import com.trackferry.nativeapp.ui.HomeScreen
 import com.trackferry.nativeapp.ui.LibraryScreen
 import com.trackferry.nativeapp.ui.MoreHomeContent
+import com.trackferry.nativeapp.ui.LocalListening
+import com.trackferry.nativeapp.ui.SheetRoute
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithText
 import com.trackferry.nativeapp.ui.RootTab
 import com.trackferry.nativeapp.ui.SearchScreen
 import com.trackferry.nativeapp.ui.UpdateDialog
@@ -107,7 +113,77 @@ class SpecParityTest {
     }
 
     @Test
-    fun homePageMatchesSpec() {
+    fun homePageMatchesSpec() = renderHome(false)
+
+    @Test
+    fun listeningHomeMatchesSpec() = renderHome(true)
+
+    @Test
+    fun modeRowAndRecentSongsAreCompactAndActionable() {
+        val track = SandboxRepository().library.value.tracks.first()
+        var opened = false
+        var played = false
+        var library = false
+        val entries = androidx.compose.runtime.mutableStateOf(listOf(com.trackferry.nativeapp.player.HeardTrack(track, 1L)))
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Mist) {
+                androidx.compose.foundation.layout.Column {
+                    com.trackferry.nativeapp.ui.ModeRow(false) { opened = true }
+                    com.trackferry.nativeapp.ui.RecentSongs(entries.value, track.id, false,
+                        library = { library = true }, clear = { entries.value = emptyList() }) { played = it == track }
+                }
+            }
+        }
+        val row = rule.onNodeWithTag("listen.mode.row", useUnmergedTree = true)
+        assertTrue(row.fetchSemanticsNode().boundsInRoot.height <= with(rule.density) { DesignTokens.Layout.nowBarHeightDp.toPx() + 1 })
+        row.performClick()
+        rule.onNodeWithText(track.title).performClick()
+        rule.onNodeWithText("清空记录").performClick()
+        rule.onNodeWithText("确认清空").performClick()
+        rule.onNodeWithText("去曲库选歌").performClick()
+        rule.runOnIdle { assertTrue(opened && played && library) }
+        assertTrue(com.trackferry.nativeapp.ui.platformDrawableRes("library") == R.drawable.fish_mark)
+    }
+
+    @Test
+    fun listeningAboutIncludesDownloadsAndCredits() {
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Night) {
+                com.trackferry.nativeapp.ui.ListeningAbout {}
+            }
+        }
+        rule.onNodeWithTag("listen.about", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("下载应用").performClick()
+        rule.onNodeWithText("安卓手机").assertExists()
+        rule.onNodeWithText("madrays ↗").assertExists()
+    }
+
+    @Test
+    fun activeLyricCentersAndControlsClearNavigation() {
+        val lines = List(15) { index -> LyricLine(index * 3000L, (index + 1) * 3000L, "示例歌词 $index", "译文") }
+        val current = androidx.compose.runtime.mutableIntStateOf(0)
+        val track = SandboxRepository().library.value.tracks.first()
+        rule.setContent {
+            val playback = PlaybackSnapshot(queue = listOf(track), pendingSeekTargetMs = current.intValue * 3000L + 500)
+            HomeFixture(false, playback, lines)
+        }
+        fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        for (index in listOf(0, 7, 14)) {
+            rule.runOnIdle { current.intValue = index }
+            rule.mainClock.advanceTimeBy(900)
+            rule.onNodeWithText("示例歌词 $index").assertIsDisplayed()
+            assertTrue("第 $index 行未居中", abs(bounds("home.lyrics.active").center.y - bounds("home.lyrics").center.y) <= 2f)
+        }
+        val clearance = with(rule.density) { (DesignTokens.Layout.dockBottomMarginDp + DesignTokens.Layout.dockHeightDp).toPx() }
+        assertTrue(bounds("home.outputChip").bottom <= rule.onRoot().fetchSemanticsNode().boundsInRoot.bottom - clearance)
+    }
+
+    private fun renderHome(listen: Boolean) {
+        check("home", listening = listen) { HomeFixture(listen, PlaybackSnapshot(), emptyList()) }
+    }
+
+    @Composable
+    private fun HomeFixture(listen: Boolean, playback: PlaybackSnapshot, lyrics: List<LyricLine>) {
         val output = OutputTarget(
             id = "local",
             name = "本机",
@@ -115,15 +191,15 @@ class SpecParityTest {
             subtitle = "",
             isOnline = true,
         )
-        check("home") {
             TrackFerryTheme(preset = ThemePreset.Night) {
                 CompositionLocalProvider(
                     LocalGlassBlurEnabled provides false,
+                    LocalListening provides listen,
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         HomeScreen(
-                            playback = PlaybackSnapshot(),
-                            lyrics = emptyList(),
+                            playback = playback,
+                            lyrics = lyrics,
                             comments = emptyList(),
                             spectrum = FloatArray(32),
                             activeOutput = output,
@@ -167,7 +243,22 @@ class SpecParityTest {
                     }
                 }
             }
+    }
+
+    @Test
+    fun listeningMoreMatchesSpec() {
+        var chosen: SheetRoute? = null
+        check("more", listening = true) {
+            TrackFerryTheme(preset = ThemePreset.Night) {
+                CompositionLocalProvider(LocalGlassBlurEnabled provides false, LocalListening provides true) {
+                    MoreHomeContent(ThemePreset.Night, onOpenThemeSheet = {}, onOpenSubPage = { error("家庭路由") },
+                        onListen = { chosen = it })
+                }
+            }
         }
+        rule.onNodeWithText("音箱").assertDoesNotExist()
+        rule.onNodeWithText("播放设置").performClick()
+        rule.runOnIdle { assertTrue(chosen == SheetRoute.PlayerSettings) }
     }
 
     @Test
@@ -191,7 +282,12 @@ class SpecParityTest {
     }
 
     @Test
-    fun searchPageMatchesSpec() {
+    fun searchPageMatchesSpec() = renderSearch(false)
+
+    @Test
+    fun listeningSearchMatchesSpec() = renderSearch(true)
+
+    private fun renderSearch(listen: Boolean) {
         val repo = SandboxRepository()
         val library = repo.library.value
         val output = OutputTarget(
@@ -201,10 +297,11 @@ class SpecParityTest {
             subtitle = "",
             isOnline = true,
         )
-        check("search") {
+        check("search", listening = listen) {
             TrackFerryTheme(preset = ThemePreset.Night) {
                 CompositionLocalProvider(
                     LocalGlassBlurEnabled provides false,
+                    LocalListening provides listen,
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         SearchScreen(
@@ -223,7 +320,12 @@ class SpecParityTest {
     }
 
     @Test
-    fun libraryPageMatchesSpec() {
+    fun libraryPageMatchesSpec() = renderLibrary(false)
+
+    @Test
+    fun listeningLibraryMatchesSpec() = renderLibrary(true)
+
+    private fun renderLibrary(listen: Boolean) {
         val repo = SandboxRepository()
         val raw = repo.library.value
         val library = raw.copy(
@@ -236,10 +338,11 @@ class SpecParityTest {
             subtitle = "",
             isOnline = true,
         )
-        check("library") {
+        check("library", listening = listen) {
             TrackFerryTheme(preset = ThemePreset.Night) {
                 CompositionLocalProvider(
                     LocalGlassBlurEnabled provides false,
+                    LocalListening provides listen,
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         LibraryScreen(
@@ -262,11 +365,17 @@ class SpecParityTest {
     private fun check(
         page: String,
         skipIds: Set<String> = emptySet(),
+        listening: Boolean = false,
         content: @Composable () -> Unit,
     ) {
         rule.setContent { content() }
         val wrong = mutableListOf<String>()
-        val els = spec.getJSONObject("elements")
+        val measured = if (!listening) spec else {
+            val file = listOf("../../", "../", "").map { File("${it}design/parity/local-player/spec.json") }.first(File::exists)
+            JSONObject(file.readText())
+        }
+        val els = measured.getJSONObject("elements")
+        assertTrue(els.keys().asSequence().any { els.getJSONObject(it).getString("page") == page })
         val keys = els.keys()
         while (keys.hasNext()) {
             val id = keys.next()

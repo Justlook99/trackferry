@@ -110,6 +110,8 @@ public sealed partial class TrackTableView : UserControl
             _ = LoadPageAsync(_pageGeneration);
         if (args.ItemContainer?.ContentTemplateRoot is DependencyObject root)
         {
+            if (!_services.CanUseHomeControl && FindDescendant<Button>(root, "RowPushButton") is { } push)
+                push.Visibility = Visibility.Collapsed;
             var img = FindDescendant<Image>(root, "RowCoverImage");
             if (img is not null)
             {

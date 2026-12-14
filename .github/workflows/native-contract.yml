@@ -37,6 +37,8 @@ jobs:
       - run: cd android-native && ./gradlew testDebugUnitTest
       - run: cd android-tv && ./gradlew testDebugUnitTest
       - run: cd web && npm ci --no-audit --no-fund && npm test && npm run build
+      - run: cd web && npx playwright install --with-deps chromium
+      - run: node design/parity/local-player/check.mjs interactions
       - run: go vet ./... && go test -race ./...
   windows:
     name: Windows native contract

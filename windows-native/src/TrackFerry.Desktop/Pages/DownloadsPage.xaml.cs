@@ -27,6 +27,7 @@ public sealed partial class DownloadsPage : Page
         _initializing = true;
         try
         {
+            MediaPathText.Text = _services.CoreRepository.MediaRoot;
             var status = await _services.ActiveRepository.GetCachePoolStatusAsync();
             _limitBytes = status.LimitBytes;
             var usedGb = status.UsedBytes / (1024.0 * 1024.0 * 1024.0);
@@ -41,6 +42,32 @@ public sealed partial class DownloadsPage : Page
         {
             _initializing = false;
         }
+    }
+
+    private async void OnChooseFolder(object sender, RoutedEventArgs e)
+    {
+        if (_services.MainWindow is not { } window) return;
+        try
+        {
+            var picker = new global::Windows.Storage.Pickers.FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(window));
+            if (await picker.PickSingleFolderAsync() is { } folder) await ChangeFolderAsync(folder.Path);
+        }
+        catch (Exception) { window.ShowToast("无法打开目录，请检查访问权限"); }
+    }
+
+    private async void OnResetFolder(object sender, RoutedEventArgs e) => await ChangeFolderAsync(null);
+
+    private async Task ChangeFolderAsync(string? parent)
+    {
+        try
+        {
+            await Task.Run(() => _services.CoreRepository.SetMediaFolder(parent));
+            await RefreshAsync();
+            _services.MainWindow?.ShowToast("已更新保存位置");
+        }
+        catch (Exception) { _services.MainWindow?.ShowToast("无法写入所选目录，请检查可用空间和权限"); }
     }
 
     private async void OnWifiOnlyToggled(object sender, RoutedEventArgs e)

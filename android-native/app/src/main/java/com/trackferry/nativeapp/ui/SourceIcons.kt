@@ -61,6 +61,7 @@ internal fun platformDrawableRes(keyOrName: String?): Int? {
     val clean = keyOrName?.trim()?.lowercase().orEmpty()
     if (clean.isEmpty()) return null
     return when {
+        clean == "library" || clean == "曲库" -> R.drawable.fish_mark
         clean == "netease" || clean.contains("网易") -> R.drawable.src_netease
         clean == "kuwo" || clean.contains("酷我") -> R.drawable.src_kuwo
         clean == "kugou" || clean.contains("酷狗") -> R.drawable.src_kugou
@@ -192,10 +193,9 @@ fun SourceBadgeIcon(
     }
 
     when (normSource) {
-        "library", "曲库", "folder", "音乐文件夹", "apple", "xiami" -> {
+        "folder", "音乐文件夹", "apple", "xiami" -> {
             BuiltInTileIcon(
                 kind = when (normSource) {
-                    "曲库" -> "library"
                     "音乐文件夹" -> "folder"
                     else -> normSource
                 },
@@ -298,27 +298,7 @@ private fun BuiltInTileIcon(
                         strokeWidth = 2.2f * s,
                     )
                 }
-                else -> {
-                    // library 书架三竖条（对应 SourceIcon.tsx:47）
-                    drawRoundRect(
-                        color = Color.White,
-                        topLeft = Offset(6.4f * s, 6.4f * s),
-                        size = Size(2.6f * s, 11.2f * s),
-                        cornerRadius = CornerRadius(0.7f * s),
-                    )
-                    drawRoundRect(
-                        color = Color.White,
-                        topLeft = Offset(10.2f * s, 6.4f * s),
-                        size = Size(2.6f * s, 11.2f * s),
-                        cornerRadius = CornerRadius(0.7f * s),
-                    )
-                    drawLine(
-                        color = Color.White,
-                        start = Offset(15.2f * s, 7.4f * s),
-                        end = Offset(17.4f * s, 16.8f * s),
-                        strokeWidth = 2.6f * s,
-                    )
-                }
+                else -> Unit
             }
         }
     }

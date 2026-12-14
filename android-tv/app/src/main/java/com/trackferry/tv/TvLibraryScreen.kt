@@ -265,7 +265,8 @@ internal fun TvLibraryScreen(
                     else -> Catalog(nas, state, gutter, short, maxHeight, busy, starting, player, now, navFocus,
                         playEntry = ::playEntry, more = { state.discoverFocus = 0; state.discover = it }, open = ::open,
                         startPicks = { playEntry(Discover.Picks) }, playPick = { i -> state.shelf?.picks?.let { play(it, i, drift = true) } },
-                        search = { land(TvSection.Search) }, playSongs = { list, i -> play(list, i) })
+                        search = { land(TvSection.Search) }, playSongs = { list, i -> play(list, i) },
+                        playRandom = { playList(Collection("曲库随机播放", "library_random"), "library_random") })
                 }
             }
             if (!atHome) NowCapsule(player, nas, gutter, now)
@@ -301,6 +302,7 @@ private fun Catalog(
     player: Player, now: () -> Unit, navFocus: FocusRequester,
     playEntry: (Discover) -> Unit, more: (Discover) -> Unit, open: (Collection) -> Unit, startPicks: () -> Unit,
     playPick: (Int) -> Unit, search: () -> Unit, playSongs: (List<NasTrack>, Int) -> Unit,
+    playRandom: () -> Unit,
 ) {
     val shelf = state.shelf
     val picks = shelf?.picks.orEmpty()
@@ -397,7 +399,7 @@ private fun Catalog(
                 }
             }
         }
-        allSongsRows(nas, state, gutter, heading, playSongs)
+        allSongsRows(nas, state, gutter, heading, playSongs, playRandom, starting != null || busy)
     }
 }
 
@@ -408,6 +410,7 @@ private fun Catalog(
 private fun androidx.compose.foundation.lazy.LazyListScope.allSongsRows(
     nas: NasConnection, state: TvBrowseState, gutter: Dp, heading: androidx.compose.ui.unit.TextUnit,
     playSongs: (List<NasTrack>, Int) -> Unit,
+    playRandom: () -> Unit, busy: Boolean,
 ) {
     item("all-head") {
         var failed by remember { mutableStateOf("") }
@@ -431,7 +434,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.allSongsRows(
             }, heading, Modifier.weight(1f))
             TvButton("最近收录", selected = state.allSort != "name") { if (state.allSort == "name") { state.allSort = "added"; state.allPage = 1 } }
             TvButton("歌名", selected = state.allSort == "name") { if (state.allSort != "name") { state.allSort = "name"; state.allPage = 1 } }
-            TvButton("播放本页", enabled = !data?.items.isNullOrEmpty()) { data?.items?.let { playSongs(it, 0) } }
+            TvButton("随机播放", enabled = !busy && !data?.items.isNullOrEmpty(), onClick = playRandom)
+            TvButton("播放本页", enabled = !busy && !data?.items.isNullOrEmpty()) { data?.items?.let { playSongs(it, 0) } }
         }
     }
     val data = state.allSongs ?: return

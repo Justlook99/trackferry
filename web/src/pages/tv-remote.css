@@ -13,6 +13,7 @@
 .device-pair-form label { font-size: 13px; color: var(--ink2); }
 .device-pair-form input { min-width: 0; width: 100%; height: 56px; padding: 0 0 0 .35em; text-align: center; font: 600 28px/1 ui-monospace, monospace; letter-spacing: .35em; color: var(--ink); border: 1px solid rgb(var(--ink-rgb) / .19); border-radius: 14px; background: var(--well); }
 .device-pair-form .btn { width: 100%; min-height: 48px; }
+.device-pair-form input[type=password] { text-align: left; padding: 0 14px; font: inherit; letter-spacing: normal; height: 48px; }
 .topbar:has(.tv-arrival) { gap: 10px; }
 .topbar:has(.tv-arrival) .brand { flex: none; }
 .topbar:has(.tv-arrival) .tabs { position: static; margin-left: auto; min-width: 0; overflow: auto; scrollbar-width: none; white-space: nowrap; }

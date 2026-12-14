@@ -208,6 +208,9 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	id := r.PathValue("id")
+	if !s.requireHomeControl(w, r) {
+		return
+	}
 	result, err := s.Remote.Submit(id, c)
 	if errors.Is(err, tv.ErrOffline) || errors.Is(err, tv.ErrMoved) {
 		writeError(w, 409, "tv_unavailable", err.Error())

@@ -1,13 +1,17 @@
+using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.Desktop.Controls;
 using TrackFerry.Desktop.Design;
 using TrackFerry.Desktop.Services;
 using Windows.UI;
+using Windows.Storage.Streams;
 
 namespace TrackFerry.Desktop.Pages;
 
@@ -29,6 +33,12 @@ public sealed partial class NowPlayingImmersivePage : Page
 
     private readonly AppServices _services = AppServices.Instance;
     private readonly DispatcherTimer _syncTimer;
+    private long _lastFrame;
+    private bool _rendering;
+    private bool _wasPlaying;
+    private double _settling;
+    private Color? _dominant;
+    private Color? _accent;
     private readonly global::Windows.UI.ViewManagement.UISettings _ui = new();
     private bool _hostPaused;
     private bool _animate;
@@ -42,6 +52,11 @@ public sealed partial class NowPlayingImmersivePage : Page
     private string _viewMode = "split"; // "split" (封面+歌词) | "pure" (纯词)
     private bool _showLyricTranslation = true;
     private double _lyricFontSize = 23;
+    private TextBlock? _sungLine;
+    private int[] _textBoundaries = [];
+    private readonly TextHighlighter _sung = new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+    private readonly SolidColorBrush _lyricInkBrush = new();
+    private readonly SolidColorBrush _lyricInk2Brush = new();
     private readonly StageSpectrum _spectrum = new();
     private bool _bubblesEnabled = true;
     private bool _bubblesHovered;
@@ -54,10 +69,15 @@ public sealed partial class NowPlayingImmersivePage : Page
     public NowPlayingImmersivePage()
     {
         InitializeComponent();
+        SizeChanged += (_, _) => SizeStagePanel();
+        if (!_services.CanUseHomeControl)
+        {
+            ImmersiveHandoffBtn.Visibility = AcquireBtn.Visibility = ImmersiveLookAtBtn.Visibility = Visibility.Collapsed;
+            ToolTipService.SetToolTip(ImmersiveAddToBtn, "加入歌单");
+        }
 
         StageProgressBar.ThemePreset = _services.ThemeManager.CurrentPreset;
-        StageWaterCanvas.ThemePreset = _services.ThemeManager.CurrentPreset;
-        StageWaterCanvas.Backdrop = _services.ThemeManager.Backdrop;
+        Landscape.Source = BrandAssets.Load("brand/lakeside.jpg");
         StageWave.Layer = StageLayer.Wave;
         CoverBackView.Layer = StageLayer.CoverBack;
         CoverFrontView.Layer = StageLayer.CoverFront;
@@ -78,14 +98,8 @@ public sealed partial class NowPlayingImmersivePage : Page
         StageProgressBar.SeekCommitted += async (_, sec) =>
             await _services.PlaybackStore.CommitSeekAsync(TimeSpan.FromSeconds(sec));
 
-        _syncTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-        _syncTimer.Tick += (_, _) =>
-        {
-            SyncTrackAndProgress(force: false);
-            if (!_animate) return;
-            TickSpectra();
-            TickFloatingBubbles(0.016);
-        };
+        _syncTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+        _syncTimer.Tick += (_, _) => SyncTrackAndProgress(force: false);
 
         Controls.LyricScroll.KeepCentered(LyricsList, () => _lastLyricIdx);
 
@@ -94,7 +108,7 @@ public sealed partial class NowPlayingImmersivePage : Page
             _ui.AnimationsEnabledChanged += OnMotionPreferenceChanged;
             _services.WaterStageEnabledChanged += OnWaterStageChanged;
             _services.ThemeManager.BackdropChanged += OnBackdropChanged;
-            StageWaterCanvas.Backdrop = _services.ThemeManager.Backdrop;
+            _services.StageChanged += OnStageChanged;
             ApplyScrimForBackdrop();
             SetRenderPaused(_hostPaused);
             SyncTrackAndProgress(force: true);
@@ -102,11 +116,13 @@ public sealed partial class NowPlayingImmersivePage : Page
         };
         Unloaded += (_, _) =>
         {
+            CloseStagePanel();
             _ui.AnimationsEnabledChanged -= OnMotionPreferenceChanged;
             _services.WaterStageEnabledChanged -= OnWaterStageChanged;
             _services.ThemeManager.BackdropChanged -= OnBackdropChanged;
             _syncTimer.Stop();
-            StageWaterCanvas.SetHostPaused(true);
+            _services.StageChanged -= OnStageChanged;
+            SetFrameUpdates(false);
             ClearAllBubbles();
         };
     }
@@ -119,59 +135,116 @@ public sealed partial class NowPlayingImmersivePage : Page
             UpdateModeTabsVisual();
         });
 
-    private void OnWaterStageChanged(object? sender, bool enabled)
-        => StageWaterCanvas.SetHostPaused(_hostPaused || !_animate || !enabled);
+    private void OnWaterStageChanged(object? sender, bool enabled) => SetRenderPaused(_hostPaused);
 
     private void OnBackdropChanged(object? sender, WindowBackdropPreference backdrop)
     {
-        StageWaterCanvas.Backdrop = backdrop;
         ApplyScrimForBackdrop();
+    }
+
+    private void OnStageChanged(object? sender, EventArgs args)
+    {
+        ApplyScrimForBackdrop();
+        ApplyVisualStyles();
+        ApplyLyricRowsStyle(Math.Max(0, _lastLyricIdx), LyricsList.Items.Count);
+    }
+
+    private static Color Mix(Color first, Color second, double ratio) =>
+        Color.FromArgb(255, (byte)Math.Round(first.R + (second.R - first.R) * ratio),
+            (byte)Math.Round(first.G + (second.G - first.G) * ratio),
+            (byte)Math.Round(first.B + (second.B - first.B) * ratio));
+
+    private async void OnAlbumArtOpened(object sender, RoutedEventArgs args)
+    {
+        var source = AlbumArtImage.Source;
+        try
+        {
+            var sample = new RenderTargetBitmap();
+            await sample.RenderAsync(AlbumArtImage, 32, 32);
+            using var reader = DataReader.FromBuffer(await sample.GetPixelsAsync());
+            if (!IsLoaded || source != AlbumArtImage.Source) return;
+            var pixels = new List<Color>(1024);
+            while (reader.UnconsumedBufferLength >= 4)
+            {
+                var blue = reader.ReadByte();
+                var green = reader.ReadByte();
+                var red = reader.ReadByte();
+                if (reader.ReadByte() < 224 || red + green + blue is < 70 or > 716) continue;
+                pixels.Add(Color.FromArgb(255, red, green, blue));
+            }
+            if (pixels.Count == 0) return;
+            var swatches = pixels.GroupBy(color => (color.R >> 5, color.G >> 5, color.B >> 5))
+                .OrderByDescending(group => group.Count()).Take(16)
+                .Select(group => Color.FromArgb(255, (byte)group.Average(pixel => pixel.R),
+                    (byte)group.Average(pixel => pixel.G), (byte)group.Average(pixel => pixel.B))).ToArray();
+            var primary = swatches[0];
+            _dominant = primary;
+            _accent = swatches.MaxBy(color => Math.Abs(color.R - primary.R) + Math.Abs(color.G - primary.G)
+                + Math.Abs(color.B - primary.B) + Math.Abs(color.R - color.B));
+            ApplyScrimForBackdrop();
+        }
+        catch (Exception) { }
     }
 
     private void ApplyScrimForBackdrop()
     {
         var pal = _services.ThemeManager.CurrentPalette;
-        var backdrop = _services.ThemeManager.Backdrop;
-        if (!pal.IsDark)
+        var scene = _services.StageScene;
+        Landscape.Visibility = scene == "lake" ? Visibility.Visible : Visibility.Collapsed;
+        Landscape.Opacity = pal.IsDark ? 0.95 : 0.55;
+        var coverColor = _dominant ?? pal.Teal;
+        var coverAccent = _accent ?? pal.Stone;
+        var tinted = pal with
         {
-            ImmersiveScrim.Visibility = Visibility.Collapsed;
-            return;
-        }
-        ImmersiveScrim.Visibility = Visibility.Visible;
-        var alpha = backdrop switch
-        {
-            WindowBackdropPreference.Acrylic => (byte)16,
-            WindowBackdropPreference.Mica => (byte)22,
-            _ => (byte)36
+            Teal = Mix(pal.Teal, coverColor, 0.62),
+            Stone = Mix(pal.Stone, coverAccent, 0.64),
+            StoneHi = Mix(pal.StoneHi, coverAccent, 0.42)
         };
-        ImmersiveScrim.Background = new SolidColorBrush(Color.FromArgb(alpha, 0, 0, 0));
+        StageWaterCanvas.Configure(tinted, scene);
+        foreach (var view in new[] { StageWave, CoverBackView, CoverFrontView })
+        {
+            view.Palette = tinted;
+            view.Redraw();
+        }
+        var scrim = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(1, 0) };
+        scrim.GradientStops.Add(new GradientStop { Offset = 0, Color = pal.Bg with { A = 8 } });
+        scrim.GradientStops.Add(new GradientStop { Offset = 0.18, Color = coverColor with { A = (byte)(pal.IsDark ? 56 : 34) } });
+        scrim.GradientStops.Add(new GradientStop { Offset = 0.38, Color = pal.Bg with { A = (byte)(pal.IsDark ? 58 : 112) } });
+        scrim.GradientStops.Add(new GradientStop { Offset = 0.65, Color = pal.Bg with { A = (byte)(pal.IsDark ? 132 : 162) } });
+        scrim.GradientStops.Add(new GradientStop { Offset = 1, Color = pal.Bg with { A = (byte)(pal.IsDark ? 98 : 134) } });
+        ImmersiveScrim.Background = scrim;
+        ImmersiveScrim.Visibility = scene == "paper" ? Visibility.Collapsed : Visibility.Visible;
+        _sung.Foreground = new SolidColorBrush(Mix(coverAccent, pal.Ink, pal.IsDark ? 0.53 : 0.62));
+        PrimarySwatch.Fill = new SolidColorBrush(coverColor);
+        AccentSwatch.Fill = new SolidColorBrush(coverAccent);
+        RefreshStagePanel();
     }
 
     public void ApplyThemePreset(ThemePreset preset)
     {
-        StageWaterCanvas.ThemePreset = preset;
-        StageWaterCanvas.Backdrop = _services.ThemeManager.Backdrop;
         StageProgressBar.ThemePreset = preset;
-        var pal = _services.ThemeManager.CurrentPalette;
-        StageWave.Palette = pal;
-        CoverBackView.Palette = pal;
-        CoverFrontView.Palette = pal;
+        ApplyVisualStyles();
         ApplyScrimForBackdrop();
         UpdateModeTabsVisual();
         RestyleActiveBubbles();
+        ApplyLyricRowsStyle(Math.Max(0, _lastLyricIdx), LyricsList.Items.Count);
     }
 
     public void SetRenderPaused(bool paused)
     {
         _hostPaused = paused;
-        _animate = _ui.AnimationsEnabled;
-        StageWaterCanvas.SetHostPaused(paused || !_animate || !_services.WaterStageEnabled);
+        _animate = _ui.AnimationsEnabled && _services.WaterStageEnabled;
+        StageProgressBar.MotionEnabled = _animate;
+        SetFrameUpdates(!paused && IsLoaded && _animate && _services.PlaybackStore.IsPlaying);
         if (paused || !IsLoaded)
         {
+            CloseStagePanel();
             _syncTimer.Stop();
             return;
         }
-        _syncTimer.Interval = TimeSpan.FromMilliseconds(_animate ? 16 : 100);
+        UpdateModeTabsVisual();
+        ApplyVisualStyles();
+        ApplyLyricRowsStyle(Math.Max(0, _lastLyricIdx), LyricsList.Items.Count);
         if (!_animate)
         {
             ClearAllBubbles();
@@ -179,6 +252,31 @@ public sealed partial class NowPlayingImmersivePage : Page
             AlbumArtBorder.Scale = System.Numerics.Vector3.One;
         }
         _syncTimer.Start();
+        RefreshStagePanel();
+    }
+
+    private void SetFrameUpdates(bool running)
+    {
+        if (_rendering == running) return;
+        _rendering = running;
+        if (!running) { CompositionTarget.Rendering -= OnFrame; return; }
+        _lastFrame = Stopwatch.GetTimestamp();
+        CompositionTarget.Rendering += OnFrame;
+    }
+
+    private void OnFrame(object? sender, object args)
+    {
+        var stamp = Stopwatch.GetTimestamp();
+        var elapsed = Math.Clamp(Stopwatch.GetElapsedTime(_lastFrame, stamp).TotalSeconds, 0, 0.05);
+        _lastFrame = stamp;
+        if (elapsed <= 0) return;
+        TickSpectra(elapsed);
+        if (_services.PlaybackStore.IsPlaying)
+        {
+            StageWaterCanvas.Advance(elapsed, _spectrum.Energy);
+            TickFloatingBubbles(elapsed);
+        }
+        else if ((_settling -= elapsed) <= 0) SetFrameUpdates(false);
     }
 
     public void SelectViewMode(string mode)
@@ -186,6 +284,8 @@ public sealed partial class NowPlayingImmersivePage : Page
         var openComments = string.Equals(mode, "comments", StringComparison.OrdinalIgnoreCase);
         _viewMode = mode == "pure" ? "pure" : "split";
         var isPure = _viewMode == "pure";
+        StageBody.ColumnSpacing = isPure ? 0 : 48;
+        BubblesCanvas.Visibility = isPure ? Visibility.Collapsed : Visibility.Visible;
 
         LeftStageHost.Visibility = isPure ? Visibility.Collapsed : Visibility.Visible;
         LeftStageCol.Width = isPure ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
@@ -213,9 +313,11 @@ public sealed partial class NowPlayingImmersivePage : Page
         Segmented.StyleSegment(ModeSplitBtn, _viewMode == "split", p, 13);
         Segmented.StyleSegment(ModePureLyricsBtn, _viewMode == "pure", p, 13);
 
-        var enabled = _ui.AnimationsEnabled;
+        var enabled = _animate;
+        var bubbleBrush = new SolidColorBrush(enabled && _bubblesEnabled ? p.Stone : p.Ink3);
         BubbleToggleIcon.SetActive(enabled && _bubblesEnabled);
-        BubbleToggleIcon.Foreground = new SolidColorBrush(enabled && _bubblesEnabled ? p.Stone : p.Ink3);
+        BubbleToggleIcon.Foreground = bubbleBrush;
+        BubbleToggleText.Foreground = bubbleBrush;
         var bubbleAction = !enabled ? "系统动画已关闭，点击查看热评" :
             _bubblesEnabled ? "关闭热评气泡" : "开启热评气泡";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(BubbleToggleBtn, bubbleAction);
@@ -225,6 +327,12 @@ public sealed partial class NowPlayingImmersivePage : Page
     private void SyncTrackAndProgress(bool force)
     {
         var store = _services.PlaybackStore;
+        if (force || store.IsPlaying != _wasPlaying)
+        {
+            _wasPlaying = store.IsPlaying;
+            _settling = _wasPlaying ? 0 : 1.4;
+            SetFrameUpdates(!_hostPaused && _animate && IsLoaded && (_wasPlaying || _rendering));
+        }
         var track = store.CurrentTrack;
         if (track is not null)
         {
@@ -236,12 +344,13 @@ public sealed partial class NowPlayingImmersivePage : Page
         {
             _lastTrackId = track.Id;
             TitleText.Text = track.Title;
-            SubtitleText.Text = $"{track.ArtistName} — {track.AlbumTitle}";
+            SubtitleText.Text = string.Join("  ·  ", new[] { track.ArtistName, track.AlbumTitle }.Where(text => !string.IsNullOrWhiteSpace(text)));
             PureTitleText.Text = track.Title;
-            PureSubtitleText.Text = $"{track.ArtistName} — {track.AlbumTitle}";
+            PureSubtitleText.Text = SubtitleText.Text;
 
             AlbumArtImage.Source = BrandAssets.CoverFor(track.CoverUri, track.AlbumTitle ?? track.Title);
-            StageWaterCanvas.SetTrackPalette(track.PrimaryColorRgb, track.SecondaryColorRgb);
+            _dominant = _accent = null;
+            ApplyScrimForBackdrop();
 
             _ = LoadCommentsAsync(track.Id);
             _lastLyricIdx = -1;
@@ -251,6 +360,7 @@ public sealed partial class NowPlayingImmersivePage : Page
         PlayPauseIcon.SetActive(store.IsPlaying);
         ModeIcon.SetPlaybackMode(store.PlaybackMode);
         StageOutputIcon.Kind = MorphIcon.Output(store.ActiveOutputTarget.Kind);
+        StageVolumeIcon.SetActive(store.IsMuted || store.Volume <= 0.001f);
 
         var elapsed = store.IsSwitchingTrack ? "换歌中" : TrackItem.FormatTime(TimeSpan.FromSeconds(store.DisplayedPositionSeconds));
         var duration = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DurationSeconds));
@@ -293,9 +403,9 @@ public sealed partial class NowPlayingImmersivePage : Page
                 : 0;
             if (targetIdx != _lastLyricIdx)
             {
+                var previous = _lastLyricIdx;
                 _lastLyricIdx = targetIdx;
-                Controls.LyricScroll.Center(LyricsList, _lastLyricIdx, animate: _animate);
-                ApplyLyricRowsStyle(_lastLyricIdx, doc.Lines.Count);
+                ApplyLyricRowsStyle(targetIdx, doc.Lines.Count, previous);
             }
         }
         else
@@ -314,36 +424,87 @@ public sealed partial class NowPlayingImmersivePage : Page
                 _lastLyricIdx = -1;
             }
         }
+        UpdateLyricSweep();
     }
 
-    private void ApplyLyricRowsStyle(int activeIndex, int count)
+    private void OnLyricContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.InRecycleQueue)
+        {
+            if (args.ItemContainer.ContentTemplateRoot is Border { Child: StackPanel stack } && stack.Children[0] is TextBlock text)
+                text.TextHighlighters.Clear();
+            return;
+        }
+        if (args.Phase == 0) args.RegisterUpdateCallback(OnLyricContainerChanging);
+        else StyleLyric(args.ItemContainer, args.ItemIndex, Math.Max(0, _lastLyricIdx), -1);
+    }
+
+    private void ApplyLyricRowsStyle(int activeIndex, int count, int previous = -1)
+    {
+        LyricScroll.Center(LyricsList, _animate && previous >= 0 && Math.Abs(previous - activeIndex) == 1);
+        if (LyricsList.ItemsPanelRoot is not Panel panel) return;
+        foreach (var child in panel.Children)
+        {
+            if (child is not ListViewItem container) continue;
+            var index = LyricsList.IndexFromContainer(container);
+            if (index >= 0 && index < count) StyleLyric(container, index, activeIndex, previous);
+        }
+    }
+
+    private void StyleLyric(SelectorItem container, int index, int activeIndex, int previous)
     {
         var isPure = _viewMode == "pure";
         var baseSize = isPure ? _lyricFontSize + 4 : _lyricFontSize;
+        if (container.ContentTemplateRoot is not Border { Child: StackPanel stack } card ||
+            stack.Children[0] is not TextBlock main) return;
+        var style = _services.LyricsStyle;
+        var isAir = style == "air";
+        var distance = Math.Abs(index - activeIndex);
+        var active = distance == 0;
+        var center = style != "left";
+        var palette = _services.ThemeManager.CurrentPalette;
+        stack.Opacity = distance switch { 0 => 1, 1 => isAir ? 0.56 : 0.72, 2 => 0.42, _ => 0.24 };
+        stack.HorizontalAlignment = HorizontalAlignment.Stretch;
+        container.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        card.Background = null;
+        card.Padding = new Thickness(0, style == "stage" ? 14 : isAir ? 10 : 12, 0, style == "stage" ? 14 : isAir ? 10 : 12);
+        card.Projection = null;
+        var translation = (TextBlock)stack.Children[1];
+        main.FontFamily = (FontFamily)Application.Current.Resources["TfSansFont"];
+        main.FontSize = baseSize + (style == "stage" ? 12 : isAir ? 2 : 5);
+        main.FontWeight = isAir ? Microsoft.UI.Text.FontWeights.Normal :
+            style == "stage" ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.SemiBold;
+        var scale = active ? 1 : (baseSize - (style == "stage" ? 4 : 1)) / main.FontSize;
+        main.RenderTransformOrigin = new global::Windows.Foundation.Point(center ? 0.5 : 0, 0.5);
+        if (main.RenderTransform is not ScaleTransform zoom || zoom.ScaleX != scale)
+            main.RenderTransform = new ScaleTransform { ScaleX = scale, ScaleY = scale };
+        main.TextAlignment = translation.TextAlignment = center ? TextAlignment.Center : TextAlignment.Left;
+        _lyricInkBrush.Color = palette.Ink;
+        _lyricInk2Brush.Color = palette.Ink2;
+        main.Foreground = active && _lastLyricIdx >= 0 ? _lyricInk2Brush : _lyricInkBrush;
+        main.CharacterSpacing = style == "stage" ? 26 : isAir ? 8 : 0;
+        translation.Visibility = _showLyricTranslation && !string.IsNullOrWhiteSpace(translation.Text)
+            ? Visibility.Visible : Visibility.Collapsed;
+        translation.FontSize = Math.Max(13, baseSize - 7);
+        main.TextHighlighters.Clear();
+        if (!active || _lastLyricIdx < 0) return;
+        if (_sungLine != main) _sungLine?.TextHighlighters.Clear();
+        _sungLine = main;
+        _textBoundaries = System.Globalization.StringInfo.ParseCombiningCharacters(main.Text);
+        _sung.Ranges.Clear();
+        main.TextHighlighters.Add(_sung);
+        UpdateLyricSweep();
+    }
 
-        for (var i = 0; i < count; i++)
-        {
-            if (LyricsList.ContainerFromIndex(i) is not ListViewItem container) continue;
-            if (container.ContentTemplateRoot is not StackPanel sp) continue;
-            var dist = Math.Abs(i - activeIndex);
-            sp.Opacity = dist == 0 ? 1.0 : dist == 1 ? 0.79 : 0.66;
-            sp.HorizontalAlignment = isPure ? HorizontalAlignment.Center : HorizontalAlignment.Left;
-
-            if (sp.Children.Count > 0 && sp.Children[0] is TextBlock mainTb)
-            {
-                mainTb.FontSize = dist == 0 ? baseSize + 5 : baseSize - 1;
-                mainTb.FontWeight = dist == 0 ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.SemiBold;
-                mainTb.TextAlignment = isPure ? TextAlignment.Center : TextAlignment.Left;
-            }
-            if (sp.Children.Count > 1 && sp.Children[1] is TextBlock transTb)
-            {
-                transTb.Visibility = _showLyricTranslation && !string.IsNullOrWhiteSpace(transTb.Text)
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
-                transTb.FontSize = Math.Max(12, baseSize - 8);
-                transTb.TextAlignment = isPure ? TextAlignment.Center : TextAlignment.Left;
-            }
-        }
+    private void UpdateLyricSweep()
+    {
+        var store = _services.PlaybackStore;
+        if (_lastLyricIdx < 0 || _sungLine is null || _sungLine.TextHighlighters.Count == 0) return;
+        var text = _sungLine.Text;
+        var length = StageStyles.HighlightLength(_textBoundaries, text.Length, store.ActiveLyricLineProgress);
+        if ((_sung.Ranges.Count == 0 ? 0 : _sung.Ranges[0].Length) == length) return;
+        _sung.Ranges.Clear();
+        if (length > 0) _sung.Ranges.Add(new TextRange { StartIndex = 0, Length = length });
     }
 
     private async Task LoadCommentsAsync(string trackId)
@@ -607,7 +768,7 @@ public sealed partial class NowPlayingImmersivePage : Page
 
     private void OnToggleBubblesClick(object sender, RoutedEventArgs e)
     {
-        if (!_ui.AnimationsEnabled)
+        if (!_animate)
         {
             OpenCommentsDrawer();
             return;
@@ -648,35 +809,197 @@ public sealed partial class NowPlayingImmersivePage : Page
     private void OnOpenEqualizerClick(object sender, RoutedEventArgs e) => _services.MainWindow?.OpenEqualizerPanel();
     private void OnOpenQueueDrawerClick(object sender, RoutedEventArgs e) => _services.MainWindow?.ToggleQueueDrawer();
 
-    private static readonly (string Id, string Label)[] CoverStyles =
-    {
-        ("cover", "封面"), ("vinyl", "唱片"), ("pulse", "律动"), ("ripple", "涟漪"), ("orbit", "星轨"),
-    };
+    private readonly List<Action<TrackFerryPalette>> _stagePainters = [];
 
-    private static readonly (string Id, string Label)[] WaveStyles =
+    private void SizeStagePanel()
     {
-        ("bars", "经典柱状"), ("blocks", "方块电平"), ("mirror", "镜像声波"), ("flow", "流光曲线"), ("dots", "点阵"), ("off", "不显示"),
-    };
+        var top = StageLayout.Padding.Top + 46;
+        StageSurface.Margin = new Thickness(12, top, 20, 12);
+        StageSurface.Width = Math.Clamp(ActualWidth - 32, 0, 384);
+        StageSurface.MaxHeight = Math.Max(0, ActualHeight - top - 12);
+    }
 
-    private void OnOpenVisualMenuClick(object sender, RoutedEventArgs e)
+    private void OnStageDismiss(object sender, TappedRoutedEventArgs args) => CloseStagePanel();
+    private void OnCloseStagePanelClick(object sender, RoutedEventArgs args) => CloseStagePanel();
+
+    internal bool CloseStagePanel()
     {
-        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top };
-        menu.Items.Add(new MenuFlyoutItem { Text = "播放显示", IsEnabled = false });
-        foreach (var (id, label) in CoverStyles)
+        if (StageOptions.Visibility != Visibility.Visible) return false;
+        StageOptions.Visibility = Visibility.Collapsed;
+        if (IsLoaded && !_hostPaused) StagePanelButton.Focus(FocusState.Programmatic);
+        return true;
+    }
+
+    private void OnMotionSwitchToggled(object sender, RoutedEventArgs args)
+    {
+        if (IsLoaded && MotionSwitch.IsEnabled && _ui.AnimationsEnabled)
+            _services.SetWaterStageEnabled(MotionSwitch.IsOn);
+    }
+
+    private void OnOpenStagePanelClick(object sender, RoutedEventArgs args)
+    {
+        if (CloseStagePanel()) return;
+        SizeStagePanel();
+        if (StageChoices.Children.Count == 0)
         {
-            var item = new RadioMenuFlyoutItem { Text = label, GroupName = "cover", IsChecked = _services.StageCoverStyle == id };
-            item.Click += (_, _) => { _services.StageCoverStyle = id; ApplyVisualStyles(); };
-            menu.Items.Add(item);
+            AddStageGroup("背景", StageStyles.Scenes, 3, () => _services.StageScene, value => _services.StageScene = value);
+            AddStageGroup("封面", StageStyles.Covers, 3, () => _services.StageCoverStyle, value =>
+            {
+                _services.StageCoverStyle = value;
+                if (_viewMode == "pure") SelectViewMode("split");
+            });
+            AddStageGroup("歌词", StageStyles.Lyrics, 4, () => _services.LyricsStyle, value => _services.LyricsStyle = value);
+            AddStageGroup("音波", StageStyles.Waves, 3, () => _services.StageWaveStyle, value => _services.StageWaveStyle = value);
         }
-        menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(new MenuFlyoutItem { Text = "音波样式", IsEnabled = false });
-        foreach (var (id, label) in WaveStyles)
+        StageOptions.Visibility = Visibility.Visible;
+        RefreshStagePanel();
+        CloseStageOptions.Focus(FocusState.Programmatic);
+    }
+
+    private void RefreshStagePanel()
+    {
+        if (StageOptions.Visibility != Visibility.Visible) return;
+        MotionSwitch.IsEnabled = _ui.AnimationsEnabled;
+        MotionSwitch.IsOn = _animate;
+        foreach (var paint in _stagePainters) paint(_services.ThemeManager.CurrentPalette);
+    }
+
+    private void AddStageGroup(string label, (string Id, string Label)[] options, int columns, Func<string> selected, Action<string> choose)
+    {
+        var group = new StackPanel { Spacing = 6 };
+        var heading = new TextBlock { Text = label, FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        _stagePainters.Add(palette => heading.Foreground = new SolidColorBrush(palette.Ink2));
+        group.Children.Add(heading);
+        var grid = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
+        for (var column = 0; column < columns; column++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (var row = 0; row < (options.Length + columns - 1) / columns; row++)
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (var index = 0; index < options.Length; index++)
         {
-            var item = new RadioMenuFlyoutItem { Text = label, GroupName = "wave", IsChecked = _services.StageWaveStyle == id };
-            item.Click += (_, _) => { _services.StageWaveStyle = id; ApplyVisualStyles(); };
-            menu.Items.Add(item);
+            var (id, text) = options[index];
+            var content = new StackPanel { Spacing = 5, HorizontalAlignment = HorizontalAlignment.Stretch };
+            var preview = new Border { Height = 32, CornerRadius = new CornerRadius(8) };
+            ImageBrush? coverThumbBrush = null;
+            Border? coverThumbInner = null;
+            if (options == StageStyles.Covers)
+            {
+                coverThumbBrush = new ImageBrush { Stretch = Stretch.UniformToFill };
+                coverThumbInner = new Border { Background = coverThumbBrush };
+                preview.Child = coverThumbInner;
+            }
+            if (options == StageStyles.Scenes || options == StageStyles.Covers) content.Children.Add(preview);
+            if (options == StageStyles.Waves) content.Children.Add(WavePreview(id));
+            var caption = new TextBlock { Text = text, FontSize = 13, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap };
+            content.Children.Add(caption);
+            var button = new Button
+            {
+                Content = content, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                MinWidth = 0, MinHeight = 36, Padding = new Thickness(5, 6, 5, 6), CornerRadius = new CornerRadius(11),
+                BorderThickness = new Thickness(0)
+            };
+            button.Click += (_, _) => choose(id);
+            _stagePainters.Add(palette =>
+            {
+                var active = selected() == id;
+                var tint = Mix(_accent ?? palette.Stone, palette.Stone, 0.52);
+                button.Background = new SolidColorBrush(active ? tint with { A = (byte)(palette.IsDark ? 72 : 48) } :
+                    palette.Ink with { A = (byte)(palette.IsDark ? 13 : 9) });
+                caption.Foreground = new SolidColorBrush(active ? palette.Ink : palette.Ink2);
+                caption.FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+                caption.Text = active ? $"✓ {text}" : text;
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"{label}，{text}{(active ? "，已选中" : "")}");
+                if (options == StageStyles.Scenes)
+                {
+                    var wash = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(1, 1) };
+                    wash.GradientStops.Add(new GradientStop { Offset = 0, Color = id == "paper" ? palette.Bg : _dominant ?? palette.Teal });
+                    wash.GradientStops.Add(new GradientStop { Offset = 0.62, Color = id == "aurora" ? tint : palette.WaterTop });
+                    wash.GradientStops.Add(new GradientStop { Offset = 1, Color = id == "paper" ? palette.Bg : palette.WaterBot });
+                    preview.Background = id == "lake" ? new ImageBrush { ImageSource = Landscape.Source, Stretch = Stretch.UniformToFill } : wash;
+                }
+                if (options == StageStyles.Covers)
+                {
+                    var disc = id is "vinyl" or "pulse" or "ripple";
+                    preview.HorizontalAlignment = HorizontalAlignment.Center;
+                    preview.Width = 32;
+                    preview.CornerRadius = new CornerRadius(disc ? 16 : 4);
+                    preview.Background = new SolidColorBrush(id switch
+                    {
+                        "vinyl" => Microsoft.UI.Colors.Black, "print" => Microsoft.UI.Colors.White,
+                        "glass" => palette.GlassRimStart, "pulse" => tint, _ => palette.WaterTop
+                    });
+                    preview.Padding = id switch
+                    {
+                        "vinyl" => new Thickness(7), "print" => new Thickness(2, 2, 2, 6),
+                        "glass" or "pulse" or "ripple" => new Thickness(3), _ => new Thickness(0)
+                    };
+                    if (coverThumbInner != null && coverThumbBrush != null)
+                    {
+                        coverThumbInner.CornerRadius = new CornerRadius(disc ? 16 : 3);
+                        var nextSrc = AlbumArtImage.Source ?? BrandAssets.FishMark();
+                        if (!ReferenceEquals(coverThumbBrush.ImageSource, nextSrc))
+                            coverThumbBrush.ImageSource = nextSrc;
+                    }
+                }
+            });
+            Grid.SetRow(button, index / columns);
+            Grid.SetColumn(button, index % columns);
+            grid.Children.Add(button);
         }
-        menu.ShowAt((FrameworkElement)sender);
+        group.Children.Add(grid);
+        StageChoices.Children.Add(group);
+    }
+
+    private FrameworkElement WavePreview(string id)
+    {
+        var bars = new StackPanel { Height = 16, Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center };
+        var brush = new SolidColorBrush();
+        _stagePainters.Add(palette => brush.Color = Mix(_accent ?? palette.Stone, palette.Ink, 0.48));
+        for (var column = 0; column < 11; column++)
+        {
+            var height = Math.Round(3 + 11 * Math.Abs(Math.Sin(column * 0.59 + 0.45)));
+            var band = new StackPanel { VerticalAlignment = id is "bars" or "blocks" ? VerticalAlignment.Bottom : VerticalAlignment.Center, Spacing = 1 };
+            if (id is "dots" or "blocks")
+            {
+                for (var row = 0; row < height / 4; row++)
+                    band.Children.Add(new Border { Width = 3, Height = 3, Background = brush, CornerRadius = new CornerRadius(id == "dots" ? 2 : 0) });
+            }
+            else
+            {
+                band.Children.Add(new Border { Width = 3, Height = id is "off" or "flow" ? 2 : height, Background = brush,
+                    CornerRadius = new CornerRadius(2), Margin = new Thickness(0, id == "flow" ? 12 * Math.Sin(column * 0.67) : 0, 0, 0) });
+            }
+            bars.Children.Add(band);
+        }
+        return bars;
+    }
+
+    public void SetFullScreen(bool active, bool secondary = false)
+    {
+        StageLayout.Padding = new Thickness(36, active ? 22 : 40, 36, 18);
+        SizeStagePanel();
+        ToolTipService.SetToolTip(FullScreenButton, active ? "退出全屏 (Esc)" : "全屏播放");
+        if (!secondary) return;
+        StageHeader.Visibility = StageFooter.Visibility = BubblesCanvas.Visibility = Visibility.Collapsed;
+        SelectViewMode("pure");
+    }
+
+    private void OnFullScreenClick(object sender, RoutedEventArgs e)
+    {
+        if (_services.MainWindow is not { } window) return;
+        if (window.IsStageFullScreen || Microsoft.UI.Windowing.DisplayArea.FindAll().Count <= 1)
+        {
+            window.ToggleImmersiveFullScreen();
+            return;
+        }
+        var menu = new MenuFlyout();
+        var current = new MenuFlyoutItem { Text = "当前显示器全屏" };
+        var all = new MenuFlyoutItem { Text = "所有显示器全屏" };
+        current.Click += (_, _) => window.ToggleImmersiveFullScreen();
+        all.Click += (_, _) => window.ToggleImmersiveFullScreen(true);
+        menu.Items.Add(current);
+        menu.Items.Add(all);
+        menu.ShowAt(FullScreenButton);
     }
 
     /// <summary>按封面显示方式摆封面：封面模式是圆角方形，其余是圆形；唱片模式封面缩成中间的标签。</summary>
@@ -684,44 +1007,56 @@ public sealed partial class NowPlayingImmersivePage : Page
     {
         var cover = _services.StageCoverStyle;
         StageWave.WaveStyle = _services.StageWaveStyle;
+        StageWave.Visibility = !_animate || StageWave.WaveStyle == "off" ? Visibility.Collapsed : Visibility.Visible;
         CoverBackView.CoverStyle = cover;
         CoverFrontView.CoverStyle = cover;
 
-        var size = cover switch { "vinyl" => 200.0, "cover" => 308.0, _ => 252.0 };
+        var pal = _services.ThemeManager.CurrentPalette;
+        var size = cover switch { "vinyl" => 206.0, "pulse" => 270.0, "ripple" => 264.0, "print" => 304.0, _ => 320.0 };
         AlbumArtBorder.Width = size;
         AlbumArtBorder.Height = size;
         AlbumArtBorder.Scale = System.Numerics.Vector3.One;
-        AlbumArtBorder.CornerRadius = new CornerRadius(cover == "cover" ? 22 : size / 2);
-        AlbumArtBorder.BorderThickness = new Thickness(cover == "vinyl" ? 0 : 1);
+        AlbumArtBorder.CornerRadius = new CornerRadius(cover is "vinyl" or "pulse" or "ripple" ? size / 2 : cover == "print" ? 5 : 24);
+        AlbumArtBorder.BorderThickness = new Thickness(cover is "cover" or "glass" or "print" ? 1 : 0);
+        AlbumArtBorder.BorderBrush = new SolidColorBrush(cover == "glass"
+            ? pal.GlassRimStart
+            : pal.IsDark
+                ? Color.FromArgb(62, 255, 255, 255)
+                : Color.FromArgb(46, pal.Ink.R, pal.Ink.G, pal.Ink.B));
+        AlbumArtBorder.Background = cover switch
+        {
+            "print" => new SolidColorBrush(pal.IsDark ? Color.FromArgb(255, 236, 231, 222) : Color.FromArgb(255, 253, 250, 244)),
+            "glass" => (Brush)Application.Current.Resources["TfSheetBrush"],
+            _ => (Brush)Application.Current.Resources["TfElevatedBrush"]
+        };
+        AlbumArtBorder.Padding = cover switch
+        {
+            "print" => new Thickness(12, 12, 12, 38),
+            "glass" => new Thickness(14),
+            _ => new Thickness(0)
+        };
         AlbumArtBorder.CenterPoint = new System.Numerics.Vector3((float)size / 2, (float)size / 2, 0);
         CoverBackView.CoverRadius = size / 2;
         CoverFrontView.CoverRadius = size / 2;
-        _spectrum.SpinRate = cover switch { "vinyl" => 36, "pulse" => 5, "orbit" => 4, _ => 0 };
-        if (cover is "cover" or "ripple")
-        {
-            AlbumArtBorder.Rotation = 0;
-        }
+        _spectrum.SpinRate = cover == "vinyl" ? 28 : 0;
+        AlbumArtBorder.Rotation = cover == "print" ? -4 : 0;
         StageWave.Redraw();
         CoverBackView.Redraw();
         CoverFrontView.Redraw();
     }
 
-    private void TickSpectra()
+    private void TickSpectra(double elapsed)
     {
         var isPlaying = _services.PlaybackStore.IsPlaying;
         bool Read(float[] buf) => _services.AudioEngine.TryCopySpectrum(buf, out _, out _);
-        _spectrum.Update(isPlaying, Read, 0.016);
+        _spectrum.Update(isPlaying, Read, elapsed);
 
-        StageWave.Redraw();
+        if (StageWave.Visibility == Visibility.Visible) StageWave.Redraw();
         if (_viewMode == "split")
         {
             var cover = _services.StageCoverStyle;
-            if (cover is "vinyl" or "pulse" or "orbit")
-            {
-                AlbumArtBorder.Rotation = (float)_spectrum.SpinDegrees;
-            }
-            // 律动、涟漪模式下封面随鼓点轻轻一弹
-            var bump = cover is "pulse" or "ripple" ? 1 + _spectrum.Beat * 0.022f : 1f;
+            if (cover == "vinyl") AlbumArtBorder.Rotation = (float)_spectrum.SpinDegrees;
+            var bump = cover is "pulse" or "ripple" ? 1 + _spectrum.Beat * 0.012f : 1f;
             AlbumArtBorder.Scale = new System.Numerics.Vector3(bump, bump, 1);
             CoverBackView.Redraw();
             CoverFrontView.Redraw();
@@ -816,6 +1151,12 @@ public sealed partial class NowPlayingImmersivePage : Page
             _ => "列表循环"
         };
         _services.MainWindow?.ShowToast($"播放模式：{modeTip}");
+    }
+
+    private void OnStageToggleMuteClick(object sender, RoutedEventArgs e)
+    {
+        _services.PlaybackStore.ToggleMute();
+        StageVolumeIcon.SetActive(_services.PlaybackStore.IsMuted || _services.PlaybackStore.Volume <= 0.001f);
     }
 
     private void OnVolumeChanged(object sender, RangeBaseValueChangedEventArgs e)

@@ -63,7 +63,7 @@ internal fun TvSetupScreen(onPaired: (TvLink) -> Unit, demo: () -> Unit, saved: 
     var sweep by remember { mutableIntStateOf(0) }
     var settled by remember { mutableStateOf(false) }
     var manual by remember { mutableStateOf(false) }
-    var entered by remember { mutableStateOf("") }
+    var entered by remember { mutableStateOf(saved?.server?.takeIf { it.web }?.address?.toString().orEmpty()) }
     var busy by remember { mutableStateOf(false) }
     var attempt by remember { mutableStateOf<PairAttempt?>(null) }
     var error by remember { mutableStateOf("") }
@@ -91,8 +91,9 @@ internal fun TvSetupScreen(onPaired: (TvLink) -> Unit, demo: () -> Unit, saved: 
             busy = true
             error = ""
             try {
-                val server = withContext(Dispatchers.IO) { TvClient.probe(address, saved?.server?.pin ?: expected) }
-                if (saved == null) attempt = withContext(Dispatchers.IO) {
+                val web = manual && entered.trim().startsWith("https://", ignoreCase = true)
+                val server = withContext(Dispatchers.IO) { TvClient.probe(address, saved?.server?.pin ?: expected, web) }
+                if (saved == null || web && (!saved.server.web || address != saved.server.address)) attempt = withContext(Dispatchers.IO) {
                     TvClient.begin(server, Build.MODEL.take(64).ifBlank { "Android TV" })
                 } else onPaired(saved.copy(server = server))
             } catch (e: CancellationException) { throw e }
@@ -103,8 +104,8 @@ internal fun TvSetupScreen(onPaired: (TvLink) -> Unit, demo: () -> Unit, saved: 
     // The first server found takes the focus once, so OK connects to it straight away.
     val any = attempt == null && !manual && scan.servers.isNotEmpty()
     LaunchedEffect(any) { if (any) { delay(60); runCatching { found.requestFocus() } } }
-    val auto = scan.servers.firstOrNull { saved != null && it.pin == saved.server.pin && it.address != saved.server.address }
-    LaunchedEffect(auto) { if (auto != null && !busy) choose(auto.address, auto.pin) }
+    val auto = scan.servers.firstOrNull { saved != null && !saved.server.web && it.pin == saved.server.pin && it.address != saved.server.address }
+    LaunchedEffect(auto) { if (auto != null && !busy && !manual) choose(auto.address, auto.pin) }
     LaunchedEffect(attempt) {
         val current = attempt ?: return@LaunchedEffect
         val completed = withTimeoutOrNull(300_000) {
@@ -143,17 +144,19 @@ internal fun TvSetupScreen(onPaired: (TvLink) -> Unit, demo: () -> Unit, saved: 
                         scan.failed -> "暂时无法搜索局域网，可以手动连接。"
                         servers.size == 1 -> "在局域网里找到了它，按确认连接"
                         servers.isNotEmpty() -> "在局域网里找到 ${servers.size} 台，选一台连接"
-                        settled -> "暂未发现服务器。请确认电视和 NAS 在同一网络。"
+                        settled -> "未发现服务器。UDP 5353 只用于局域网自动发现，跨网或反代请手动连接。"
                         else -> "正在搜索局域网中的 TrackFerry…"
                     }, color = Muted, fontSize = 18.sp)
                     if (manual) {
                         val connect = remember { FocusRequester() }
                         val submit = {
                             val address = serverAddress(entered)
-                            if (address == null) error = "请输入 NAS 主机名或地址，可带端口"
+                            if (address == null) error = "直连填主机名和端口，反代填完整 HTTPS 地址"
                             else choose(address, null)
                         }
-                        TvInput(entered, { entered = it }, "NAS 地址", Modifier.focusRequester(first).focusProperties { down = connect }, submit = submit)
+                        Text("直连填 NAS 地址，默认端口 18562。反代填 https://域名:端口，可带路径，转发到网页端口 18561。", color = Muted, fontSize = 15.sp)
+                        Text("没有 UDP 5353 仍可手动配对、播放和遥控。反代配对需在管理网页验证管理员密码。", color = Muted, fontSize = 15.sp)
+                        TvInput(entered, { entered = it }, "NAS 地址或 HTTPS 反代地址", Modifier.focusRequester(first).focusProperties { down = connect }, submit = submit)
                         TvButton("连接", Modifier.focusRequester(connect), enabled = !busy && entered.isNotBlank(), onClick = submit)
                     } else {
                         if (servers.isNotEmpty()) Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -212,7 +215,7 @@ private fun PairCode(attempt: PairAttempt, trouble: String, focus: Modifier, can
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("在网页上输入配对码", color = Ink, fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (attempt.server.web) "在管理网页确认配对并验证密码" else "在网页上输入配对码", color = Ink, fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 attempt.code.forEachIndexed { i, digit ->
                     if (i == 3) Box(Modifier.width(14.dp))

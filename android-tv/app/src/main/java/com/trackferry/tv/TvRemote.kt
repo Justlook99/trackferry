@@ -269,6 +269,7 @@ internal class TvRemote(
     }
 
     private suspend fun rediscover(nas: NasConnection) {
+        if (nas.link.server.web) return
         try {
             val target = withTimeoutOrNull(8_000) {
                 discover(context).first { scan -> scan.servers.any { it.pin == nas.link.server.pin && it.address != nas.link.server.address } }

@@ -16,6 +16,7 @@ public sealed partial class PlaylistDetailPage : Page
     public PlaylistDetailPage()
     {
         InitializeComponent();
+        if (!_services.CanUseHomeControl) PushPlaylistBtn.Visibility = Visibility.Collapsed;
     }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
@@ -57,7 +58,7 @@ public sealed partial class PlaylistDetailPage : Page
             PlaylistMetaTag.Text = $"精选歌单 · {_tracks.Count} 首{mgrSuffix}";
             PlaylistTitleText.Text = _playlist.Name;
             PlaylistDescText.Text = _playlist.Description;
-            PlaylistCoverImage.Source = BrandAssets.CoverFor(_playlist.CoverUri, _playlist.Name);
+            PlaylistCoverImage.Source = BrandAssets.PlaylistCover(_playlist.CoverUri);
 
             if (!string.IsNullOrEmpty(_playlist.LastPlayedTrackId))
             {

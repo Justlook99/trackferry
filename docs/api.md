@@ -1,5 +1,28 @@
 # 接口
 
+## 播放体验
+
+登录网页或原生客户端后，当前设备可使用「纯听模式」或「全功能模式」。
+账号策略由管理员设置，设备当前模式由当前会话或设备令牌保存。
+
+网页使用 `PUT /api/me/experience`，原生客户端使用
+`PUT /api/client/v1/me/experience`。网页只接受带防跨站请求头的当前 Cookie，原生只接受设备令牌。请求只传 `mode`。
+
+```json
+{"mode":"local_player"}
+```
+
+`local_player` 只允许当前设备本机播放。`home_control` 沿用家庭设备、
+投放和接力功能。被管理员锁定为纯听的账号无法写入
+`home_control`。模式接口只改变当前登录设备，不会停止已经在家庭设备上
+播放的歌曲。
+
+`GET /api/session` 和 `GET /api/client/v1/me` 带 `X-TrackFerry-Experience: 1` 时，已登录的个人身份会增加 `server_id` 和 `experience`。`experience` 含 `policy`、`mode`、`can_change_mode`。写入模式返回 `{"experience":{"policy":"switchable","mode":"local_player","can_change_mode":true}}`。同一 Cookie 的页面共享选择，不同凭据各自保存。
+
+全功能管理员使用同一请求头读取 `GET /api/users`，每人增加 `experience_policy`。`POST /api/users`、`PATCH /api/users/{id}` 可提交 `local_only` 或 `switchable`。新建未传默认可切换，修改未传保留原值。收回权限会将成员全部凭据切入纯听并终止家庭订阅，解除后保留各端纯听状态。尝试锁定管理员返回 `409 admin_protected`。非法策略或模式分别返回 `400 bad_experience_policy` 和 `400 bad_experience_mode`。
+
+服务端在角色和 CSRF 校验后执行模式校验，兼容旧客户端。纯听时家庭操作、快照和事件流返回 `403 local_only`。`GET /api/devices`、`GET /api/client/v1/outputs` 返回 `200` 和空列表。曲库、在线来源、本机取流、共享歌单、收藏、本人登录设备管理和应用更新仍按原授权使用。
+
 管理页使用的 JSON 接口，也可以给脚本用。接口可能随版本调整。
 
 ## 鉴权与角色
@@ -169,6 +192,8 @@
 | `GET /api/cast` · `POST /api/cast/scan` · `PUT /api/cast/{id}` `{"on":true}` | 局域网里找到的 DLNA、Chromecast 设备；重新搜索；打开或关掉一台 |
 
 ## Android TV
+
+电视服务启用后，网页端口也挂载 `/api/tv/v1/`，供 HTTPS 反代转发。探测响应中 `web` 为真时使用代理地址，媒体和控制请求仍须携带已配对电视的 Bearer 令牌。网页端口、非局域网或带转发标记的配对请求，须由全功能管理员向 `POST /api/tv/devices` 同时提交 `code` 和 `password`。未提供密码返回 `403 tv_password_required`，验证失败返回 `403 bad_password` 并计入限流。密码不会经过电视。局域网直连原有配对流程保留。
 
 Android TV 使用独立的 HTTPS 端口（默认 `18562`）。`/api/tv/v1/info` 用于发现后的探测，`POST /api/tv/v1/pair`、`/pair/status` 和 `/pair/cancel` 用于配对。`/api/tv/v1/shelf`、`/search`、`/playlists`、`/queue`、`/cover/{id}`、`/cover/find?title=&artist=&album=`（没封面的歌按歌名找，直接回图片，找不到回 404）、`/sources`（在线平台和自己加的音乐服务器的名字）、`/lyrics/{id}`、`/audio?track=`，以及和网页同一份的 `/online`（搜在线音源）、`/online/albums`、`/online/artists`、`/online/artists/{source}/{id}/albums`（在线专辑和歌手，点开用 `/queue?source=playlist&id=album:kuwo:1287` 这样放）、`/online-lyrics`、`/tech`、`/versions`、`/comments`、`POST /online-prepared`（播放列表的预载情况，和网页的 `/api/online/prepared` 同样），只接受 TV 设备凭据。手机遥控电视时，电视用 `POST /api/tv/v1/sync` 定时报告播放状态并取回待办指令，`GET /pending?command=` 查一条指令是否还在等，`POST /resolve` 把队列里的条目换成歌曲信息。管理员从 Web 端的 `/api/tv/devices` 查看或确认配对，经 `/api/tv/devices/{id}` 撤销。
 

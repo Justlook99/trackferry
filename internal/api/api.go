@@ -132,6 +132,7 @@ type Server struct {
 	clientSeen    map[string]clientSeenEntry
 	routesMu      sync.RWMutex
 	routes        map[string]RouteRole
+	experience    experienceRequests
 }
 
 const (
@@ -190,6 +191,7 @@ func (s *Server) Handler() http.Handler {
 	member("PUT /api/me/password", s.changePassword)
 	member("GET /api/me", s.me)
 	member("PUT /api/me", s.meRename)
+	member("PUT /api/me/experience", s.experienceUpdate)
 	member("GET /api/me/devices", s.meDevicesList)
 	member("DELETE /api/me/devices/{kind}/{devId}", s.meDeviceKick)
 	member("GET /api/status", s.status)
@@ -242,6 +244,7 @@ func (s *Server) Handler() http.Handler {
 		s.Remote = s.TV.Remote // a pairer given after New
 	}
 	if s.TV != nil {
+		mux.Handle(tvAPI+"/", s.tvHandler(true))
 		admin("GET /api/tv/devices", s.tvDevices)
 		admin("POST /api/tv/devices", s.tvApprove)
 		admin("PUT /api/tv/devices/{id}", s.tvRename)
@@ -683,7 +686,7 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, body)
+	s.writeIdentity(w, r, p, body)
 }
 
 // showSetupCode puts the code at the end of the log when somebody opens the setup page, at
@@ -886,7 +889,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	p := Principal{Kind: PrincipalUser, UserID: u.ID, Username: u.Username, DisplayName: u.DisplayName, Role: u.Role}
+	p := userPrincipal(u, "", "")
 	userObj, canObj := s.buildUserCapabilities(r.Context(), p)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"authenticated": true,
@@ -1030,6 +1033,10 @@ func (s *Server) qrImage(w http.ResponseWriter, r *http.Request) {
 // --- devices ---
 
 func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
+	if p, ok := principalFromContext(r.Context()); ok && p.IsLocalPlayer() {
+		writeJSON(w, http.StatusOK, map[string]any{"devices": []any{}, "takeover_supported": false})
+		return
+	}
 	devs, err := s.Store.Devices(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())

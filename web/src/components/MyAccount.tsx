@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiError, type UserDevice } from '../api';
 import { useSession } from '../session';
 import { LockIcon, Setting } from './Setting';
@@ -12,8 +12,10 @@ const platformText = (d: UserDevice) => {
   return '原生客户端';
 };
 
-export function MyAccountCard({ onLogout }: { onLogout: () => void }) {
+export function MyAccountCard({ onLogout, playerOptions }: { onLogout: () => void; playerOptions?: (reload: () => void) => ReactNode }) {
   const { user, isAdmin } = useSession();
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [devicesError, setDevicesError] = useState('');
   const [pwOpen, setPwOpen] = useState(false);
   const [cur, setCur] = useState('');
   const [next, setNext] = useState('');
@@ -25,11 +27,12 @@ export function MyAccountCard({ onLogout }: { onLogout: () => void }) {
 
   const loadDevices = useCallback(async () => {
     setLoadingDevs(true);
+    setDevicesError('');
     try {
       const r = await api.meDevices();
       setDevices(r.devices ?? []);
-    } catch {
-      /* ignore */
+    } catch (error) {
+      setDevicesError((error as Error).message);
     } finally {
       setLoadingDevs(false);
     }
@@ -81,26 +84,7 @@ export function MyAccountCard({ onLogout }: { onLogout: () => void }) {
     ? `${user.role === 'admin' ? '管理员' : '家庭成员'}${user.username ? `（${user.username}）` : ''} · ${devices.length} 台设备在线`
     : '修改密码后，你的其他浏览器和客户端会退出登录';
 
-  return (
-    <Setting
-      id="password"
-      icon={<LockIcon />}
-      title={title}
-      state={user ? (user.role === 'admin' ? '管理员' : '成员') : undefined}
-      says={says}
-      actions={
-        <>
-          {!pwOpen && <button type="button" className="btn" onClick={() => setPwOpen(true)}>修改密码</button>}
-          <button type="button" className="btn btn-quiet" onClick={onLogout}>退出登录</button>
-        </>
-      }
-    >
-      {user && (
-        <dl className="kv">
-          <div><dt>显示名</dt><dd>{user.name}{!isAdmin && <small className="muted">（由管理员修改）</small>}</dd></div>
-          {user.username && <div><dt>用户名</dt><dd className="mono">{user.username}</dd></div>}
-        </dl>
-      )}
+  const security = <>
       {msg && <p className={msg.ok ? 'ok-text' : 'field-error'} role="alert">{msg.text}</p>}
       {pwOpen && (
         <form className="form inline-form" onSubmit={submitPassword}>
@@ -114,16 +98,17 @@ export function MyAccountCard({ onLogout }: { onLogout: () => void }) {
           </label>
           <div className="card-actions">
             <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? '正在保存…' : '保存新密码'}</button>
-            <button type="button" className="btn btn-quiet" onClick={() => setPwOpen(false)}>取消</button>
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => { setPwOpen(false); setCur(''); setNext(''); setMsg(null); }}>取消</button>
           </div>
         </form>
       )}
-      <div className="st-sub">
+  </>;
+  const deviceList = <div className="st-sub">
         <div className="st-sub-head">
           <strong>我的设备</strong>
           <small className="muted">点击踢下线会立即作废该设备的登录状态</small>
         </div>
-        {loadingDevs && devices.length === 0 ? (
+        {playerOptions && devicesError ? <p role="alert">{devicesError} <button className="link" onClick={loadDevices}>重试</button></p> : loadingDevs && devices.length === 0 ? (
           <p className="muted">正在读取设备…</p>
         ) : devices.length === 0 ? (
           <p className="muted">暂无在线设备</p>
@@ -154,7 +139,45 @@ export function MyAccountCard({ onLogout }: { onLogout: () => void }) {
             })}
           </ul>
         )}
-      </div>
+      </div>;
+
+  if (playerOptions) return <div className="listen-account">
+    <div className="listen-identity">
+      <span aria-hidden="true">{Array.from(user?.name || user?.username || '我')[0]}</span>
+      <div><strong>{user?.name}</strong><small>{isAdmin ? '管理员' : '家庭成员'}{user?.username && ` · ${user.username}`}</small></div>
+    </div>
+    {playerOptions(loadDevices)}
+    {!pwOpen && <button className="listen-row" onClick={() => { setPwOpen(true); setDevicesOpen(false); setMsg(null); }}>修改密码</button>}
+    {security}
+    <button className="listen-row" aria-expanded={devicesOpen} onClick={() => setDevicesOpen(!devicesOpen)}>
+      登录设备<small>{devicesError ? '读取失败' : loadingDevs ? '正在读取…' : `${devices.length} 台`}</small>
+    </button>
+    {devicesOpen && deviceList}
+    <button className="listen-logout" onClick={onLogout}>退出登录</button>
+  </div>;
+
+  return (
+    <Setting
+      id="password"
+      icon={<LockIcon />}
+      title={title}
+      state={user ? (user.role === 'admin' ? '管理员' : '成员') : undefined}
+      says={says}
+      actions={
+        <>
+          {!pwOpen && <button type="button" className="btn" onClick={() => setPwOpen(true)}>修改密码</button>}
+          <button type="button" className="btn btn-quiet" onClick={onLogout}>退出登录</button>
+        </>
+      }
+    >
+      {user && (
+        <dl className="kv">
+          <div><dt>显示名</dt><dd>{user.name}{!isAdmin && <small className="muted">（由管理员修改）</small>}</dd></div>
+          {user.username && <div><dt>用户名</dt><dd className="mono">{user.username}</dd></div>}
+        </dl>
+      )}
+      {security}
+      {deviceList}
     </Setting>
   );
 }

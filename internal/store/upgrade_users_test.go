@@ -69,7 +69,7 @@ func TestUpgradeFromSingleAdminKeepsEverythingOnAdmin(t *testing.T) {
 		t.Fatalf("admin credential after upgrade = %+v, %v", cred, err)
 	}
 	u, name, err := s.SessionUser(ctx, "old-web-session", time.Now())
-	if err != nil || u.ID != 1 || name != "客厅 iPad" {
+	if err != nil || u.ID != 1 || name != "客厅 iPad" || u.ExperiencePolicy != Switchable || u.ExperienceMode != HomeControl {
 		t.Fatalf("old web session should belong to admin: user=%+v name=%q err=%v", u, name, err)
 	}
 	dev, err := s.ClientDeviceByToken(ctx, devSum[:])

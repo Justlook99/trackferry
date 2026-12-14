@@ -210,6 +210,10 @@ func (s *Server) clientPairApprove(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "forbidden", "这需要管理员来做")
 			return
 		}
+		if !pUser.CanUseHomeControl() {
+			writeLocalOnly(w)
+			return
+		}
 		targetU, uerr := s.Store.UserByID(r.Context(), req.UserID)
 		if errors.Is(uerr, store.ErrNotFound) || (uerr == nil && targetU.Disabled) {
 			writeError(w, http.StatusBadRequest, "no_user", "指定的成员不存在或已停用")
@@ -539,7 +543,7 @@ func (s *Server) clientPasswordAuth(w http.ResponseWriter, r *http.Request) {
 	if s.Log != nil {
 		s.Log.Info("客户端　密码换取设备令牌", "用户", u.Username, "设备", dev.Name, "平台", dev.Platform, "链路", dev.LastLink)
 	}
-	p := Principal{Kind: PrincipalUser, UserID: u.ID, Username: u.Username, DisplayName: u.DisplayName, Role: u.Role, DeviceID: dev.ID}
+	p := userPrincipal(u, dev.ID, "")
 	userObj, canObj := s.buildUserCapabilities(r.Context(), p)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"token":     deviceToken,
@@ -570,7 +574,7 @@ func (s *Server) clientDevicesList(w http.ResponseWriter, r *http.Request) {
 	p, _ := principalFromContext(r.Context())
 	var devices []store.ClientDevice
 	var err error
-	if p.IsAdmin() {
+	if p.IsAdmin() && p.CanUseHomeControl() {
 		devices, err = s.Store.ClientDevices(r.Context())
 	} else {
 		devices, err = s.Store.ClientDevicesByUser(r.Context(), p.UserID)
@@ -580,7 +584,7 @@ func (s *Server) clientDevicesList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pending := []store.ClientPairing{}
-	if p.IsAdmin() {
+	if p.IsAdmin() && p.CanUseHomeControl() {
 		pending, err = s.Store.PendingPairings(r.Context(), now)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal", err.Error())
@@ -608,7 +612,7 @@ func (s *Server) clientDeviceRename(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	p, _ := principalFromContext(r.Context())
-	if !p.IsAdmin() {
+	if !p.IsAdmin() || p.IsLocalPlayer() {
 		existing, err := s.Store.ClientDevice(r.Context(), id)
 		if errors.Is(err, store.ErrNotFound) || existing.RevokedAt != "" {
 			writeError(w, http.StatusNotFound, "no_device", "设备不存在或已吊销")
@@ -640,7 +644,7 @@ func (s *Server) clientDeviceRevoke(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	p, _ := principalFromContext(r.Context())
 	var err error
-	if p.IsAdmin() {
+	if p.IsAdmin() && p.CanUseHomeControl() {
 		err = s.Store.RevokeClientDevice(r.Context(), id, time.Now().UTC())
 	} else {
 		existing, gerr := s.Store.ClientDevice(r.Context(), id)

@@ -145,6 +145,9 @@ export function Login({ onDone, multiUser = false }: { onDone: () => void; multi
         <label className="login-keep"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /><span>保存密码<small>{keep ? '由浏览器保存，180 天内不用再登录' : '关掉浏览器就要重新登录'}</small></span></label>
         {error && <p className="field-error" role="alert">{error}</p>}
         <button className="btn btn-primary btn-block" disabled={busy || !pw || (multiUser && !username.trim())}>{busy ? '正在登录…' : '登录'}</button>
+        <button type="button" className="link" aria-pressed={location.hash.startsWith('#/experience')} onClick={() => {
+          location.hash = location.hash.startsWith('#/experience') ? '/home' : '/experience';
+        }}>{location.hash.startsWith('#/experience') ? '登录后选择使用模式 · 取消' : '使用模式'}</button>
         <p className="form-foot">忘记密码：{multiUser ? '成员可请管理员重置；管理员可在' : '在'} NAS 上运行 <code>docker exec trackferry /trackferry reset-admin</code>，再用它给出的新初始化码重设。</p>
       </form>
     </AuthShell>

@@ -66,6 +66,7 @@ func (s *Server) mountClientV1(mux *http.ServeMux) {
 		mux.Handle(pattern, s.clientAuth(h))
 	}
 	dev("GET "+clientAPI+"/me", s.clientMe)
+	dev("PUT "+clientAPI+"/me/experience", s.experienceUpdate)
 	dev("POST "+clientAPI+"/logout", s.clientLogout)
 	appDownload := func(pattern string, h http.HandlerFunc) {
 		s.recordRoute(pattern, RouteMember)
@@ -188,12 +189,13 @@ func (s *Server) clientMe(w http.ResponseWriter, r *http.Request) {
 		multiUser = has
 	}
 	userObj, canObj := s.buildUserCapabilities(r.Context(), p)
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"multi_user": multiUser,
 		"user":       userObj,
 		"can":        canObj,
 		"device":     dev,
-	})
+	}
+	s.writeIdentity(w, r, p, resp)
 }
 
 // clientAuth 校验客户端专属 Bearer Token，并异步刷新设备活跃时间与链路来源。
@@ -207,6 +209,7 @@ func (s *Server) clientAuthWithQuery(next http.Handler) http.Handler {
 }
 
 func (s *Server) clientAuthCore(next http.Handler, allowQuery bool) http.Handler {
+	next = s.guardExperience(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := extractBearerToken(r)
 		if token == "" && allowQuery {
@@ -218,32 +221,15 @@ func (s *Server) clientAuthCore(next http.Handler, allowQuery bool) http.Handler
 			return
 		}
 		sum := sha256.Sum256([]byte(token))
-		dev, err := s.Store.ClientDeviceByToken(r.Context(), sum[:])
+		dev, u, err := s.Store.ClientUserByToken(r.Context(), sum[:])
 		if err != nil {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="trackferry-client"`)
 			writeError(w, http.StatusUnauthorized, "client_unauthorized", "设备令牌无效或已被吊销")
 			return
 		}
-		uid := dev.UserID
-		if uid <= 0 {
-			uid = 1
-		}
-		u, uerr := s.Store.UserByID(r.Context(), uid)
-		if uerr != nil || u.Disabled {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="trackferry-client"`)
-			writeError(w, http.StatusUnauthorized, "client_unauthorized", "所属账号已停用或不存在")
-			return
-		}
 		link := detectClientLink(r)
 		s.touchClientAsync(dev.ID, link)
-		p := Principal{
-			Kind:        PrincipalUser,
-			UserID:      u.ID,
-			Username:    u.Username,
-			DisplayName: u.DisplayName,
-			Role:        u.Role,
-			DeviceID:    dev.ID,
-		}
+		p := userPrincipal(u, dev.ID, "")
 		ctx := withPrincipal(context.WithValue(r.Context(), clientDeviceKey{}, dev), p)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

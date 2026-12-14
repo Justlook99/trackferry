@@ -132,10 +132,8 @@ func (s *Store) CreateClientDevice(ctx context.Context, d ClientDevice, tokenHas
 	if uid <= 0 {
 		uid = 1
 	}
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO client_devices(id, user_id, name, platform, os_version, app_version, token_hash, paired_at, last_seen_at, last_link, revoked_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')`,
-		d.ID, uid, d.Name, d.Platform, d.OSVersion, d.AppVersion, tokenHash, d.PairedAt, d.LastSeenAt, d.LastLink)
+	_, err := s.db.ExecContext(ctx, insertClientSQL,
+		d.ID, uid, d.Name, d.Platform, d.OSVersion, d.AppVersion, tokenHash, d.PairedAt, d.LastSeenAt, d.LastLink, uid)
 	return err
 }
 
@@ -362,10 +360,8 @@ func (s *Store) ApprovePairing(ctx context.Context, pairingID string, dev Client
 	if n == 0 {
 		return ErrNotFound
 	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO client_devices(id, user_id, name, platform, os_version, app_version, token_hash, paired_at, last_seen_at, last_link, revoked_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')`,
-		dev.ID, uid, dev.Name, dev.Platform, dev.OSVersion, dev.AppVersion, tokenHash, dev.PairedAt, dev.LastSeenAt, dev.LastLink); err != nil {
+	if _, err := tx.ExecContext(ctx, insertClientSQL,
+		dev.ID, uid, dev.Name, dev.Platform, dev.OSVersion, dev.AppVersion, tokenHash, dev.PairedAt, dev.LastSeenAt, dev.LastLink, uid); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -438,10 +434,8 @@ func (s *Store) ConsumeQRPairing(ctx context.Context, qrTokenHash []byte, dev Cl
 	if uid <= 0 {
 		uid = 1
 	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO client_devices(id, user_id, name, platform, os_version, app_version, token_hash, paired_at, last_seen_at, last_link, revoked_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')`,
-		dev.ID, uid, dev.Name, dev.Platform, dev.OSVersion, dev.AppVersion, deviceTokenHash, dev.PairedAt, dev.LastSeenAt, dev.LastLink); err != nil {
+	if _, err := tx.ExecContext(ctx, insertClientSQL,
+		dev.ID, uid, dev.Name, dev.Platform, dev.OSVersion, dev.AppVersion, deviceTokenHash, dev.PairedAt, dev.LastSeenAt, dev.LastLink, uid); err != nil {
 		return err
 	}
 	return tx.Commit()

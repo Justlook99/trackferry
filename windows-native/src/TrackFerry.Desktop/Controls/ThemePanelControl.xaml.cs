@@ -102,7 +102,7 @@ public sealed partial class ThemePanelControl : UserControl
                     Height = 13,
                     Fill = new SolidColorBrush(c),
                     Stroke = new SolidColorBrush(p.Line),
-                    StrokeThickness = 0.8
+                    StrokeThickness = WindowMaterial.Stroke(1, XamlRoot?.RasterizationScale ?? 1)
                 });
             }
 
@@ -126,7 +126,7 @@ public sealed partial class ThemePanelControl : UserControl
                 Padding = new Thickness(14, 12, 14, 12),
                 Background = new SolidColorBrush(p.Bg),
                 BorderBrush = new SolidColorBrush(isLive ? p.Stone : (isPreferred ? p.Ink3 : p.Line)),
-                BorderThickness = new Thickness(isLive ? 2 : 1),
+                BorderThickness = new Thickness(1),
                 Content = content
             };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(card, meta.Label);

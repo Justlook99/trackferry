@@ -9,6 +9,8 @@ import { SwitchOutput } from './SwitchOutput';
 import { Jelly } from './jelly';
 import { commandTV, tvID, useTVOutputs } from '../tv';
 import { onDeck, useLive } from '../live';
+import { localPlayer } from '../experience';
+import { QueueButton } from '../local-player/PlayerTools';
 
 type Nav = (p: Place) => void;
 const draw = (d: string) => <svg viewBox="0 0 24 24" width="25" height="25" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
@@ -46,10 +48,10 @@ function NowBar({ devices, navigate, wide }: { devices: Device[]; navigate: Nav;
   };
   return (
     <div className={`nowbar glass dock-glass${d.waiting ? ' is-waiting' : ''}`}>
-      <button type="button" className="nowbar-song" onClick={() => { if (shown !== d.id) pick(d.id); navigate({ page: 'home' }); }} aria-label={`正在放${d.title}，打开播放器`}>
-        <Cover cover={d.cover} title={d.title ?? ''} artist={d.artist} /><span><b>{d.title}</b><small>{d.waiting ? (d.id === HERE ? '正在取流…' : `正在渡往 ${d.name}…`) : d.name}</small></span>
+      <button type="button" data-spec={localPlayer() ? 'listen.bar.track' : undefined} className="nowbar-song" onClick={() => { if (shown !== d.id) pick(d.id); navigate({ page: 'home' }); }} aria-label={`正在放${d.title}，打开播放器`}>
+        <Cover cover={d.cover} title={d.title ?? ''} artist={d.artist} /><span><b>{d.title}</b><small>{d.waiting ? (d.id === HERE ? '正在取流…' : `正在渡往 ${d.name}…`) : localPlayer() ? d.artist : d.name}</small></span>
       </button>
-      <SwitchOutput key={d.id} source={d.id} devices={devices} className="nowbar-btn nowbar-switch" />
+      {localPlayer() ? <QueueButton bar /> : <SwitchOutput key={d.id} source={d.id} devices={devices} className="nowbar-btn nowbar-switch" />}
       <button type="button" className="nowbar-btn" disabled={busy} onClick={() => press(d.playing ? 'pause' : 'play')} aria-label={d.playing ? '暂停' : '播放'}>{d.waiting ? <span className="spinner spinner-tiny" /> : <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d={d.playing ? 'M7 5h3.6v14H7zM13.4 5H17v14h-3.6z' : 'M8 5.2v13.6L19 12z'} /></svg>}</button>
       <button type="button" className="nowbar-btn nowbar-next" disabled={busy || (d.id === HERE && h.songs.length < 2)} onClick={() => press('next')} aria-label="下一首"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d="M4 6v12l8-6zM12 6v12l8-6z" /></svg></button>
       {wide && level !== null && level >= 0 && <Level key={`level:${d.id}`} value={level} onSet={turn} />}
@@ -91,20 +93,36 @@ export function Dock({ page, devices, navigate, dot }: { page: Page; devices: De
   const jelly = useRef<Jelly>(null);
   const folded = small && tab !== 'home' && tab !== 'search';
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSmall(false);
     let last = Math.max(0, scrollY), run = 0;
+    const listen = localPlayer();
+    let scrolling = !listen;
+    const start = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest('.dock, dialog')) return;
+      if (event instanceof KeyboardEvent && !['PageDown', 'PageUp', 'Home', 'End', 'ArrowDown', 'ArrowUp', ' '].includes(event.key)) return;
+      scrolling = true;
+    };
+    const end = () => { scrolling = false; run = 0; };
+    const events = ['touchmove', 'wheel', 'keydown'];
+    if (listen) events.forEach((event) => addEventListener(event, start, { passive: true }));
+    if (listen) addEventListener('scrollend', end);
     document.documentElement.classList.toggle('under', last > 8);
     const f = () => {
       const y = Math.max(0, scrollY), d = y - last;
       document.documentElement.classList.toggle('under', y > 8);
       last = y;
+      if (!scrolling) return;
       run = Math.sign(d) === Math.sign(run) ? run + d : d;
       if (y < 40 || run < -24) setSmall(false);
       else if (run > 36) setSmall(true);
     };
     addEventListener('scroll', f, { passive: true });
-    return () => removeEventListener('scroll', f);
+    return () => {
+      removeEventListener('scroll', f);
+      if (listen) events.forEach((event) => removeEventListener(event, start));
+      if (listen) removeEventListener('scrollend', end);
+    };
   }, [page]);
 
   const shown = over ?? at;

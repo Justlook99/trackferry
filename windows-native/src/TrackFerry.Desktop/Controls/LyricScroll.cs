@@ -1,47 +1,116 @@
+using System.Runtime.CompilerServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 
 namespace TrackFerry.Desktop.Controls;
 
-/// <summary>
-/// 歌词列表的滚动：当前句停在正中，上一句和后几句都看得到（同网页和手机端）。
-/// </summary>
 internal static class LyricScroll
 {
-    /// <summary>上下各留半个列表高，第一句和最后一句也能滚到正中；列表变高变矮时重新居中。</summary>
+    private sealed class FollowState
+    {
+        public long ResumeAt;
+        public bool Held;
+        public bool Animate;
+        public int Retries;
+        public readonly DispatcherTimer Timer = new();
+        public ScrollViewer? Scroller;
+
+        public void Schedule(int delay = 1)
+        {
+            Timer.Stop();
+            if (Held) return;
+            Timer.Interval = TimeSpan.FromMilliseconds(Math.Max(delay, ResumeAt - Environment.TickCount64));
+            Timer.Start();
+        }
+    }
+
+    private static readonly ConditionalWeakTable<ListView, FollowState> States = new();
+
     public static void KeepCentered(ListView list, Func<int> current)
     {
-        list.SizeChanged += (_, e) =>
+        var state = States.GetOrCreateValue(list);
+        var timer = state.Timer;
+        timer.Tick += (_, _) =>
         {
-            var half = Math.Max(72, e.NewSize.Height / 2 - 36);
+            timer.Stop();
+            if (!list.IsLoaded || list.Visibility != Visibility.Visible || state.Held) return;
+            if (Environment.TickCount64 < state.ResumeAt) { state.Schedule(); return; }
+            list.UpdateLayout();
+            Align(list, current(), state);
+        };
+        list.Loaded += (_, _) => Center(list, false);
+        list.Unloaded += (_, _) =>
+        {
+            timer.Stop();
+            state.Scroller = null;
+            state.Held = false;
+            state.ResumeAt = 0;
+        };
+        list.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) =>
+        {
+            state.ResumeAt = Environment.TickCount64 + 3200;
+            Center(list, true);
+        }), true);
+        list.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) =>
+        {
+            state.Held = true;
+            timer.Stop();
+        }), true);
+        void Released(object sender, PointerRoutedEventArgs args)
+        {
+            if (!state.Held) return;
+            state.Held = false;
+            state.ResumeAt = Environment.TickCount64 + 2500;
+            Center(list, true);
+        }
+        list.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(Released), true);
+        list.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(Released), true);
+        list.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(Released), true);
+        list.SizeChanged += (_, args) =>
+        {
+            var half = Math.Max(0, args.NewSize.Height / 2);
             list.Padding = new Thickness(list.Padding.Left, half, list.Padding.Right, half);
-            var idx = current();
-            if (idx >= 0) Center(list, idx, animate: false);
+            Center(list, false);
         };
     }
 
-    /// <summary>把第 idx 句滚到正中。那一行还没生成时先让它生成，下一拍再居中。</summary>
-    public static void Center(ListView list, int idx, bool animate, bool retry = true)
+    public static void Center(ListView list, bool animate)
     {
-        if (list.ItemsSource is not System.Collections.IList items || idx < 0 || idx >= items.Count) return;
-        if (FindScroller(list) is not { } sv || list.ContainerFromIndex(idx) is not FrameworkElement row)
+        if (!list.IsLoaded || list.Visibility != Visibility.Visible) return;
+        var state = States.GetOrCreateValue(list);
+        state.Animate = animate;
+        state.Retries = 0;
+        state.Schedule();
+    }
+
+    private static void Align(ListView list, int index, FollowState state)
+    {
+        if (index < 0 || index >= list.Items.Count || list.ActualHeight < 1) return;
+        var scroller = state.Scroller ??= FindScroller(list);
+        if (scroller is null || scroller.ViewportHeight <= 0 ||
+            list.ContainerFromIndex(index) is not FrameworkElement row || row.ActualHeight < 1)
         {
-            list.ScrollIntoView(items[idx], ScrollIntoViewAlignment.Default);
-            if (retry) list.DispatcherQueue.TryEnqueue(() => Center(list, idx, animate, retry: false));
+            if (state.Retries++ >= 5) return;
+            if (state.Retries == 1) list.ScrollIntoView(list.Items[index], ScrollIntoViewAlignment.Default);
+            state.Schedule(32);
             return;
         }
-        var top = row.TransformToVisual(sv).TransformPoint(new global::Windows.Foundation.Point(0, 0)).Y + sv.VerticalOffset;
-        var target = Math.Clamp(top + row.ActualHeight / 2 - sv.ViewportHeight / 2, 0, sv.ScrollableHeight);
-        sv.ChangeView(null, target, null, !animate);
+        var top = row.TransformToVisual(scroller).TransformPoint(default).Y;
+        var delta = top + (row.ActualHeight - scroller.ViewportHeight) / 2;
+        var scale = list.XamlRoot?.RasterizationScale ?? 1;
+        var target = Math.Clamp(Math.Round((scroller.VerticalOffset + delta) * scale) / scale, 0, scroller.ScrollableHeight);
+        if (Math.Abs(target - scroller.VerticalOffset) <= 1 / scale) return;
+        scroller.ChangeView(null, target, null, !state.Animate);
     }
 
     private static ScrollViewer? FindScroller(DependencyObject root)
     {
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
         {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is ScrollViewer sv) return sv;
+            var child = VisualTreeHelper.GetChild(root, index);
+            if (child is ScrollViewer viewer) return viewer;
             if (FindScroller(child) is { } found) return found;
         }
         return null;

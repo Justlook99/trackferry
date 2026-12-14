@@ -537,6 +537,13 @@ func TestClientMusicEndpointsAndOutputsHandoff(t *testing.T) {
 	if rec := clientCall(h, http.MethodGet, clientAPI+"/playlists", tok, "", nil, ""); rec.Code != http.StatusOK {
 		t.Fatalf("playlists = %d: %s", rec.Code, rec.Body.String())
 	}
+	if _, err := s.Store.CreateMirror(t.Context(), "netease", "demo", "", "虚构只读歌单", ""); err != nil {
+		t.Fatal(err)
+	}
+	inventory := clientCall(h, http.MethodGet, clientAPI+"/playlists?source=all", tok, "", nil, "")
+	if inventory.Code != http.StatusOK || !strings.Contains(inventory.Body.String(), "虚构只读歌单") || !strings.Contains(inventory.Body.String(), `"can_create": true`) {
+		t.Fatalf("playlist inventory = %d: %s", inventory.Code, inventory.Body.String())
+	}
 	if rec := clientCall(h, http.MethodGet, clientAPI+"/charts", tok, "", nil, ""); rec.Code != http.StatusOK {
 		t.Fatalf("charts = %d: %s", rec.Code, rec.Body.String())
 	}

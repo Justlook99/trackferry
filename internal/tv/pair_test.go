@@ -26,7 +26,7 @@ func TestPairingExpiresAndServerIdentityPersists(t *testing.T) {
 	p.now = func() time.Time { return now }
 	seed := strings.Repeat("12", 32)
 	hash := sha256.Sum256([]byte(seed))
-	id, err := p.Start("address", "电视", hex.EncodeToString(hash[:]), strings.Repeat("de", 32))
+	id, err := p.Start("address", "电视", hex.EncodeToString(hash[:]), strings.Repeat("de", 32), false)
 	if err != nil {
 		t.Fatal(err)
 	}

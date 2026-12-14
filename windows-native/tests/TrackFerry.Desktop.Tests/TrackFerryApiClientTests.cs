@@ -7,6 +7,54 @@ namespace TrackFerry.Desktop.Tests;
 public sealed class TrackFerryApiClientTests
 {
     [Fact]
+    public void FlowHistory_MergesRepeatedSnapshotsWithoutCollapsingSeparatePlays()
+    {
+        var history = new FlowHistory();
+        var record = new CommandFlowRecord("live-8", "demo", "示例音箱", "示例歌", "", "takeover",
+            "library", "示例歌", "示例歌手", "正在接管", 0, DateTimeOffset.UnixEpoch,
+            [new FlowStageNode("live", "播放", "arrived", 0, "等待音箱")]);
+        Assert.True(history.Merge(record));
+        for (var tick = 0; tick < 100; tick++)
+            Assert.False(history.Merge(record with { Stages = record.Stages.ToList() }));
+        var confirmed = record with { Outcome = SourceNames.Outcome("confirmed", true), TotalMs = 523 };
+        Assert.True(history.Merge(confirmed));
+        Assert.False(history.Merge(record, historical: true));
+        Assert.Equal("已确认播放", Assert.Single(history.Items).Outcome);
+        Assert.True(history.Merge(record with { Id = "live-9", Timestamp = record.Timestamp.AddMinutes(1) }));
+        Assert.Equal(new[] { "live-9", "live-8" }, history.Items.Select(item => item.Id));
+        Assert.Equal("进行中", SourceNames.Outcome("unknown", false));
+    }
+
+    [Fact]
+    public async Task MediaFolder_PersistsAndClearLeavesUnrelatedFilesAlone()
+    {
+        using var temp = new TemporaryFolder();
+        var config = Path.Combine(temp.Path, "config");
+        var destination = Path.Combine(temp.Path, "media");
+        using (var repo = new CoreMusicRepository(config, "test", new NetworkRouteManager()))
+        {
+            repo.SetMediaFolder(destination);
+            Assert.Equal(Path.Combine(destination, "TrackFerry", "stream-cache"), repo.StreamCacheDirectory);
+            await File.WriteAllTextAsync(Path.Combine(repo.StreamCacheDirectory, "notes.txt"), "保留");
+            await File.WriteAllBytesAsync(Path.Combine(repo.StreamCacheDirectory, new string('a', 24) + ".audio"), new byte[2048]);
+        }
+        using var restored = new CoreMusicRepository(config, "test", new NetworkRouteManager());
+        Assert.Equal(Path.Combine(destination, "TrackFerry"), restored.MediaRoot);
+        Assert.Equal(2048, (await restored.GetCachePoolStatusAsync()).UsedBytes);
+        await restored.ClearCachePoolAsync();
+        Assert.Equal(0, (await restored.GetCachePoolStatusAsync()).UsedBytes);
+        Assert.True(File.Exists(Path.Combine(restored.StreamCacheDirectory, "notes.txt")));
+        restored.SetMediaFolder(null);
+        Assert.Equal(config, restored.MediaRoot);
+    }
+
+    private sealed class TemporaryFolder : IDisposable
+    {
+        public string Path { get; } = Directory.CreateTempSubdirectory("tf-media-").FullName;
+        public void Dispose() => Directory.Delete(Path, recursive: true);
+    }
+
+    [Fact]
     public async Task SpeakerTakeoverAndLiveFlow_ShouldEmitRealtimeRecord()
     {
         using var api = new SandboxTrackFerryApiClient();
@@ -281,8 +329,8 @@ public sealed class TrackFerryApiClientTests
                     var respBody = (method, path) switch
                     {
                         ("GET", "/api/client/v1/ping") => "{\"server_id\":\"srv-1\",\"name\":\"Mock\",\"version\":\"1.20.0\",\"protocol_version\":1}",
-                        ("GET", var p) when p.StartsWith("/api/client/v1/library/sync?since=0") && !p.Contains("cursor=") => "{\"has_more\":true,\"next_cursor\":1,\"tracks\":[{\"id\":1,\"title\":\"第一首\",\"artist\":\"林渡\",\"album\":\"集\",\"duration_ms\":180000,\"favorite\":true}],\"albums\":[{\"id\":\"a1\",\"name\":\"集\",\"artist\":\"林渡\"}],\"artists\":[{\"name\":\"林渡\"}]}",
-                        ("GET", var p) when p.StartsWith("/api/client/v1/library/sync?since=0") && p.Contains("cursor=1") => "{\"has_more\":false,\"next_cursor\":0,\"tracks\":[{\"id\":2,\"title\":\"第二首\",\"artist\":\"林渡\",\"album\":\"集\",\"duration_ms\":200000,\"favorite\":false}]}",
+                        ("GET", var pathValue) when pathValue.StartsWith("/api/client/v1/library/sync?since=0&") && (!pathValue.Contains("cursor=") || pathValue.Split('&').Contains("cursor=0")) => """{"version":2,"full_sync":true,"has_more":true,"next_cursor":1,"tracks":[{"id":1,"title":"第一首","artist":"林渡","album":"集","duration_ms":180000,"favorite":true}],"albums":[{"id":"a1","name":"集","artist":"林渡"}],"artists":[{"name":"林渡"}]}""",
+                        ("GET", var pathValue) when pathValue.StartsWith("/api/client/v1/library/sync?since=0&") && pathValue.Split('&').Contains("cursor=1") => """{"version":2,"full_sync":true,"has_more":false,"next_cursor":0,"tracks":[{"id":2,"title":"第二首","artist":"林渡","album":"集","duration_ms":200000,"favorite":false}]}""",
                         ("GET", "/api/client/v1/outputs") => "{\"speakers\":[{\"id\":\"spk-1\",\"name\":\"客厅音箱\",\"kind\":\"oh2p\",\"online\":true}],\"tvs\":[{\"id\":\"tv-1\",\"name\":\"客厅电视\",\"kind\":\"tv\",\"online\":true}]}",
                         ("GET", var p) when p.StartsWith("/api/client/v1/comments?") => "{\"on\":true,\"total\":25,\"more\":true,\"items\":[{\"id\":99,\"user\":\"渡客\",\"text\":\"太好听了\",\"likes\":88,\"at\":1700000000000}]}",
                         ("GET", var p) when p.StartsWith("/api/client/v1/search?") => "{\"tracks\":[],\"online\":[{\"key\":\"netease:123\",\"source\":\"netease\",\"title\":\"晴天\",\"artist\":\"周杰伦\",\"duration_ms\":269000}],\"albums\":[{\"id\":\"a1\",\"name\":\"叶惠美\",\"artist\":\"周杰伦\"}],\"artists\":[{\"name\":\"周杰伦\"}]}",
@@ -292,7 +340,10 @@ public sealed class TrackFerryApiClientTests
                         ("GET", "/api/client/v1/favorites?from=0&limit=200") => """{"total":3,"tracks":[{"id":2}],"entries":[{"track":{"id":2}},{"key":"demo:3","state":"online"}]}""",
                         ("GET", "/api/client/v1/favorites?from=2&limit=200") => """{"total":3,"entries":[{"track":{"id":4}}]}""",
                         ("GET", "/api/client/v1/playlists/pl-guid-1") => """{"tracks":[{"id":2}],"entries":[{"track":{"id":2}},{"key":"demo:3","state":"online"},{"state":"missing"},{"track":{"id":2}}],"resume":{"index":3,"position_ms":42000}}""",
-                        ("GET", "/api/client/v1/playlists") => "{\"playlists\":[{\"guid\":\"pl-guid-1\",\"name\":\"深夜\",\"trackCount\":12,\"local\":true}]}",
+                        ("GET", "/api/client/v1/playlists?source=all") => """{"playlists":[{"guid":"pl-guid-1","name":"深夜","trackCount":12,"local":true},{"guid":"feiniu~demo","from":"示例音乐","name":"航线","trackCount":0}]}""",
+                        ("GET", "/api/client/v1/playlists?source=local") => """{"playlists":[],"sources":[{"id":"local","name":"本地","can_create":true},{"id":"navidrome","name":"示例曲库","can_create":true},{"id":"folder","name":"只读"}]}""",
+                        ("GET", "/api/here?source=library_random") => """{"songs":[{"id":2,"title":"晚风"},{"id":1,"title":"微光"}]}""",
+                        ("GET", var pathValue) when pathValue.StartsWith("/api/lists/chart") => """{"entries":[{"state":"online","key":"subsonic-test:disc:7/track+2","title":"潮汐来信","source":"subsonic-test"},{"state":"online","key":"name:示例歌\t示例歌手","title":"示例歌","by_name":true}]}""",
                         _ => "{\"ok\":true}"
                     };
                     var respBytes = System.Text.Encoding.UTF8.GetBytes(respBody);
@@ -314,6 +365,8 @@ public sealed class TrackFerryApiClientTests
         // P9: 两页分页同步合并
         var tracks = await repo.GetLibraryTracksAsync();
         Assert.Equal(2, tracks.Count);
+        Assert.Equal(2, repo.SyncVersion);
+        Assert.Equal(new[] { "1", "2" }, tracks.Select(track => track.Id).Order());
         // P2: outputs 解析 { speakers, tvs }
         var outputs = await repo.GetOutputTargetsAsync();
         Assert.Contains(outputs, o => o.Id == "spk-1" && o.Kind == OutputTargetKind.XiaoAiSpeaker);
@@ -336,7 +389,16 @@ public sealed class TrackFerryApiClientTests
         Assert.Single(srch.Artists);
         // P7: playlists 读 guid 和 trackCount
         var pls = await repo.GetPlaylistsAsync();
-        Assert.Single(pls);
+        Assert.Equal(2, pls.Count);
+        Assert.Equal("feiniu", pls[1].SourceKind);
+        var destinations = await repo.GetPlaylistDestinationsAsync();
+        Assert.Equal(new[] { "local", "navidrome" }, destinations.Select(entry => entry.Id));
+        Assert.Equal(new[] { "2", "1" }, (await repo.GetRandomLibraryTracksAsync()).Select(track => track.Id));
+        using var chartClient = new HttpTrackFerryApiClient(baseUrl);
+        var chart = await chartClient.GetChartTracksAsync("kuwo", "hot");
+        Assert.Equal(new[] { "subsonic-test:disc:7/track+2", "name:示例歌\t示例歌手" }, chart.Select(track => track.Id));
+        Assert.All(chart, track => Assert.True(track.IsOnlineSource));
+        Assert.True(await repo.HandoffToRemoteAsync(OutputTargetKind.XiaoAiSpeaker, "spk-1", chart, 0, TimeSpan.Zero));
         Assert.Equal("pl-guid-1", pls[0].Id);
         Assert.Equal(12, pls[0].DisplayTrackCount);
         var favorites = await repo.GetFavoriteTracksAsync();
@@ -355,6 +417,9 @@ public sealed class TrackFerryApiClientTests
         await Task.WhenAny(serverTask, Task.Delay(300));
 
         Assert.Contains(recorded, r => r.Method == "POST" && r.Path == "/api/client/v1/handoff" && r.Body.Contains("\"target_type\":\"tv\"") && r.Body.Contains("\"items\""));
+        Assert.Contains(recorded, request => request.Method == "POST" && request.Path == "/api/client/v1/handoff" &&
+            System.Text.Json.JsonDocument.Parse(request.Body).RootElement.GetProperty("items")[0].TryGetProperty("online", out var key)
+            && key.GetString() == "subsonic-test:disc:7/track+2");
         Assert.Contains(recorded, r => r.Method == "DELETE" && r.Path == "/api/client/v1/favorites");
         Assert.Contains(recorded, r => r.Method == "GET" && r.Path.Contains("/api/client/v1/comments?") && r.Path.Contains("tab=new"));
     }

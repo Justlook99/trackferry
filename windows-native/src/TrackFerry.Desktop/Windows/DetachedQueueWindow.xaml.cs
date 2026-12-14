@@ -84,6 +84,7 @@ public sealed partial class DetachedQueueWindow : Window
 
         QueueScrollView.Visibility = _showQueue ? Visibility.Visible : Visibility.Collapsed;
         LyricListView.Visibility = _showQueue ? Visibility.Collapsed : Visibility.Visible;
+        if (!_showQueue) Controls.LyricScroll.Center(LyricListView, false);
     }
 
     private void SyncState()
@@ -102,7 +103,6 @@ public sealed partial class DetachedQueueWindow : Window
             _lastTrackId = trackId;
             NowCoverImage.Source = BrandAssets.CoverFor(track.CoverUri, track.AlbumTitle ?? track.Title);
             NowTitleText.Text = track.Title;
-            LyricListView.ItemsSource = store.CurrentLyrics?.Lines;
             _lastLyricIndex = -1;
             RenderQueueList();
         }
@@ -115,14 +115,21 @@ public sealed partial class DetachedQueueWindow : Window
         FooterTimeText.Text = $"{TrackItem.FormatTime(TimeSpan.FromSeconds(store.DisplayedPositionSeconds))} / {TrackItem.FormatTime(TimeSpan.FromSeconds(store.DurationSeconds))}";
         FooterCountText.Text = $"{store.QueueTotalCount} 首";
 
+        if (!ReferenceEquals(LyricListView.ItemsSource, store.CurrentLyrics?.Lines))
+        {
+            LyricListView.ItemsSource = store.CurrentLyrics?.Lines;
+            _lastLyricIndex = -1;
+        }
+
         if (!_showQueue &&
             store.ActiveLyricLineIndex != _lastLyricIndex &&
             store.CurrentLyrics is { Lines.Count: > 0 } doc &&
             store.ActiveLyricLineIndex >= 0 &&
             store.ActiveLyricLineIndex < doc.Lines.Count)
         {
+            var previous = _lastLyricIndex;
             _lastLyricIndex = store.ActiveLyricLineIndex;
-            Controls.LyricScroll.Center(LyricListView, _lastLyricIndex, animate: _ui.AnimationsEnabled);
+            Controls.LyricScroll.Center(LyricListView, _ui.AnimationsEnabled && previous >= 0 && Math.Abs(previous - _lastLyricIndex) == 1);
         }
     }
 

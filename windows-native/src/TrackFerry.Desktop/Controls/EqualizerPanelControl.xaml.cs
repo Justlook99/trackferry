@@ -313,8 +313,10 @@ public sealed partial class EqualizerPanelControl : UserControl
         var p = _services.ThemeManager.CurrentPalette;
         CurveCanvas.Children.Clear();
 
-        var mid = Math.Round(h / 2) + 0.5;
-        CurveCanvas.Children.Add(new Line { X1 = 0, X2 = w, Y1 = mid, Y2 = mid, Stroke = new SolidColorBrush(p.Line), StrokeThickness = 1 });
+        var scale = XamlRoot?.RasterizationScale ?? 1;
+        var stroke = WindowMaterial.Stroke(1, scale);
+        var mid = WindowMaterial.LineCenter(h / 2, stroke, scale);
+        CurveCanvas.Children.Add(new Line { X1 = 0, X2 = w, Y1 = mid, Y2 = mid, Stroke = new SolidColorBrush(p.Line), StrokeThickness = stroke });
 
         var active = _eq.IsActive;
         var count = EqPresets.BandCount;
@@ -354,7 +356,7 @@ public sealed partial class EqualizerPanelControl : UserControl
         {
             Data = lineGeom,
             Stroke = new SolidColorBrush(color),
-            StrokeThickness = 2,
+            StrokeThickness = WindowMaterial.Stroke(2, scale),
             StrokeLineJoin = PenLineJoin.Round,
         });
     }

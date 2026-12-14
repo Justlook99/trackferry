@@ -13,6 +13,7 @@ import (
 
 	"trackferry/internal/intent"
 	"trackferry/internal/library"
+	"trackferry/internal/listrules"
 	"trackferry/internal/lists"
 	"trackferry/internal/live"
 	"trackferry/internal/names"
@@ -650,7 +651,7 @@ func (r *Router) pick(rt *Route, in intent.Intent) {
 		if in.Kind == intent.KindRandom {
 			// "Play some music" asks for music, not for one song: random songs follow it, whatever
 			// the setting for what follows a song picked alone says.
-			if ids := r.Library.RandomIDs(randomList); len(ids) > 1 {
+			if ids := r.Library.RandomIDs(listrules.Follow); len(ids) > 1 {
 				q := shuffled(ids, m.ID)
 				rt.List, rt.queue, rt.order = "随机播放", q, q
 				l.Detail = fmt.Sprintf("从 %d 首里随机，连着放", n)
@@ -675,9 +676,6 @@ func (r *Router) pick(rt *Route, in intent.Intent) {
 	l.MS = time.Since(start).Milliseconds()
 	rt.Layers = append(rt.Layers, l)
 }
-
-// randomList is how many songs "play some music" lines up.
-const randomList = 500
 
 func show(ms []library.Match) []Candidate {
 	out := []Candidate{}

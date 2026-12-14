@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"trackferry/internal/auth"
 	"trackferry/internal/library"
 	"trackferry/internal/listrules"
 	"trackferry/internal/lists"
@@ -26,9 +27,21 @@ const tvAPI = "/api/tv/v1"
 
 // TVHandler is served on the pinned TLS port. It never mounts the admin application.
 func (s *Server) TVHandler() http.Handler {
+	return s.tvHandler(false)
+}
+
+func (s *Server) tvHandler(web bool) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+tvAPI+"/info", s.tvInfo)
-	mux.HandleFunc("POST "+tvAPI+"/pair", s.tvPairStart)
+	mux.HandleFunc("GET "+tvAPI+"/info", func(w http.ResponseWriter, r *http.Request) {
+		name := s.TV.Name
+		if web {
+			name = "TrackFerry"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"name": name, "protocol": 1, "id": s.TV.Pin, "version": s.Build.Version, "web": web})
+	})
+	mux.HandleFunc("POST "+tvAPI+"/pair", func(w http.ResponseWriter, r *http.Request) {
+		s.tvPairStart(w, r, web)
+	})
 	mux.HandleFunc("POST "+tvAPI+"/pair/status", s.tvPairStatus)
 	mux.HandleFunc("POST "+tvAPI+"/pair/cancel", s.tvPairCancel)
 	read := func(path string, handler http.HandlerFunc) { mux.Handle("GET "+tvAPI+path, s.tvAuth(handler)) }
@@ -74,11 +87,7 @@ func (s *Server) TVHandler() http.Handler {
 	return securityHeaders(mux)
 }
 
-func (s *Server) tvInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"name": s.TV.Name, "protocol": 1, "id": s.TV.Pin, "version": s.Build.Version})
-}
-
-func (s *Server) tvPairStart(w http.ResponseWriter, r *http.Request) {
+func (s *Server) tvPairStart(w http.ResponseWriter, r *http.Request, web bool) {
 	var req struct {
 		Name       string `json:"name"`
 		Commitment string `json:"commitment"`
@@ -91,7 +100,10 @@ func (s *Server) tvPairStart(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		address = r.RemoteAddr
 	}
-	id, err := s.TV.Start(address, req.Name, req.Commitment, req.TokenHash)
+	peer := net.ParseIP(address)
+	remote := web || !(peer.IsPrivate() || peer.IsLoopback() || peer.IsLinkLocalUnicast()) ||
+		r.Header.Get("Forwarded") != "" || r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != ""
+	id, err := s.TV.Start(address, req.Name, req.Commitment, req.TokenHash, remote)
 	if err != nil {
 		tvError(w, err)
 		return
@@ -128,12 +140,26 @@ func (s *Server) tvPairCancel(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) tvApprove(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Code string `json:"code"`
+		Code     string `json:"code"`
+		Password string `json:"password"`
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
-	d, err := s.TV.Approve(r.Context(), req.Code)
+	verified := false
+	if req.Password != "" {
+		if s.throttled(w, r) {
+			return
+		}
+		user, err := s.Store.AdminUser(r.Context())
+		if err != nil || user.Disabled || !auth.Verify(req.Password, user.PasswordHash, user.Salt, user.Iterations) {
+			s.limiter.Fail(clientKey(r), time.Now())
+			writeError(w, http.StatusForbidden, "bad_password", "管理员密码不正确")
+			return
+		}
+		verified = true
+	}
+	d, err := s.TV.Approve(r.Context(), req.Code, verified)
 	if err != nil {
 		tvError(w, err)
 		return
@@ -199,6 +225,8 @@ func (s *Server) tvAuth(next http.Handler) http.Handler {
 
 func tvError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, tv.ErrPassword):
+		writeError(w, http.StatusForbidden, "tv_password_required", err.Error())
 	case errors.Is(err, tv.ErrExpired):
 		writeError(w, http.StatusGone, "pair_expired", err.Error())
 	case errors.Is(err, tv.ErrInvalid):

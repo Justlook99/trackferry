@@ -21,7 +21,10 @@ public sealed class AppServices : IDisposable
         public string? CloseAction { get; set; }
         public bool TrayHintShown { get; set; }
         public bool GlobalHotkeysEnabled { get; set; } = true;
+        public Dictionary<string, Shortcut>? Shortcuts { get; set; }
         public bool WaterStageEnabled { get; set; } = true;
+        public string[]? LibraryKinds { get; set; }
+        public string? LibraryServer { get; set; }
         // 以下四项是旧版 5 段配置，只在 Eq 为空时用来迁移
         public bool EqEnabled { get; set; } = true;
         public string? EqPresetId { get; set; }
@@ -35,10 +38,11 @@ public sealed class AppServices : IDisposable
         public bool LyricsSingleLine { get; set; } = false;
         public bool LyricsShowTranslation { get; set; } = true;
         public bool LyricsEnableOutline { get; set; } = true;
-        /// <summary>播放页封面显示：cover / vinyl / pulse / ripple / orbit。</summary>
         public string? StageCoverStyle { get; set; }
         /// <summary>播放页底部音波：bars / blocks / mirror / flow / dots / off。</summary>
         public string? StageWaveStyle { get; set; }
+        public string? LyricsStyle { get; set; }
+        public string? StageScene { get; set; }
     }
 
     private sealed class SavedConnectionDto
@@ -73,6 +77,7 @@ public sealed class AppServices : IDisposable
     public WindowsMediaAudioEngine MediaAudioEngine { get; }
     public AudioSpectrumReader SpectrumReader { get; }
     public PlaybackStore PlaybackStore { get; }
+    public ListeningHistory Recent { get; }
     public ThemeManager ThemeManager { get; }
     internal NativeAppUpdater NativeUpdates { get; } = new();
 
@@ -87,30 +92,89 @@ public sealed class AppServices : IDisposable
 
     public bool IsSandboxMode => ReferenceEquals(ActiveRepository, SandboxRepository) || ActiveRepository.IsSandboxMode;
     public ClientMeInfo CurrentMe { get; private set; } = ClientMeInfo.Unconfirmed;
-    public bool CanSettings => IsSandboxMode || CurrentMe.Can.Settings;
-    public bool CanManageAnyAlarm => IsSandboxMode || CurrentMe.Can.CanManageAnyAlarm;
-    public bool CanManageSpeakerAlarm(string deviceId) => IsSandboxMode || CurrentMe.Can.CanManageSpeakerAlarm(deviceId);
+    public bool CanUseHomeControl => IsSandboxMode || CurrentMe.CanUseHomeControl && CoreRepository.HomeControlAllowed;
+    public bool CanSettings => IsSandboxMode || CanUseHomeControl && CurrentMe.Can.Settings;
+    public bool CanManageAnyAlarm => IsSandboxMode || CanUseHomeControl && CurrentMe.Can.CanManageAnyAlarm;
+    public bool CanManageSpeakerAlarm(string deviceId) => IsSandboxMode || CanUseHomeControl && CurrentMe.Can.CanManageSpeakerAlarm(deviceId);
+    public bool IsLocalPlayer => !IsSandboxMode && CurrentMe.IsLocalPlayer;
+    private readonly SemaphoreSlim _modeChange = new(1, 1);
+    private int _rechecking;
+    private long _connectionEpoch;
 
     private bool _minimizeToTrayOnClose = true;
     private string _closeAction = "ask";
     private bool _trayHintShown;
     private bool _globalHotkeysEnabled = true;
+    private Dictionary<string, Shortcut> _shortcuts = new();
+    public Shortcut BindingFor(string id) => _shortcuts.TryGetValue(id, out var value)
+        ? value : Shortcut.Window.Concat(Shortcut.Global).First(item => item.Id == id).Default;
+
+    public string SaveShortcut(string id, Shortcut value)
+    {
+        if (!value.Valid(id.StartsWith("global-"))) return "请选择其他组合键";
+        foreach (var other in Shortcut.Window.Concat(Shortcut.Global))
+            if (other.Id != id && BindingFor(other.Id) == value) return $"已用于「{other.Name}」，请选择其他按键";
+        var old = BindingFor(id);
+        _shortcuts[id] = value;
+        if (id.StartsWith("global-") && GlobalHotkeysEnabled && Hotkeys is { } keys)
+        {
+            keys.Refresh();
+            if (keys.Conflicts.Contains(value.Label))
+            {
+                _shortcuts[id] = old;
+                keys.Refresh();
+                return $"{value.Label} 已被占用，原快捷键已保留";
+            }
+        }
+        SaveLocalPrefs();
+        return "";
+    }
+
+    public void ResetShortcuts()
+    {
+        _shortcuts.Clear();
+        Hotkeys?.Refresh();
+        SaveLocalPrefs();
+    }
 
     private string _stageCoverStyle = "cover";
     private string _stageWaveStyle = "flow";
+    private string _lyricsStyle = "classic";
+    private string _stageScene = "lake";
+    public event EventHandler? StageChanged;
+    private void SetStageOption(ref string field, (string Id, string Label)[] options, string value)
+    {
+        var next = StageStyles.Resolve(options, value);
+        if (next == field) return;
+        field = next;
+        SaveLocalPrefs();
+        StageChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public string StageScene
+    {
+        get => _stageScene;
+        set => SetStageOption(ref _stageScene, StageStyles.Scenes, value);
+    }
 
     /// <summary>播放页封面显示方式。</summary>
     public string StageCoverStyle
     {
         get => _stageCoverStyle;
-        set { if (_stageCoverStyle == value) return; _stageCoverStyle = value; SaveLocalPrefs(); }
+        set => SetStageOption(ref _stageCoverStyle, StageStyles.Covers, value);
     }
 
     /// <summary>播放页底部音波样式。</summary>
     public string StageWaveStyle
     {
         get => _stageWaveStyle;
-        set { if (_stageWaveStyle == value) return; _stageWaveStyle = value; SaveLocalPrefs(); }
+        set => SetStageOption(ref _stageWaveStyle, StageStyles.Waves, value);
+    }
+
+    public string LyricsStyle
+    {
+        get => _lyricsStyle;
+        set => SetStageOption(ref _lyricsStyle, StageStyles.Lyrics, value);
     }
 
     /// <summary>关闭主窗口时怎么做：ask / tray / exit。</summary>
@@ -156,6 +220,16 @@ public sealed class AppServices : IDisposable
     }
 
     private bool _waterStageEnabled = true;
+    private string[]? _libraryKinds;
+    private string? _libraryServer;
+    public string[]? LastLibraryKinds => _libraryServer == CoreRepository.StreamCacheNamespace ? _libraryKinds : null;
+    public void RememberLibraryKinds(string[] kinds)
+    {
+        if (LastLibraryKinds?.SequenceEqual(kinds) == true) return;
+        _libraryServer = CoreRepository.StreamCacheNamespace;
+        _libraryKinds = kinds;
+        SaveLocalPrefs();
+    }
     public bool WaterStageEnabled
     {
         get => _waterStageEnabled;
@@ -236,12 +310,13 @@ public sealed class AppServices : IDisposable
         Directory.CreateDirectory(dataDir);
 
         CoreRepository = new CoreMusicRepository(dataDir, Environment.MachineName, RouteManager, SandboxRepository);
+        CoreRepository.HomeControlAllowed = false;
         CoreRepository.TokenRevoked += (_, reason) => HandleTokenRevoked(reason);
 
         // 启动默认以真实仓储起步，不静默切进演示假数据；演示模式仅由用户主动触发
         ActiveRepository = CoreRepository;
 
-        MediaAudioEngine = new WindowsMediaAudioEngine(DownloadAuthenticatedAudioToFileAsync, () => CoreRepository.StreamCacheNamespace);
+        MediaAudioEngine = new WindowsMediaAudioEngine(DownloadAuthenticatedAudioToFileAsync, () => CoreRepository.StreamCacheNamespace, () => CoreRepository.StreamCacheDirectory);
         AudioEngine = new NativeAudioEngine(
             MediaAudioEngine,
             MediaAudioEngine.PrepareLocalPlayableFileAsync,
@@ -253,6 +328,12 @@ public sealed class AppServices : IDisposable
         AudioEngine.ApplyDsp(Eq);
         SpectrumReader = new AudioSpectrumReader(AudioEngine);
         PlaybackStore = new PlaybackStore(AudioEngine, ActiveRepository, RouteManager, ApiClient);
+        Recent = new ListeningHistory(Path.Combine(dataDir, "listen"));
+        PlaybackStore.LocalPlaybackStarted += track =>
+        {
+            if (IsLocalPlayer) _ = Recent.AddAsync(track, DateTimeOffset.UtcNow);
+        };
+        PlaybackStore.SetHomeControlAllowed(false);
         ThemeManager = new ThemeManager();
     }
 
@@ -267,7 +348,7 @@ public sealed class AppServices : IDisposable
         });
         Smtc ??= new SmtcController(PlaybackStore);
         DesktopLyricsWindow ??= new DesktopLyricsWindow(PlaybackStore, ThemeManager, this);
-        Hotkeys ??= new GlobalHotkeyManager(hwnd, PlaybackStore, ToggleDesktopLyrics, ToggleDesktopLyricsLock);
+        Hotkeys ??= new GlobalHotkeyManager(hwnd, PlaybackStore, ToggleDesktopLyrics, ToggleDesktopLyricsLock, BindingFor);
         Hotkeys.SetEnabled(_globalHotkeysEnabled);
         TrayIcon ??= new TrayIconManager(
             hwnd,
@@ -294,6 +375,8 @@ public sealed class AppServices : IDisposable
         ApiClient = SandboxApiClient;
         ActiveRepository = SandboxRepository;
         CurrentMe = ClientMeInfo.DefaultAdmin;
+        Recent.Bind(CurrentMe);
+        PlaybackStore.SetHomeControlAllowed(true);
         RouteManager.EnterSandboxOfflineMode();
         PlaybackStore.SwitchRepository(ActiveRepository, RouteManager, ApiClient);
 
@@ -312,9 +395,11 @@ public sealed class AppServices : IDisposable
     /// </summary>
     public async Task<(NetworkRouteKind Route, string Message, bool SetupRequired)> ConnectServerAsync(ServerEndpointConfig config, string? adminPassword = null, string? username = null)
     {
+        var epoch = Interlocked.Increment(ref _connectionEpoch);
         StopReconnectLoop();
         CoreRepository.ConfigureServer(config);
         var route = await RouteManager.EvaluateRouteAsync(forceWan: false);
+        if (epoch != Volatile.Read(ref _connectionEpoch)) return (NetworkRouteKind.Disconnected, "连接已变化", false);
         var targetUrl = RouteManager.ActiveBaseUrl;
 
         if (string.IsNullOrWhiteSpace(targetUrl))
@@ -348,10 +433,20 @@ public sealed class AppServices : IDisposable
             DeviceToken = effectiveToken
         };
 
+        if (epoch != Volatile.Read(ref _connectionEpoch)) return (NetworkRouteKind.Disconnected, "连接已变化", false);
+        var previous = CurrentMe;
         NativeUpdates.Attach(null);
         LiveApiClient?.Dispose();
-        LiveApiClient = new HttpTrackFerryApiClient(targetUrl, bearerToken: effectiveToken, fallback: SandboxApiClient);
-        LiveApiClient.TokenRevoked += (_, reason) => HandleTokenRevoked(reason);
+        CoreRepository.HomeControlAllowed = false;
+        PlaybackStore.SetHomeControlAllowed(false);
+        LiveApiClient = new HttpTrackFerryApiClient(targetUrl, bearerToken: effectiveToken, fallback: SandboxApiClient)
+        {
+            HomeControlAllowed = false,
+            ExpectedServerId = effectiveServerId,
+            ExperienceKnown = File.Exists(ExperienceMarker(effectiveServerId))
+        };
+        LiveApiClient.TokenRevoked += (sender, reason) => { if (ReferenceEquals(sender, ApiClient)) HandleTokenRevoked(reason); };
+        LiveApiClient.ExperienceChanged += OnExperienceChanged;
 
         Interlocked.Exchange(ref _handlingTokenRevoked, 0);
         CoreRepository.ConfigureServer(finalCfg);
@@ -362,22 +457,147 @@ public sealed class AppServices : IDisposable
         ApiClient = LiveApiClient;
         CurrentMe = ClientMeInfo.Unconfirmed;
         var connectedClient = LiveApiClient;
-        var permissions = await connectedClient.GetClientMeAsync();
-        if (!ReferenceEquals(connectedClient, ApiClient) || Volatile.Read(ref _handlingTokenRevoked) != 0)
+        var permissions = await ReadIdentityAsync(connectedClient);
+        if (epoch != Volatile.Read(ref _connectionEpoch) || !IsCurrent(connectedClient))
             return (NetworkRouteKind.Disconnected, "账号已变化，请重新连接", false);
-        CurrentMe = permissions;
-        NativeUpdates.Attach(LiveApiClient);
+        if (previous.User.Id > 0 && (previous.User.Id != permissions.User.Id || previous.ServerId != permissions.ServerId))
+            await PlaybackStore.ResetAccountAsync();
+        if (!IsCurrent(connectedClient)) return (NetworkRouteKind.Disconnected, "账号已变化，请重新连接", false);
         PlaybackStore.SwitchRepository(ActiveRepository, RouteManager, ApiClient);
-        _ = LiveApiClient.StartLiveStreamAsync();
+        await ApplyIdentityAsync(connectedClient, permissions, previous);
+        if (!IsCurrent(connectedClient) || permissions.ExperienceMode == "unconfirmed")
+            return (NetworkRouteKind.Disconnected, "暂时无法确认播放权限", false);
+        NativeUpdates.Attach(connectedClient);
         CoreRepository.RefreshInBackground();
-
-        RepositoryModeChanged?.Invoke(this, EventArgs.Empty);
 
         var routeText = route == NetworkRouteKind.LanDirect ? "局域网直连（原音无损）" : "公网 HTTPS";
         var authHint = !string.IsNullOrWhiteSpace(effectiveToken)
             ? "已完成设备令牌鉴权（曲库与管理功能同步生效）"
             : "已连接但未提供令牌";
         return (route, $"已通过{routeText}连接，{authHint}。", false);
+    }
+
+    private static string ExperienceMarker(string serverId) => Path.Combine(Path.GetDirectoryName(ConnectionPath)!,
+        "experience-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(serverId))));
+
+    private bool IsCurrent(HttpTrackFerryApiClient client) =>
+        ReferenceEquals(client, ApiClient) && Volatile.Read(ref _handlingTokenRevoked) == 0;
+
+    private async Task<ClientMeInfo> ReadIdentityAsync(HttpTrackFerryApiClient client)
+    {
+        var identity = await client.GetClientMeAsync();
+        if (identity.ExperienceMode == "unconfirmed" && IsCurrent(client)) identity = await client.GetClientMeAsync();
+        if (identity.ExperienceMode is "home_control" or "local_player" && IsCurrent(client))
+        {
+            client.ExpectedServerId = identity.ServerId;
+            try { File.WriteAllText(ExperienceMarker(identity.ServerId), "1"); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+        return identity;
+    }
+
+    private void SuspendHome(HttpTrackFerryApiClient client)
+    {
+        client.HomeControlAllowed = false;
+        CoreRepository.HomeControlAllowed = false;
+        PlaybackStore.SetHomeControlAllowed(false);
+        client.StopLiveStream();
+    }
+
+    private async Task ApplyIdentityAsync(HttpTrackFerryApiClient client, ClientMeInfo identity, ClientMeInfo previous)
+    {
+        if (!IsCurrent(client)) return;
+        if (MainWindow is { } window && !window.DispatcherQueue.HasThreadAccess)
+        {
+            var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (window.DispatcherQueue.TryEnqueue(async () =>
+                {
+                    try { await ApplyIdentityAsync(client, identity, previous); completed.TrySetResult(); }
+                    catch (Exception error) { completed.TrySetException(error); }
+                })) await completed.Task;
+            return;
+        }
+        var resume = !client.HomeControlAllowed;
+        CurrentMe = identity;
+        Recent.Bind(identity);
+        if (!identity.CanUseHomeControl)
+        {
+            SuspendHome(client);
+            PlaybackStore.ForceLocalExperience();
+        }
+        else
+        {
+            PlaybackStore.SetHomeControlAllowed(true);
+            CoreRepository.HomeControlAllowed = client.HomeControlAllowed = true;
+            if (resume) _ = client.StartLiveStreamAsync();
+        }
+        if (previous.IsLocalPlayer != identity.IsLocalPlayer && previous.User.Id > 0)
+            NativeUpdates.Attach(null);
+        NativeUpdates.Attach(identity.User.Id > 0 ? client : null);
+        MainWindow?.ApplyExperience(previous, identity);
+        RepositoryModeChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnExperienceChanged(object? sender, EventArgs args)
+    {
+        if (sender is not HttpTrackFerryApiClient client || !IsCurrent(client)) return;
+        SuspendHome(client);
+        MainWindow?.DispatcherQueue.TryEnqueue(async () => { if (IsCurrent(client)) await RefreshIdentityAsync(); });
+    }
+
+    public async Task RefreshIdentityAsync()
+    {
+        if (LiveApiClient is not { } client || !IsCurrent(client) || Interlocked.Exchange(ref _rechecking, 1) != 0) return;
+        await _modeChange.WaitAsync();
+        try
+        {
+            if (!IsCurrent(client)) return;
+            var next = await ReadIdentityAsync(client);
+            if (!IsCurrent(client)) return;
+            if (next.User.Id > 0 && CurrentMe.User.Id > 0 && next.User.Id != CurrentMe.User.Id)
+            {
+                HandleTokenRevoked("账号已变化，请重新登录");
+                return;
+            }
+            if (next.ExperienceMode != CurrentMe.ExperienceMode || next.CanChangeMode != CurrentMe.CanChangeMode ||
+                client.HomeControlAllowed != next.CanUseHomeControl)
+                await ApplyIdentityAsync(client, next, CurrentMe);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _rechecking, 0);
+            _modeChange.Release();
+        }
+    }
+
+    public async Task<ApiActionResult> SetExperienceAsync(string mode, CancellationToken ct = default)
+    {
+        if (LiveApiClient is null || IsSandboxMode)
+            return new ApiActionResult(false, "当前没有可切换的已登录服务端");
+        if (mode is not ("home_control" or "local_player"))
+            return new ApiActionResult(false, "使用模式无效");
+        if (!CurrentMe.CanChangeMode)
+            return new ApiActionResult(false, "当前账号不能切换使用模式");
+
+        if (!await _modeChange.WaitAsync(0, ct)) return new(false, "正在核验播放权限，请稍后重试");
+        try
+        {
+            var client = LiveApiClient;
+            if (!IsCurrent(client)) return new(false, "账号已变化，请重新连接");
+            var previous = CurrentMe;
+            SuspendHome(client);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(12));
+            var saved = await client.SetExperienceAsync(mode, timeout.Token);
+            if (!IsCurrent(client)) return new(false, "账号已变化，请重新连接");
+            var refreshed = await ReadIdentityAsync(client);
+            if (!IsCurrent(client)) return new(false, "账号已变化，请重新连接");
+            await ApplyIdentityAsync(client, refreshed, previous);
+            if (refreshed.ExperienceMode == "unconfirmed") return new(false, "暂时无法确认，点此重试");
+            if (refreshed.ExperienceMode != mode) return new(false, saved.Ok ? "播放权限已变化" : saved.Message);
+            return new(true, refreshed.IsLocalPlayer ? "已切换到纯听模式" : "已切换到全功能模式");
+        }
+        finally { _modeChange.Release(); }
     }
 
     /// <summary>
@@ -564,7 +784,11 @@ public sealed class AppServices : IDisposable
     internal void HandleTokenRevoked(string reason)
     {
         if (Interlocked.Exchange(ref _handlingTokenRevoked, 1) != 0) return;
+        Interlocked.Increment(ref _connectionEpoch);
+        if (LiveApiClient is { } client) SuspendHome(client);
+        _ = PlaybackStore.ResetAccountAsync();
         CurrentMe = ClientMeInfo.Unconfirmed;
+        MainWindow?.DispatcherQueue.TryEnqueue(() => Recent.Bind(CurrentMe));
 
         StopReconnectLoop();
         LiveApiClient?.StopLiveStream();
@@ -622,6 +846,11 @@ public sealed class AppServices : IDisposable
             _closeAction = dto.CloseAction is "tray" or "exit" ? dto.CloseAction : "ask";
             _trayHintShown = dto.TrayHintShown;
             _globalHotkeysEnabled = dto.GlobalHotkeysEnabled;
+            if (dto.Shortcuts != null)
+                _shortcuts = dto.Shortcuts.Where(pair => pair.Value.Valid(pair.Key.StartsWith("global-")))
+                    .ToDictionary(pair => pair.Key, pair => pair.Value);
+            _libraryKinds = dto.LibraryKinds;
+            _libraryServer = dto.LibraryServer;
             _waterStageEnabled = dto.WaterStageEnabled;
             Eq = dto.Eq is { } saved
                 ? (saved with { Bypassed = false }).Sanitized()
@@ -632,8 +861,10 @@ public sealed class AppServices : IDisposable
             LyricsSingleLine = dto.LyricsSingleLine;
             LyricsShowTranslation = dto.LyricsShowTranslation;
             LyricsEnableOutline = dto.LyricsEnableOutline;
-            _stageCoverStyle = dto.StageCoverStyle is "vinyl" or "pulse" or "ripple" or "orbit" ? dto.StageCoverStyle : "cover";
-            _stageWaveStyle = dto.StageWaveStyle is "bars" or "blocks" or "mirror" or "dots" or "off" ? dto.StageWaveStyle : "flow";
+            _stageCoverStyle = StageStyles.Resolve(StageStyles.Covers, dto.StageCoverStyle);
+            _stageWaveStyle = StageStyles.Resolve(StageStyles.Waves, dto.StageWaveStyle);
+            _lyricsStyle = StageStyles.Resolve(StageStyles.Lyrics, dto.LyricsStyle);
+            _stageScene = StageStyles.Resolve(StageStyles.Scenes, dto.StageScene);
         }
         catch { }
     }
@@ -650,6 +881,9 @@ public sealed class AppServices : IDisposable
                 CloseAction = _closeAction,
                 TrayHintShown = _trayHintShown,
                 GlobalHotkeysEnabled = _globalHotkeysEnabled,
+                Shortcuts = _shortcuts,
+                LibraryKinds = _libraryKinds,
+                LibraryServer = _libraryServer,
                 WaterStageEnabled = _waterStageEnabled,
                 Eq = Eq with { Bypassed = false },
                 LyricsColorPresetId = LyricsColorPresetId,
@@ -658,7 +892,9 @@ public sealed class AppServices : IDisposable
                 LyricsShowTranslation = LyricsShowTranslation,
                 LyricsEnableOutline = LyricsEnableOutline,
                 StageCoverStyle = _stageCoverStyle,
-                StageWaveStyle = _stageWaveStyle
+                StageWaveStyle = _stageWaveStyle,
+                LyricsStyle = _lyricsStyle,
+                StageScene = _stageScene
             }));
         }
         catch { }
@@ -729,7 +965,7 @@ public sealed class AppServices : IDisposable
         DesktopLyricsWindow.SetLocked(nextLock);
         SyncTrayLyricsState();
         MainWindow?.ShowToast(nextLock
-            ? "桌面歌词已锁定穿透（鼠标移到歌词顶部居中或按 Ctrl+Alt+Shift+L 可一键解锁）"
+            ? "桌面歌词已锁定，鼠标移到歌词顶部中央可解锁"
             : "桌面歌词已解锁");
     }
 

@@ -317,6 +317,11 @@ public sealed record DownloadTaskItem(
 )
 {
     public double Progress => TotalBytes <= 0 ? 0 : Math.Clamp((double)DownloadedBytes / TotalBytes, 0, 1);
+    public string StatusLabel => Status switch
+    {
+        "Completed" => "已下载", "Downloading" => "下载中", "Queued" => "等待下载",
+        "Paused" => "已暂停", _ when Status.StartsWith("Failed") => "下载失败", _ => "等待更新"
+    };
 }
 
 /// <summary>
