@@ -30,6 +30,7 @@ public sealed partial class MiniPlayerWindow : Window
 
         MiniProgressBar.ScrubStarted += (_, sec) => _services.PlaybackStore.BeginScrub(sec);
         MiniProgressBar.ScrubChanged += (_, sec) => _services.PlaybackStore.UpdateScrub(sec);
+        MiniProgressBar.ScrubCanceled += (_, _) => _services.PlaybackStore.CancelScrub();
         MiniProgressBar.SeekCommitted += async (_, sec) =>
             await _services.PlaybackStore.CommitSeekAsync(TimeSpan.FromSeconds(sec));
 
@@ -197,6 +198,7 @@ public sealed partial class MiniPlayerWindow : Window
         }
 
         MiniProgressBar.ThemePreset = _services.ThemeManager.CurrentPreset;
+        MiniProgressBar.SongKey = store.CurrentTrack?.Id;
         MiniProgressBar.IsWaiting = store.IsSwitchingTrack;
         MiniProgressBar.UpdateProgress(
             store.DisplayedPositionSeconds,

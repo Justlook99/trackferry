@@ -31,7 +31,6 @@ public sealed partial class LibraryPage : Page
     public LibraryPage()
     {
         InitializeComponent();
-        LibrarySleeve.Source = BrandAssets.PlaylistCover(null);
         LibraryFish.Source = BrandAssets.FishMark();
         TrackTable.CommentsRequested += OnCommentsRequested;
         FeaturedAlbumWall.AlbumClicked += (_, album) => Frame.Navigate(typeof(AlbumDetailPage), album);

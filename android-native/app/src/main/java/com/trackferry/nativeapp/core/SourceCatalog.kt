@@ -100,7 +100,7 @@ object SourceCatalog {
         if (k.isEmpty()) return ""
         builtInLabels[k]?.let { return it }
         snapshot.entries[k]?.label?.takeIf { it.isNotBlank() }?.let { return it }
-        return if (isServer(k)) "我的服务器" else source?.trim().orEmpty()
+        return if (isServer(k)) "我的服务器" else originLabels[k] ?: source?.trim().orEmpty()
     }
 
     /** 优先展示上游来源分类名称（如 QQ 音乐、汽水音乐），否则回退为音源或服务器名称。 */

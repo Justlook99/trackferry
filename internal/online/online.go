@@ -393,6 +393,7 @@ type hit struct {
 	c     Candidate
 	named bool // the request names the artist
 	near  bool // only if a character was misheard
+	latin bool // the artist named is only the Latin part of a mixed credit ("Air" for "艾热AIR")
 }
 
 // Find looks a song up on every enabled platform. request is the whole utterance.
@@ -480,6 +481,11 @@ func (s *Service) Find(ctx context.Context, readings []Reading, request string) 
 		}
 	}
 
+	onlyFullNames(hits, func(i int) {
+		outs[i].State, outs[i].Detail = StateMiss, "只对上歌手的英文简称，另一家有全名对得上的"
+		tell(outs[i])
+	})
+
 	// Nobody named the singer: the platforms' first choices should agree whose song it is.
 	// When they do not, the more preferred platform's choice is tried first.
 	split := false
@@ -558,19 +564,12 @@ func (s *Service) Find(ctx context.Context, readings []Reading, request string) 
 }
 
 func shareArtist(a, b string) bool {
-	for _, x := range names.Artists(a) {
-		for _, y := range names.Artists(b) {
-			if x == y {
-				return true
-			}
-		}
-	}
-	return false
+	return names.SameArtist(a, b)
 }
 
 // choose keeps the candidates that are the requested song, in the platform's order.
 func choose(cands []Candidate, readings []Reading, request string) []hit {
-	var named, plain, nearNamed, nearPlain []hit
+	var named, latinNamed, plain, nearNamed, nearPlain []hit
 	canon, nearCanon := "", ""
 	for _, c := range cands {
 		if names.VersionPenalty(c.Title, request) > 0 || strings.Contains(c.Title, "免费试听") {
@@ -578,7 +577,7 @@ func choose(cands []Candidate, readings []Reading, request string) []hit {
 		}
 		t, _ := names.SplitTitle(c.Title)
 		titles := []string{names.Norm(c.Title), names.Norm(t)}
-		ok, withArtist, near, nearArtist := false, false, false, false
+		ok, withArtist, withLatin, near, nearArtist := false, false, false, false, false
 		for _, r := range readings {
 			want := names.Norm(r.Title)
 			for _, title := range titles {
@@ -586,10 +585,15 @@ func choose(cands []Candidate, readings []Reading, request string) []hit {
 					continue
 				}
 				if r.Artist != "" {
-					if names.ArtistMatch(c.Artist, r.Artist) {
+					tier := names.ArtistMatchTier(c.Artist, r.Artist)
+					switch {
+					case tier >= names.MatchHanAlias:
 						withArtist = withArtist || title == want
 						nearArtist = nearArtist || names.NearTitle(title, want, true)
-					} else if title == want {
+					case tier == names.MatchLatinAlias:
+						withLatin = withLatin || title == want
+						nearArtist = nearArtist || names.NearTitle(title, want, true)
+					case title == want:
 						nearArtist = nearArtist || names.CreditNear(c.Artist, r.Artist)
 					}
 					continue
@@ -602,11 +606,24 @@ func choose(cands []Candidate, readings []Reading, request string) []hit {
 						nearArtist = nearArtist || names.NearTitle(title, rest, true)
 					}
 				}
+				for _, a := range names.ArtistAliases(c.Artist) {
+					switch a.Kind {
+					case names.AliasHan:
+						withArtist = withArtist || a.Name+title == want || title+a.Name == want
+						if rest, cut := strings.CutPrefix(want, a.Name); cut {
+							nearArtist = nearArtist || names.NearTitle(title, rest, true)
+						}
+					case names.AliasLatin:
+						withLatin = withLatin || a.Name+title == want || title+a.Name == want
+					}
+				}
 			}
 		}
 		switch {
 		case withArtist:
 			named = append(named, hit{c: c, named: true})
+		case withLatin:
+			latinNamed = append(latinNamed, hit{c: c, named: true, latin: true})
 		case ok && (canon == "" || shareArtist(canon, c.Artist)):
 			canon = c.Artist
 			plain = append(plain, hit{c: c})
@@ -618,12 +635,26 @@ func choose(cands []Candidate, readings []Reading, request string) []hit {
 		}
 	}
 	// What was misheard only counts when nothing is as it was said.
-	for _, hs := range [][]hit{named, plain, nearNamed, nearPlain} {
+	for _, hs := range [][]hit{named, latinNamed, plain, nearNamed, nearPlain} {
 		if len(hs) > 0 {
 			return hs
 		}
 	}
 	return nil
+}
+
+// onlyFullNames drops the platforms that matched the singer by a Latin alias alone once another
+// has the singer by full name: whichever answers first plays, and it must not be the wrong one.
+func onlyFullNames(hits [][]hit, dropped func(i int)) {
+	if !slices.ContainsFunc(hits, func(hs []hit) bool { return len(hs) > 0 && hs[0].named && !hs[0].near && !hs[0].latin }) {
+		return
+	}
+	for i, hs := range hits {
+		if len(hs) > 0 && hs[0].latin {
+			hits[i] = nil
+			dropped(i)
+		}
+	}
 }
 
 // explain notes why shown candidates are not the song asked for.

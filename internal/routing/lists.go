@@ -81,6 +81,11 @@ func (r *Router) list(ctx context.Context, rt *Route, in intent.Intent) {
 			return
 		}
 		name = "网易云歌单“" + p.Name + "”"
+		rules := r.Lists.PlaylistListening(ctx, p.ID)
+		rt.Ordered = rules.Ordered
+		if rules.Remember {
+			rt.PlaylistID = r.Lists.PlaylistKey(ctx, p.ID)
+		}
 		if _, es, err = r.Lists.Playlist(ctx, p.ID); err != nil {
 			fail(err)
 			return
@@ -198,6 +203,12 @@ func (r *Router) list(ctx context.Context, rt *Route, in intent.Intent) {
 		}
 		return
 	}
+	if rt.Ordered && first > 0 { // 按顺序放一次：后面的放不了就停，不从头重来
+		rt.outside, rt.order = nil, nil
+		l.State, l.Detail = online.StateError, "文件暂时读不到"
+		rt.Reason = name + "里接下来的歌暂时放不了"
+		return
+	}
 	for i, id := range ids[:min(5, len(ids))] {
 		m, ok := r.Track(id)
 		if !ok {
@@ -284,7 +295,7 @@ func (r *Router) chartFromTop(ctx context.Context, rt *Route, name string, ids, 
 }
 
 // album plays an album of the library; without a title the one that song is from.
-func (r *Router) album(rt *Route, in intent.Intent, song int64) {
+func (r *Router) album(ctx context.Context, rt *Route, in intent.Intent, song int64) {
 	start := time.Now()
 	l := Layer{Name: "library", State: online.StateMiss, Candidates: []Candidate{}}
 	defer func() { l.MS = time.Since(start).Milliseconds(); rt.Layers = append(rt.Layers, l) }()
@@ -309,23 +320,55 @@ func (r *Router) album(rt *Route, in intent.Intent, song int64) {
 		a = as[0]
 	}
 	a, ts := r.Library.AlbumTracks(a.ID)
-	var ids []int64
+	var resume *lists.Resume
+	if r.Lists != nil && a.ID != "" {
+		key := lists.AlbumKey(a.ID)
+		rules := r.Lists.PlaylistListening(ctx, key)
+		if rules.ByTitle {
+			library.ByTitle(ts)
+		}
+		rt.Ordered = rules.Ordered
+		if rules.Remember {
+			rt.PlaylistID = key
+			es := make([]lists.Entry, len(ts))
+			for i := range ts {
+				t := ts[i]
+				es[i] = lists.Entry{Title: t.Title, Artist: t.Artist, Album: t.Album, DurationMS: t.DurationMS, State: lists.StateLibrary, Track: &t}
+			}
+			resume = r.Lists.ResumePlaylist(ctx, key, es)
+		}
+	}
+	ids := make([]int64, 0, len(ts))
+	for _, t := range ts {
+		ids = append(ids, t.ID)
+	}
+	from := 0
+	if resume != nil && resume.TrackID > 0 {
+		if idx := slices.Index(ids, resume.TrackID); idx >= 0 {
+			from = idx
+		}
+	}
 	first := -1
 	var m library.Match
-	for _, t := range ts {
-		if first < 0 {
-			var ok bool
-			if m, ok = r.Track(t.ID); ok {
-				first = len(ids)
-			}
+	tries := len(ids)
+	if rt.Ordered { // 按顺序放一次：到尾就停，不绕回第一首
+		tries -= from
+	}
+	for step := range tries {
+		i := (from + step) % len(ids)
+		if got, ok := r.Track(ids[i]); ok {
+			first, m = i, got
+			break
 		}
-		ids = append(ids, t.ID)
 	}
 	if first < 0 {
 		l.State, l.Detail, rt.Reason = online.StateError, "文件暂时读不到", "专辑“"+a.Name+"”里的歌暂时读不到"
 		return
 	}
 	rt.take(m)
+	if resume != nil && resume.TrackID > 0 && rt.TrackID == resume.TrackID {
+		rt.PositionMS = resume.Position
+	}
 	rt.List, rt.order = "专辑“"+a.Name+"”", ids
 	rt.queue = append(append([]int64{}, ids[first:]...), ids[:first]...)
 	l.State, l.Detail = online.StateHit, fmt.Sprintf("%s，%d 首连着放", rt.List, len(ids))

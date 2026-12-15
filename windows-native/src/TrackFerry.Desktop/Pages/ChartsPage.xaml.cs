@@ -25,6 +25,7 @@ public sealed partial class ChartsPage : Page
         public required string State { get; init; } // "library" | "online" | "missing"
         public required string PlatformKey { get; init; }
         public required string PlatformName { get; init; }
+        public string Origin { get; init; } = "";
     }
 
     private readonly AppServices _services = AppServices.Instance;
@@ -113,13 +114,24 @@ public sealed partial class ChartsPage : Page
             : (_services.IsSandboxMode ? await _services.SandboxRepository.GetLibraryTracksAsync() : Array.Empty<TrackItem>());
 
         _currentEntries = sourceTracks
-            .Select((tr, rankIdx) => new ChartEntryVm
+            .Select((tr, rankIdx) =>
             {
-                Rank = rankIdx + 1,
-                Track = tr,
-                State = tr.SourceTag == "缺失" ? "missing" : (IsOnlineTrack(tr) ? "online" : "library"),
-                PlatformKey = plat.IconKey,
-                PlatformName = plat.Name
+                var effSrc = tr.EffectiveSourceKey;
+                var rowKey = string.IsNullOrWhiteSpace(effSrc) || effSrc == "library" ? plat.IconKey : effSrc;
+                var rowOrigin = tr.Origin;
+                var rowName = !string.IsNullOrWhiteSpace(effSrc) && effSrc != "library"
+                    ? SourceNames.DisplayName(effSrc, rowOrigin)
+                    : plat.Name;
+                if (string.IsNullOrWhiteSpace(rowName)) rowName = plat.Name;
+                return new ChartEntryVm
+                {
+                    Rank = rankIdx + 1,
+                    Track = tr,
+                    State = tr.SourceTag == "缺失" ? "missing" : (IsOnlineTrack(tr) ? "online" : "library"),
+                    PlatformKey = rowKey,
+                    PlatformName = rowName,
+                    Origin = rowOrigin
+                };
             })
             .ToList();
 
@@ -365,14 +377,8 @@ public sealed partial class ChartsPage : Page
             else
             {
                 var srcRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-                srcRow.Children.Add(new Border
-                {
-                    Width = 15,
-                    Height = 15,
-                    CornerRadius = new CornerRadius(4),
-                    Child = new Image { Source = BrandAssets.SourceIcon(entry.PlatformKey), Stretch = Stretch.UniformToFill }
-                });
-                srcRow.Children.Add(new TextBlock { Text = entry.PlatformName, FontSize = 11.5, Foreground = new SolidColorBrush(p.Ink3) });
+                srcRow.Children.Add(new Controls.SourceBadgeControl(entry.PlatformKey, entry.Origin, size: 15));
+                srcRow.Children.Add(new TextBlock { Text = entry.PlatformName, MaxWidth = 104, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 11.5, Foreground = new SolidColorBrush(p.Ink3), VerticalAlignment = VerticalAlignment.Center });
                 stateEl = srcRow;
             }
             Grid.SetColumn(stateEl, 3);

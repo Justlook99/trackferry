@@ -66,7 +66,7 @@ public sealed class TrayMenuWindow : Window
         var root = new Grid
         {
             RequestedTheme = p.IsDark ? ElementTheme.Dark : ElementTheme.Light,
-            Background = new SolidColorBrush(p.SheetSolid with { A = SystemBackdrop is null ? (byte)255 : (byte)(255 * WindowMaterial.SheetTint(material, p.IsDark)) }),
+            Background = new SolidColorBrush(p.SheetSolid with { A = SystemBackdrop is null ? (byte)255 : WindowMaterial.TrayAlpha(material, p.IsDark) }),
             Padding = new Thickness(6, PadY, 6, PadY)
         };
         root.KeyDown += (_, e) =>

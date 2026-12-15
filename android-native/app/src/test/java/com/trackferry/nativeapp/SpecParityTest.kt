@@ -178,6 +178,44 @@ class SpecParityTest {
         assertTrue(bounds("home.outputChip").bottom <= rule.onRoot().fetchSemanticsNode().boundsInRoot.bottom - clearance)
     }
 
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun shortWindow800x360KeepsControls() = controlsFit()
+
+    @Test
+    @Config(qualifiers = "w844dp-h390dp-land-xhdpi")
+    fun shortWindow844x390KeepsControls() = controlsFit()
+
+    @Test
+    @Config(qualifiers = "w800dp-h480dp-land-xhdpi")
+    fun shortWindow800x480KeepsControls() = controlsFit()
+
+    @Test
+    @Config(qualifiers = "w820dp-h520dp-land-xhdpi")
+    fun shortWindow820x520KeepsControls() = controlsFit()
+
+    @Test
+    @Config(qualifiers = "w900dp-h600dp-land-xhdpi")
+    fun shortWindow900x600KeepsControls() = controlsFit()
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun shortWindow1280x800KeepsControls() = controlsFit()
+
+    /** 横屏和矮窗口：播放、输出切换完整可见，歌词至少放得下几行。 */
+    private fun controlsFit() {
+        val track = SandboxRepository().library.value.tracks.first().copy(title = "一首名字特别特别长的虚构歌曲".repeat(4))
+        val lines = List(20) { LyricLine(it * 4_000L, it * 4_000L + 4_000L, "第 $it 句虚构的歌词，写得稍微长一点") }
+        rule.setContent { HomeFixture(false, PlaybackSnapshot(queue = listOf(track), currentIndex = 0), lines) }
+        fun height(tag: String) = with(rule.density) {
+            rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.height.toDp().value
+        }
+        val chip = DesignTokens.Layout.chipHeightDp.value
+        assertTrue("输出切换只剩 ${height("home.outputChip")}dp", height("home.outputChip") >= chip - 1)
+        assertTrue("播放按钮只剩 ${height("home.play")}dp", height("home.play") >= chip)
+        assertTrue("歌词只剩 ${height("home.lyricStage")}dp", height("home.lyricStage") >= chip * 2)
+    }
+
     private fun renderHome(listen: Boolean) {
         check("home", listening = listen) { HomeFixture(listen, PlaybackSnapshot(), emptyList()) }
     }

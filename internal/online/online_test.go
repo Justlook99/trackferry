@@ -167,3 +167,49 @@ func TestPageOf(t *testing.T) {
 		t.Fatalf("bounded: %d %d", n, size)
 	}
 }
+
+func TestChooseArtistAliases(t *testing.T) {
+	// 中文简称匹配线上中英混排原唱
+	cands := []Candidate{
+		{ID: "1", Title: "句号", Artist: "别人"},
+		{ID: "2", Title: "句号", Artist: "G.E.M.邓紫棋"},
+	}
+	if hs := choose(cands, []Reading{{Title: "句号", Artist: "邓紫棋"}}, "放邓紫棋的句号"); len(hs) != 1 || hs[0].c.ID != "2" {
+		t.Fatalf("中文简称应命中 G.E.M.邓紫棋: %+v", hs)
+	}
+	// 无“的”字连读切分
+	if hs := choose(cands, []Reading{{Title: "邓紫棋句号"}}, "放邓紫棋句号"); len(hs) != 1 || hs[0].c.ID != "2" {
+		t.Fatalf("无空格连读应命中 G.E.M.邓紫棋: %+v", hs)
+	}
+	// 精确匹配永远优先于拉丁简称（Air vs 艾热AIR）
+	rivals := []Candidate{
+		{ID: "a", Title: "Moon", Artist: "艾热AIR"},
+		{ID: "b", Title: "Moon", Artist: "Air"},
+	}
+	if hs := choose(rivals, []Reading{{Title: "Moon", Artist: "Air"}}, "放Air的Moon"); len(hs) != 1 || hs[0].c.ID != "b" {
+		t.Fatalf("精确 Air 必须优先于 艾热AIR: %+v", hs)
+	}
+	// 无精确命中时，拉丁简称配合歌名交叉验证兜底命中
+	ericOnly := []Candidate{
+		{ID: "e", Title: "无人知晓的我", Artist: "Eric周兴哲"},
+	}
+	if hs := choose(ericOnly, []Reading{{Title: "无人知晓的我", Artist: "Eric"}}, "放Eric的无人知晓的我"); len(hs) != 1 || hs[0].c.ID != "e" {
+		t.Fatalf("拉丁简称+歌名应命中 Eric周兴哲: %+v", hs)
+	}
+}
+
+// 一家只对上英文简称、另一家有全名时，先答的那家也不能抢先放。
+func TestLatinAliasYieldsToFullNameElsewhere(t *testing.T) {
+	rd := []Reading{{Title: "Moon", Artist: "Air"}}
+	alias := choose([]Candidate{{ID: "a", Title: "Moon", Artist: "艾热AIR"}}, rd, "")
+	full := choose([]Candidate{{ID: "b", Title: "Moon", Artist: "Air"}}, rd, "")
+	hits, dropped := [][]hit{alias, full}, -1
+	onlyFullNames(hits, func(i int) { dropped = i })
+	if dropped != 0 || hits[0] != nil || len(hits[1]) != 1 {
+		t.Fatalf("%d %+v", dropped, hits)
+	}
+	hits = [][]hit{alias, nil}
+	if onlyFullNames(hits, func(int) { t.Fatal("没有全名时应保留简称") }); len(hits[0]) != 1 {
+		t.Fatal(hits)
+	}
+}

@@ -5,7 +5,7 @@
     xmlns:models="using:TrackFerry.CoreBridge.Models"
     Background="Transparent">
 
-    <Grid Padding="32,10,32,108" RowSpacing="18">
+    <Grid Padding="32,10,32,0" RowSpacing="18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -57,6 +57,9 @@
 
         <!-- 下载任务列表 -->
         <ListView x:Name="DownloadsListView" Grid.Row="2" SelectionMode="None">
+            <ListView.Footer>
+                <Border Height="116" />
+            </ListView.Footer>
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="models:DownloadTaskItem">
                     <Border

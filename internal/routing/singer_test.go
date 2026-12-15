@@ -124,3 +124,59 @@ func TestOneMisheardSongOfTheNamedSingerNeedsNoPlatform(t *testing.T) {
 		t.Fatalf("%+v", rt)
 	}
 }
+
+func TestSingerAliasesOnlineAndVersion(t *testing.T) {
+	r, _ := shelfRouter(t, []string{
+		"G.E.M.邓紫棋 - 句号",
+		"别人 - 句号",
+	},
+		offered("1", "冬天又来临", "罗言RollFlash", false),
+		offered("2", "迷宫", "罗言RollFlash", false),
+		offered("3", "无人知晓的我", "Eric周兴哲", false),
+		offered("4", "小黄昏", "Eric周传雄", false),
+		offered("5", "25℃", "万妮达Vinida Weng", false),
+	)
+
+	// 曲库没有罗言，线上标的是 罗言RollFlash：纯点歌手通过中文简称命中。
+	rt := r.Decide(context.Background(), intent.Parse("播放罗言的歌"), "播放罗言的歌")
+	if rt.Decision != Online || rt.Artist != "罗言RollFlash" {
+		t.Fatalf("线上中文简称点歌手失败: %+v", rt)
+	}
+
+	// 线上同时搜到 Eric周兴哲 和 Eric周传雄：纯点 Eric 必须拒绝混播。
+	rt = r.Decide(context.Background(), intent.Parse("播放Eric的歌"), "播放Eric的歌")
+	if rt.Decision != Native {
+		t.Fatalf("多主歌手撞名 Eric 不应混播: %+v", rt)
+	}
+
+	// 唯一拉丁简称（Vinida Weng）：纯点可兜底命中。
+	rt = r.Decide(context.Background(), intent.Parse("播放Vinida Weng的歌"), "播放Vinida Weng的歌")
+	if rt.Decision != Online || rt.Artist != "万妮达Vinida Weng" {
+		t.Fatalf("唯一拉丁简称应兜底命中万妮达: %+v", rt)
+	}
+
+	// 换版本支持中文简称及差一字容错。
+	ctx := After(context.Background(), Previous{Title: "句号", Artist: "别人", Tried: []string{"别人"}})
+	rt = r.Decide(ctx, intent.Parse("放邓紫棋的"), "放邓紫棋的")
+	if rt.Decision != Local || rt.Artist != "G.E.M.邓紫棋" {
+		t.Fatalf("换版本中文简称失败: %+v", rt)
+	}
+	rt = r.Decide(ctx, intent.Parse("放邓子棋的"), "放邓子棋的")
+	if rt.Decision != Local || rt.Artist != "G.E.M.邓紫棋" {
+		t.Fatalf("换版本中文简称差一字容错失败: %+v", rt)
+	}
+}
+
+func TestLatinAliasOfTwoSingersIsNotOne(t *testing.T) {
+	for name, cands := range map[string][]online.Candidate{
+		"同名歌": {{Title: "同名", Artist: "Eric甲某"}, {Title: "同名", Artist: "Eric乙某"}},
+		"同嘉宾": {{Title: "甲", Artist: "Eric甲某/嘉宾"}, {Title: "乙", Artist: "Eric乙某/嘉宾"}},
+	} {
+		if got := songsOf(cands, "Eric"); len(got) != 0 {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	if got := songsOf([]online.Candidate{{Title: "甲", Artist: "Eric甲某/嘉宾"}, {Title: "乙", Artist: "Eric甲某"}}, "Eric"); len(got) != 2 {
+		t.Errorf("同一位: %+v", got)
+	}
+}

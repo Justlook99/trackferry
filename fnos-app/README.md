@@ -34,8 +34,8 @@ TrackFerry 是单个静态二进制（`CGO_ENABLED=0`，SQLite 用纯 Go 的 mod
 ```
 fnos-app/
 ├── manifest                应用元数据：名字、版本、平台、端口、更新说明
-├── ICON.PNG                64×64，应用中心列表图标
-├── ICON_256.PNG            256×256，详情页图标
+├── ICON.PNG                64×64，应用中心列表图标（「跃水」APNG）
+├── ICON_256.PNG            256×256，应用中心详情与桌面图标（「跃水」APNG）
 ├── config/
 │   ├── privilege           run-as: package，以专用用户 trackferry 运行
 │   └── resource            声明「应用文件」共享目录（放 初始化码.txt）
@@ -51,8 +51,10 @@ fnos-app/
 ```
 
 桌面入口通过 `app/ui/config` 的 `images/icon_{0}.png` 加载 `icon_64.png` 和
-`icon_256.png`。两张图都是循环播放的 APNG，默认帧保留原来的金鱼标志。
-更新图标时请保留动画帧。包根目录的 `ICON.PNG` 和 `ICON_256.PNG` 仍使用静态 PNG，供应用中心显示。
+`icon_256.png`，包根目录的 `ICON.PNG` 和 `ICON_256.PNG`
+同样使用循环播放的「跃水」APNG，默认帧保留原来的金鱼标志。
+更新图标时请同步替换并保留动画帧，避免飞牛应用中心与桌面回退为静态图。
+`app/ui/favicon.png` 只在网页标签上用，保持几 KB 的静态图。
 
 ---
 

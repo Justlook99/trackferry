@@ -51,7 +51,16 @@ internal data class OnlineShelf(val kind: String, val id: String, val source: St
 /** 一页在线专辑或歌手，more 是后面还有。 */
 internal data class OnlinePage(val items: List<OnlineShelf>, val total: Int, val more: Boolean, val page: Int)
 /** What a song really plays as: "FLAC 16bit 44.1kHz", "MP3 128k". */
-internal data class TvTech(val label: String, val tier: String, val known: Boolean) {
+internal data class TvTech(
+    val label: String,
+    val tier: String,
+    val known: Boolean,
+    val origin: String = "",
+    val originName: String = "",
+    val brand: String = "",
+    val upstream: String = "",
+    val source: String = "",
+) {
     val shown get() = when (tier) { "hires" -> "高解析 $label"; "lossless" -> "无损 $label"; else -> label }
 }
 /** 榜单：一个平台（网易云、酷我、酷狗、QQ 音乐）和它的几张榜。plays 为 false 的（QQ）放不了自己的歌，按歌名去别处找。 */
@@ -496,7 +505,16 @@ internal class NasConnection(val link: TvLink) {
     }
 }
 
-private fun JSONObject.tech() = TvTech(optString("label"), optString("tier"), optBoolean("known"))
+private fun JSONObject.tech() = TvTech(
+    label = optString("label"),
+    tier = optString("tier"),
+    known = optBoolean("known"),
+    origin = optString("origin"),
+    originName = optString("origin_name"),
+    brand = optString("brand"),
+    upstream = optString("upstream"),
+    source = optString("source"),
+)
 internal fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else List(length(), ::getJSONObject)
 private fun JSONArray?.tracks() = objects().map {
     NasTrack(it.getLong("id"), it.getString("title"), it.optString("artist"), it.optString("album"), it.optString("album_id"), it.optLong("duration_ms"), it.optString("cover"), it.optString("online"),

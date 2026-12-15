@@ -188,13 +188,25 @@ public sealed partial class DetachedQueueWindow : Window
                 Foreground = new SolidColorBrush(isCurrent ? p.Stone : p.Ink),
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
-            info.Children.Add(new TextBlock
+            var subRow = new Grid { VerticalAlignment = VerticalAlignment.Center };
+            subRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            subRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var srcKey = t.EffectiveSourceKey;
+            if (!t.IsMissing && !string.IsNullOrWhiteSpace(srcKey) && srcKey != "library")
+            {
+                subRow.Children.Add(new Controls.SourceBadgeControl(srcKey, t.Origin, size: 13) { Margin = new Thickness(0, 0, 5, 0) });
+            }
+            var subText = new TextBlock
             {
                 Text = $"{t.ArtistName} · {TrackItem.FormatTime(t.Duration)}",
                 FontSize = 11.5,
                 Foreground = new SolidColorBrush(p.Ink3),
-                TextTrimming = TextTrimming.CharacterEllipsis
-            });
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(subText, 1);
+            subRow.Children.Add(subText);
+            info.Children.Add(subRow);
             Grid.SetColumn(info, 1);
             grid.Children.Add(info);
 

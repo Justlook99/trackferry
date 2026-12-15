@@ -1,8 +1,10 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"os"
@@ -182,15 +184,22 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_position", "播放进度无效")
 		return
 	}
+	pos := req.Position
+	if at < 0 && pos == 0 {
+		if idx, savedPos, ok := resumeStart(songs, s.resumeOf(r.Context(), key, rules, songs)); ok {
+			at, pos = idx, savedPos
+			scope.Resumed = true
+		}
+	}
 	if !s.requireHomeControl(w, r) {
 		return
 	}
-	run, err := s.Dispatcher.PlayCollection(r.Context(), d, list, itemsOf(songs), at, time.Duration(req.Position)*time.Millisecond, scope)
+	run, err := s.Dispatcher.PlayCollection(r.Context(), d, list, itemsOf(songs), at, time.Duration(pos)*time.Millisecond, scope)
 	if errors.Is(err, online.ErrGone) {
 		writeError(w, http.StatusNotFound, "gone", err.Error())
 		return
 	}
-	if err != nil && at >= 0 && songs[at].ID == 0 {
+	if err != nil && at >= 0 && !scope.Resumed && songs[at].ID == 0 {
 		writeError(w, http.StatusBadGateway, "no_audio", "这首放不了："+err.Error())
 		return
 	}
@@ -324,17 +333,18 @@ func (s *Server) collectTracks(w http.ResponseWriter, r *http.Request, source, i
 			ids = append(ids, t.ID)
 		}
 	case "picks":
-		if len(picks) > 12 {
-			writeError(w, http.StatusBadRequest, "bad_list", "随手翻到的最多 12 首")
+		// The draw of the home page, or with a name a whole page of "全部歌曲".
+		if len(picks) > maxSongs || len(name) > 300 {
+			writeError(w, http.StatusBadRequest, "bad_list", fmt.Sprintf("一次最多放 %d 首", maxSongs))
 			return
 		}
-		list = "随手翻到的"
+		list = cmp.Or(strings.TrimSpace(name), "随手翻到的")
 		for _, id := range picks {
 			if _, ok := s.Library.Track(id); ok {
 				ids = append(ids, id)
 			}
 		}
-		if len(ids) > 0 { // picks go on as anything else not picked as a whole
+		if len(ids) > 0 && strings.TrimSpace(name) == "" { // the draw goes on as anything else not picked as a whole
 			for _, id := range s.withRandom(ids[0])[1:] {
 				if !slices.Contains(ids, id) {
 					ids = append(ids, id)

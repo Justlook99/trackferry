@@ -4,8 +4,8 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Background="Transparent">
 
-    <ScrollViewer Padding="32,8,32,116" VerticalScrollBarVisibility="Auto">
-        <StackPanel HorizontalAlignment="Stretch" Spacing="24">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel HorizontalAlignment="Stretch" Spacing="24" Padding="32,8,32,116">
             <!-- 1. 真实曲库口令拼句舞台（对应 Web Say.tsx 顶部场景） -->
             <Border CornerRadius="20" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="28,24">
                 <StackPanel Spacing="18">

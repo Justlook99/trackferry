@@ -104,9 +104,31 @@ public sealed record TrackItem(
     double ReplayGainDb = 0.0,
     string MediaRevision = "",
     bool IsMissing = false,
-    string EntryRef = ""
+    string EntryRef = "",
+    string SourceKey = "",
+    string Origin = ""
 )
 {
+    /// <summary>
+    /// 用于渲染来源图标的标准音源键（优先 SourceKey；否则从在线 ID 前缀推导；纯数字曲库 ID 为 library）。
+    /// </summary>
+    public string EffectiveSourceKey
+    {
+        get
+        {
+            if (IsMissing) return "";
+            if (!string.IsNullOrWhiteSpace(SourceKey)) return SourceKey.Trim().ToLowerInvariant();
+            if (long.TryParse(Id, out var numId) && numId > 0) return "library";
+            var raw = Id.StartsWith("online:", StringComparison.OrdinalIgnoreCase) ? Id[7..] : Id;
+            var colon = raw.IndexOf(':');
+            if (colon > 0)
+            {
+                var prefix = raw[..colon].Trim().ToLowerInvariant();
+                if (prefix.Length > 0 && prefix != "name" && prefix != "missing") return prefix;
+            }
+            return IsOnlineSource ? SourceTag.Trim().ToLowerInvariant() : "library";
+        }
+    }
     /// <summary>
     /// 格式化后的发烧音频规格标签，如 "FLAC · 96kHz/24bit"。
     /// </summary>
@@ -432,7 +454,19 @@ public sealed record FixedListDetail(
 /// 服务端 GET /api/tech 读到的真实音质（与网页 Quality.tsx、安卓 SongTech 同一份）。
 /// 在线歌开播前不知道格式，要等服务端取到音频后才有。
 /// </summary>
-public sealed record SongTech(string Format, int Kbps, int SampleRate, int Bits, string Tier, string Label, bool Known)
+public sealed record SongTech(
+    string Format,
+    int Kbps,
+    int SampleRate,
+    int Bits,
+    string Tier,
+    string Label,
+    bool Known,
+    string Origin = "",
+    string OriginName = "",
+    string Brand = "",
+    string Upstream = "",
+    string Source = "")
 {
     /// <summary>窄处显示的简写：无损写成 FLAC 24/96，其余用服务端给的标签，如 MP3 320k。</summary>
     public string ShortLabel

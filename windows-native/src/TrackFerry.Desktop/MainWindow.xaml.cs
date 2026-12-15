@@ -31,11 +31,9 @@ public sealed partial class MainWindow : Window
     private readonly List<Window> _lyricDisplays = new();
     internal bool IsStageFullScreen => _vm.IsImmersiveFullScreen;
     private bool _isSyncingVolume;
-    private bool _isSyncingSeek;
     private bool _isUserSeekingBar;
-    private bool _barPointerDown;
+    private double _barScrubSeconds;
     private string? _seekTrackId;
-    private readonly DispatcherTimer _seekTimer = new() { Interval = TimeSpan.FromMilliseconds(160) };
     private DateTimeOffset? _sleepTimerEndUtc;
     private bool _isSidebarCollapsed;
     private readonly GridLength _sidebarWidth;
@@ -86,11 +84,10 @@ public sealed partial class MainWindow : Window
             }
         };
 
-        _seekTimer.Tick += async (_, _) => await CommitBarSeekAsync();
-        Closed += (_, _) => _seekTimer.Stop();
-        BarSeekSlider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnBarSeekPressed), handledEventsToo: true);
-        BarSeekSlider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnBarSeekCommitted), handledEventsToo: true);
-        BarSeekSlider.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(OnBarSeekCommitted), handledEventsToo: true);
+        BarFishProgress.ScrubStarted += OnBarFishScrubStarted;
+        BarFishProgress.ScrubChanged += OnBarFishScrub;
+        BarFishProgress.ScrubCanceled += (_, _) => ResetBarSeek();
+        BarFishProgress.SeekCommitted += OnBarFishSeekCommitted;
         _appWindow.Closing += OnAppWindowClosing;
         _appWindow.Changed += OnAppWindowChanged;
 
@@ -297,6 +294,7 @@ public sealed partial class MainWindow : Window
         {
             change();
             ApplyWindowBackdrop();
+            BarFishProgress.ThemePreset = _services.ThemeManager.CurrentPreset;
             _immersiveOverlayPage?.ApplyThemePreset(_services.ThemeManager.CurrentPreset);
             GlobalCommentsDrawer.RefreshTheme();
             GlobalEqualizerPanel.RefreshTheme();
@@ -581,9 +579,13 @@ public sealed partial class MainWindow : Window
         var track = store.CurrentTrack;
         if (track is not null)
         {
-            // 在线歌的真实音质开播后才读到，所以每帧对一下
+            // 在线歌的真实音质与曲库真实存放来源开播后才读到，所以每帧轻量化对一下（内部去重零开销）
             var quality = store.QualityFor(track);
             if (BarQualityBadge.Text != quality) BarQualityBadge.Text = quality;
+            var src = store.ResolveTrackSource(track);
+            BarSourceIcon.SetSource(src.Source, src.Origin, src.Brand, 13, src.Tooltip);
+            var tip = string.IsNullOrWhiteSpace(src.Tooltip) ? quality : $"{src.Tooltip} · {quality}";
+            if (!Equals(ToolTipService.GetToolTip(BarQualityBox), tip)) ToolTipService.SetToolTip(BarQualityBox, tip);
         }
         if (track is not null && track.Id != _lastTrackId)
         {
@@ -607,18 +609,17 @@ public sealed partial class MainWindow : Window
         BarPlayPauseIcon.SetActive(store.IsPlaying);
         PlayModeIcon.SetPlaybackMode(store.PlaybackMode);
         if (_isUserSeekingBar && (_seekTrackId != track?.Id || store.IsSwitchingTrack)) ResetBarSeek();
-        var position = _isUserSeekingBar ? BarSeekSlider.Value * store.DurationSeconds / 100 : store.DisplayedPositionSeconds;
+        var position = _isUserSeekingBar ? _barScrubSeconds : store.DisplayedPositionSeconds;
         var cur = TrackItem.FormatTime(TimeSpan.FromSeconds(position));
         var dur = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DurationSeconds));
-        BarTimeText.Text = store.IsSwitchingTrack ? "正在换歌…" : $"{cur} / {dur}";
-        if (!_isUserSeekingBar)
-        {
-            _isSyncingSeek = true;
-            BarSeekSlider.Value = store.DurationSeconds > 0.1
-                ? Math.Clamp(store.DisplayedPositionSeconds / store.DurationSeconds * 100.0, 0, 100)
-                : 0;
-            _isSyncingSeek = false;
-        }
+        BarTimeText.Text = store.IsSwitchingTrack ? "换歌中…" : $"{cur} / {dur}";
+        BarFishProgress.SongKey = track?.Id;
+        BarFishProgress.IsWaiting = store.IsSwitchingTrack;
+        BarFishProgress.UpdateProgress(
+            store.DisplayedPositionSeconds,
+            store.BufferedSeconds,
+            store.DurationSeconds,
+            store.IsPlaying);
 
         var lyricsOn = _services.DesktopLyricsWindow?.IsVisible == true;
         var p = _services.ThemeManager.CurrentPalette;
@@ -967,44 +968,34 @@ public sealed partial class MainWindow : Window
         flyout.ShowAt(BarLyricsBtn);
     }
 
-    private void OnBarSeekValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    // 按下时记住是哪首歌，之后移动不再改：拖到一半自动切歌时不会绑到新歌上
+    private void OnBarFishScrubStarted(object? sender, double seconds)
+    {
+        _seekTrackId = _services.PlaybackStore.CurrentTrack?.Id;
+        OnBarFishScrub(sender, seconds);
+    }
+
+    private void OnBarFishScrub(object? sender, double seconds)
     {
         var store = _services.PlaybackStore;
-        if (_isSyncingSeek || sender is not Slider { IsLoaded: true } || store.CurrentTrack == null ||
-            store.DurationSeconds <= 0.1 || store.IsSwitchingTrack) return;
-        _seekTrackId = store.CurrentTrack.Id;
+        if (store.CurrentTrack == null || store.DurationSeconds <= 0.1 || store.IsSwitchingTrack || _seekTrackId != store.CurrentTrack.Id) return;
         _isUserSeekingBar = true;
-        _seekTimer.Stop();
-        if (!_barPointerDown) _seekTimer.Start();
+        _barScrubSeconds = Math.Clamp(seconds, 0, store.DurationSeconds);
+        BarTimeText.Text = $"{TrackItem.FormatTime(TimeSpan.FromSeconds(_barScrubSeconds))} / {TrackItem.FormatTime(TimeSpan.FromSeconds(store.DurationSeconds))}";
     }
 
-    private void OnBarSeekPressed(object sender, PointerRoutedEventArgs args)
+    private async void OnBarFishSeekCommitted(object? sender, double seconds)
     {
-        if (!args.GetCurrentPoint(BarSeekSlider).Properties.IsLeftButtonPressed) return;
-        _barPointerDown = true;
-        _seekTimer.Stop();
-    }
-
-    private async void OnBarSeekCommitted(object sender, PointerRoutedEventArgs args)
-    {
-        _barPointerDown = false;
-        await CommitBarSeekAsync();
+        var store = _services.PlaybackStore;
+        var commit = _seekTrackId == store.CurrentTrack?.Id && !store.IsSwitchingTrack && store.DurationSeconds > 0.1;
+        ResetBarSeek();
+        if (commit) await store.CommitSeekAsync(TimeSpan.FromSeconds(Math.Clamp(seconds, 0, store.DurationSeconds)));
     }
 
     private void ResetBarSeek()
     {
-        _seekTimer.Stop();
         _seekTrackId = null;
         _isUserSeekingBar = false;
-    }
-
-    private async Task CommitBarSeekAsync()
-    {
-        var store = _services.PlaybackStore;
-        var commit = _isUserSeekingBar && _seekTrackId == store.CurrentTrack?.Id &&
-            !store.IsSwitchingTrack && store.DurationSeconds > 0.1;
-        ResetBarSeek();
-        if (commit) await store.CommitSeekAsync(TimeSpan.FromSeconds(BarSeekSlider.Value * store.DurationSeconds / 100));
     }
 
     public async Task OpenAddToPlaylistSheetAsync(TrackItem track)

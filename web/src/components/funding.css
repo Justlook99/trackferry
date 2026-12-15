@@ -67,9 +67,10 @@
 @keyframes fund-ring { 0% { transform: scale(.3); opacity: .9; } 100% { transform: scale(2.2); opacity: 0; } }
 
 .fund-dock { position: absolute; top: 0; display: grid; justify-items: center; gap: 3px; transform: translateX(-50%); color: var(--ink3); white-space: nowrap; text-align: center; }
-.fund-dock:last-of-type { transform: translateX(-88%); }
+.fund-dock:last-of-type { justify-items: end; text-align: right; transform: translateX(-100%); }
 .fund-badge { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px; color: var(--ink2); background: rgb(var(--ink-rgb) / .05); box-shadow: inset 0 0 0 1px var(--line), 0 10px 24px -10px rgb(var(--shadow-rgb) / .8); backdrop-filter: blur(6px); }
 .fund-dock::after { content: ''; position: absolute; top: 50px; left: 50%; width: 1px; height: 62px; background: linear-gradient(180deg, rgb(var(--ink-rgb) / .3), transparent); }
+.fund-dock:last-of-type::after { left: auto; right: 23px; }
 .fund-dock b { margin-top: 70px; font-size: 16px; color: var(--ink2); }
 .fund-dock small { font-size: 12px; }
 .fund-dock[data-next] .fund-badge { color: var(--fund-gold); box-shadow: inset 0 0 0 1px rgb(var(--stone-rgb) / .55), 0 0 0 6px rgb(var(--stone-rgb) / .08), 0 0 30px -4px rgb(var(--stone-rgb) / .5); animation: fund-beacon 2.8s ease-in-out infinite; }
@@ -155,7 +156,8 @@
 .fund-dot[data-live] { background: var(--ok); box-shadow: 0 0 0 0 rgb(var(--ok-rgb) / .6); animation: fund-ping 2.4s ease-out infinite; }
 @keyframes fund-ping { 70%, 100% { box-shadow: 0 0 0 8px rgb(var(--ok-rgb) / 0); } }
 
-.fund-crew { margin: 22px -34px -22px; border-top: 1px solid var(--line); }
+/* .crew 按这里的宽度换排法：容器不能是 .crew 自己，自己查不到自己 */
+.fund-crew { container: crew / inline-size; margin: 22px -34px -22px; border-top: 1px solid var(--line); }
 .fund-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 64px; padding: 0 34px; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .fund-toggle span { display: grid; gap: 2px; } .fund-toggle b { font-size: 15px; } .fund-toggle small { color: var(--ink3); font-size: 12px; }
 .fund-toggle:hover { background: rgb(var(--ink-rgb) / .03); }
@@ -177,5 +179,6 @@
   .fund-sea { left: -18px; right: -18px; }
   .fund-dock small { display: none; }
   .fund-badge { width: 40px; height: 40px; border-radius: 12px; }
+  .fund-dock:last-of-type::after { right: 20px; }
   .fund-crew { margin: 18px -18px -16px; } .fund-toggle { padding: 0 18px; }
 }

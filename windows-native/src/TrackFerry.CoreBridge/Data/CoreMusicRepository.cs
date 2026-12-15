@@ -946,19 +946,60 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return (await GetPlaylistDetailAsync(playlistId, ct).ConfigureAwait(false)).Tracks;
     }
 
-    public async Task<(IReadOnlyList<TrackItem> Tracks, int Index, TimeSpan Position)> GetPlaylistDetailAsync(string playlistId, CancellationToken ct = default)
+    public async Task<(IReadOnlyList<TrackItem> Tracks, int Index, TimeSpan Position, bool Ordered)> GetPlaylistDetailAsync(string playlistId, CancellationToken ct = default)
     {
-        if (IsSandboxMode) return (await _fallback.GetPlaylistTracksAsync(playlistId, ct).ConfigureAwait(false), -1, TimeSpan.Zero);
+        if (IsSandboxMode) return (await _fallback.GetPlaylistTracksAsync(playlistId, ct).ConfigureAwait(false), -1, TimeSpan.Zero, false);
         using var doc = await GetClientV1Async($"/api/client/v1/playlists/{Uri.EscapeDataString(playlistId)}", ct).ConfigureAwait(false);
         if (doc is null) throw new InvalidOperationException("歌单读取失败，请重新加载");
         var tracks = ParseCollection(doc.RootElement);
-        if (doc.RootElement.TryGetProperty("resume", out var resume) && resume.ValueKind == JsonValueKind.Object)
+        var (index, position) = ParseResume(doc.RootElement, tracks);
+        return (tracks, index, position, ListeningRule(doc.RootElement, "ordered"));
+    }
+
+    public async Task<(IReadOnlyList<TrackItem> Tracks, int Index, TimeSpan Position, bool Remember, bool Ordered)> GetAlbumDetailAsync(string albumId, CancellationToken ct = default)
+    {
+        if (IsSandboxMode) return (await GetAlbumTracksAsync(albumId, ct).ConfigureAwait(false), -1, TimeSpan.Zero, false, false);
+        try
         {
-            var index = GetInt(resume, "index", -1);
-            if (index >= 0 && index < tracks.Count && !tracks[index].IsMissing)
-                return (tracks, index, TimeSpan.FromMilliseconds(Math.Clamp(GetLong(resume, "position_ms"), 0, 604800000)));
+            using var doc = await GetClientV1Async($"/api/client/v1/playlists/{Uri.EscapeDataString($"libalbum:{albumId}")}", ct).ConfigureAwait(false);
+            if (doc is not null)
+            {
+                var tracks = ParseCollection(doc.RootElement);
+                var remember = ListeningRule(doc.RootElement, "remember");
+                var (index, position) = remember ? ParseResume(doc.RootElement, tracks) : (-1, TimeSpan.Zero);
+                return (tracks, index, position, remember, ListeningRule(doc.RootElement, "ordered"));
+            }
         }
-        return (tracks, -1, TimeSpan.Zero);
+        catch (OperationCanceledException) { throw; }
+        catch
+        {
+            // 服务端离线或专辑暂未同步时退回本地曲库缓存。
+        }
+        return (await GetAlbumTracksAsync(albumId, ct).ConfigureAwait(false), -1, TimeSpan.Zero, false, false);
+    }
+
+    /// <summary>列表自己的播放设置：ordered 按顺序放一次，remember 记住进度。</summary>
+    private static bool ListeningRule(JsonElement root, string rule) =>
+        root.TryGetProperty("listening", out var listening) && listening.ValueKind == JsonValueKind.Object && GetBool(listening, rule);
+
+    private static (int Index, TimeSpan Position) ParseResume(JsonElement root, IReadOnlyList<TrackItem> tracks)
+    {
+        if (!root.TryGetProperty("resume", out var resume) || resume.ValueKind != JsonValueKind.Object)
+            return (-1, TimeSpan.Zero);
+        // 同一首在歌单里可能出现几次：先认服务端给的位置，对不上才按歌去找
+        var index = GetInt(resume, "index", -1);
+        var trackId = GetLong(resume, "track_id");
+        var idText = trackId.ToString();
+        if (trackId > 0 && (index < 0 || index >= tracks.Count || tracks[index].Id != idText))
+        {
+            for (var i = 0; i < tracks.Count; i++)
+            {
+                if (tracks[i].Id == idText) { index = i; break; }
+            }
+        }
+        if (index >= 0 && index < tracks.Count && !tracks[index].IsMissing)
+            return (index, TimeSpan.FromMilliseconds(Math.Clamp(GetLong(resume, "position_ms"), 0, 604800000)));
+        return (-1, TimeSpan.Zero);
     }
 
     private List<TrackItem> ParseCollection(JsonElement root)
@@ -1270,11 +1311,14 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 else
                 {
                     var key = GetStr(e, "key") ?? GetStr(e, "ref") ?? $"entry-{i}";
+                    var rawSrc = GetStr(e, "source") ?? "online";
+                    var rawOrigin = GetStr(e, "origin") ?? "";
                     var src = state == "missing" ? "没找到"
-                        : ClientPolicy.SourceName(GetStr(e, "source") ?? "online", GetStr(e, "origin"), null);
+                        : ClientPolicy.SourceName(rawSrc, rawOrigin, SourceNames.LabelOf(rawSrc));
                     track = new TrackItem(key, title, artist, artist, album, album,
                         TimeSpan.FromMilliseconds(GetLong(e, "duration_ms")), "", 0, 0, 0,
-                        NormalizeCover(GetStr(e, "cover")), 0x1A4E5E, 0xF4C95D, false, false, false, src, title, i);
+                        NormalizeCover(GetStr(e, "cover")), 0x1A4E5E, 0xF4C95D, false, false, false, src, title, i,
+                        SourceKey: state == "missing" ? "" : rawSrc, Origin: rawOrigin);
                 }
                 entries.Add(new FixedListEntry(GetStr(e, "ref") ?? $"entry-{i}", track, state, string.IsNullOrWhiteSpace(why) ? null : why));
             }
@@ -2137,7 +2181,8 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             GetBool(el, "is_instrumental"), "曲库", title,
             GetInt(el, "track_no", GetInt(el, "track_number", 1)),
             MediaRevision: GetStr(el, "media_version") is { Length: > 0 } version
-                ? version : $"{GetLong(el, "added_ms")}:{GetLong(el, "size")}");
+                ? version : $"{GetLong(el, "added_ms")}:{GetLong(el, "size")}",
+            SourceKey: "library");
     }
 
     private List<TrackItem> ParseOnlineSongs(JsonElement arr)
@@ -2149,15 +2194,18 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             var title = GetStr(el, "title") ?? "未知曲目";
             var artist = GetStr(el, "artist") ?? "未知歌手";
             var album = GetStr(el, "album") ?? "";
-            var src = ClientPolicy.SourceName(GetStr(el, "source") ?? "online", GetStr(el, "origin"),
-                GetStr(el, "source_name"));
+            var rawSrc = GetStr(el, "source") ?? "online";
+            var rawOrigin = GetStr(el, "origin") ?? "";
+            var src = ClientPolicy.SourceName(rawSrc, rawOrigin,
+                GetStr(el, "source_name") ?? SourceNames.LabelOf(rawSrc));
             list.Add(new TrackItem(
                 key, title, artist, artist, album, album,
                 TimeSpan.FromMilliseconds(GetLong(el, "duration_ms")),
                 GetStr(el, "format") ?? GetStr(el, "codec") ?? "", GetInt(el, "sample_rate"), GetInt(el, "bits"), GetInt(el, "bitrate_kbps"),
                 NormalizeCover(GetStr(el, "cover")),
                 0x1A4E5E, 0xF4C95D,
-                false, false, false, src, title));
+                false, false, false, src, title,
+                SourceKey: rawSrc, Origin: rawOrigin));
         }
         return list;
     }
@@ -2179,13 +2227,16 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 var title = GetStr(el, "title") ?? "未知曲目";
                 var artist = GetStr(el, "artist") ?? "未知歌手";
                 var album = GetStr(el, "album") ?? "";
-                var src = GetStr(el, "source") ?? GetStr(el, "state") ?? "online";
+                var rawSrc = GetStr(el, "source") ?? GetStr(el, "state") ?? "online";
+                var rawOrigin = GetStr(el, "origin") ?? "";
+                var srcLabel = missing ? "暂不可播" : ClientPolicy.SourceName(rawSrc, rawOrigin, SourceNames.LabelOf(rawSrc));
                 list.Add(new TrackItem(
                     missing ? $"missing:{list.Count}" : key, title, artist, artist, album, album,
                     TimeSpan.FromMilliseconds(GetLong(el, "duration_ms")),
                     "", 0, 0, 0,
                     NormalizeCover(GetStr(el, "cover")),
-                    0x1A4E5E, 0xF4C95D, false, false, false, missing ? "暂不可播" : src, title, IsMissing: missing, EntryRef: entryRef));
+                    0x1A4E5E, 0xF4C95D, false, false, false, srcLabel, title, IsMissing: missing, EntryRef: entryRef,
+                    SourceKey: missing ? "" : rawSrc, Origin: rawOrigin));
             }
         }
         return list;

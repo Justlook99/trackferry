@@ -194,7 +194,8 @@ public sealed record CommandFlowRecord(
     string Outcome,
     int TotalMs,
     DateTimeOffset Timestamp,
-    IReadOnlyList<FlowStageNode> Stages);
+    IReadOnlyList<FlowStageNode> Stages,
+    string MatchedOrigin = "");
 
 public sealed class FlowHistory
 {

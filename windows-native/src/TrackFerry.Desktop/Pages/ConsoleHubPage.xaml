@@ -7,8 +7,8 @@
 
     <Grid>
         <!-- 模式 A：去卡片化、无右裁断、拉满宽度的极简细线列表（对齐 Web 端 More.tsx 的克制质感） -->
-        <ScrollViewer x:Name="MoreIndexView" Padding="32,12,32,116" VerticalScrollBarVisibility="Auto">
-            <StackPanel HorizontalAlignment="Stretch" Spacing="26">
+        <ScrollViewer x:Name="MoreIndexView" VerticalScrollBarVisibility="Auto">
+            <StackPanel HorizontalAlignment="Stretch" Spacing="26" Padding="32,12,32,116">
                 <StackPanel Spacing="4">
                     <TextBlock Text="更多" FontSize="28" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                     <TextBlock Text="管理播放设备、语音口令和服务器" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" />

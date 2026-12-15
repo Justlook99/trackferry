@@ -100,7 +100,12 @@
                     <StackPanel Grid.Row="1" Spacing="5" MaxWidth="490">
                         <TextBlock x:Name="TitleText" Text="未在播放" FontSize="26" FontWeight="SemiBold" TextAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInkBrush}" />
                         <TextBlock x:Name="SubtitleText" FontSize="15" TextAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" />
-                        <TextBlock x:Name="AudioSpecBadge" FontSize="12" TextAlignment="Center" Foreground="{ThemeResource TfInk2Brush}" />
+                        <StackPanel x:Name="StageSpecRow" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <controls:SourceBadgeControl x:Name="StageSourceIcon" BadgeSize="15" VerticalAlignment="Center" Visibility="Collapsed" />
+                            <TextBlock x:Name="StageSourceText" MaxWidth="200" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" Visibility="Collapsed" />
+                            <TextBlock x:Name="StageSpecSep" Text="·" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" Visibility="Collapsed" />
+                            <TextBlock x:Name="AudioSpecBadge" MaxWidth="220" FontSize="12" TextAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" />
+                        </StackPanel>
                     </StackPanel>
                 </Grid>
 

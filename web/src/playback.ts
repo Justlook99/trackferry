@@ -9,10 +9,11 @@ import { setTook } from './took';
 import { QUEUE_PUSH_MOST } from './listRules';
 import { cancelPendingList, listHere, playHere, playListHere, playOnlineHere, type HereSong } from './here';
 
-type Snapshot = { list: string; tracks: HereListed[] };
+type Snapshot = { list: string; tracks: HereListed[]; playlistID?: string; ordered?: boolean };
 export type ListPlayback =
   | { collection: Collection; start?: number; ref?: string; at?: number; snapshot?: Snapshot }
-  | { picks: Snapshot; start?: number };
+  /** whole: 点的是一整页（「全部歌曲」），只放这一页；否则是随手翻到的几首，放完接着随机 */
+  | { picks: Snapshot & { whole?: boolean }; start?: number };
 /** Online songs that belong together, in their order: an artist's or an album's, from a typed search. */
 export type OnlinePlayback = { online: { list: string; songs: OnlineSong[] }; start: number };
 /** A row of songs as a page shows them, of the library and online: a search's. */
@@ -43,8 +44,8 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
     if ('online' in what) { playOnlineHere(what.online.list, what.online.songs, what.start); return 'started'; }
     if ('rows' in what) { playListHere(what.rows.list, what.rows.songs.map((x, i) => ({ ...x, ref: String(i) })), String(what.start)); return 'started'; }
     if ('single' in what) return playHere(what.song, how) ? 'queued' : 'started';
-    if ('picks' in what) playListHere(what.picks.list, what.picks.tracks, what.start, true);
-    else if (what.snapshot) playListHere(what.snapshot.list, what.snapshot.tracks, what.ref ?? what.start);
+    if ('picks' in what) playListHere(what.picks.list, what.picks.tracks, what.start, !what.picks.whole);
+    else if (what.snapshot) playListHere(what.snapshot.list, what.snapshot.tracks, what.ref ?? what.start, false, { playlistID: what.snapshot.playlistID, ordered: what.snapshot.ordered, position: what.at });
     else if (!await listHere(what.collection, what.ref ?? what.start, what.at)) return;
     if (localPlayer()) {
       const origin = readPlace();
@@ -77,7 +78,7 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
         const item = what.single.source === 'track' ? { id: what.single.track_id } : { online: what.single.id, title: what.song.title, artist: what.song.artist };
         await commandTV(tv, { action: how === 'now' ? 'load' : 'insert', items: [item], drift: how === 'now' ? true : undefined, queue_mode: how === 'now' ? undefined : how }, controller.signal);
       } else {
-        const selection = 'picks' in what ? { source: 'picks', track_ids: what.picks.tracks.map((t) => t.id) } : {
+        const selection = 'picks' in what ? { source: 'picks', name: what.picks.whole ? what.picks.list : undefined, track_ids: what.picks.tracks.map((t) => t.id) } : {
           source: what.collection.source,
           source_id: 'id' in what.collection ? what.collection.id : undefined,
           name: 'name' in what.collection ? what.collection.name : undefined,
@@ -100,7 +101,7 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
       if (r.queued) return 'queued';
     } else {
       const send = 'single' in what ? what.single
-        : { ...('collection' in what ? { ...what.collection, ref: what.ref, position_ms: what.at } : { source: 'picks' as const, track_ids: what.picks.tracks.map((t) => t.id) }), track_id: what.start };
+        : { ...('collection' in what ? { ...what.collection, ref: what.ref, position_ms: what.at } : { source: 'picks' as const, name: what.picks.whole ? what.picks.list : undefined, track_ids: what.picks.tracks.map((t) => t.id) }), track_id: what.start };
       const r = await api.play(output, send, controller.signal);
       if (controller.signal.aborted) return;
       setTook(r.took);

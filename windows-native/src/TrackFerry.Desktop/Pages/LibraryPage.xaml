@@ -7,7 +7,7 @@
     xmlns:pages="using:TrackFerry.Desktop.Pages"
     Background="Transparent">
 
-    <Grid Padding="32,10,32,108" RowSpacing="16">
+    <Grid Padding="32,10,32,0" RowSpacing="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -17,9 +17,8 @@
         <!-- 顶部标题、筛选框与全部播放 -->
         <Grid ColumnSpacing="12">
             <StackPanel Orientation="Horizontal" Spacing="12">
-                <Grid x:Name="LibraryEmblem" Width="44" Height="44" CornerRadius="9">
-                    <Image x:Name="LibrarySleeve" Stretch="UniformToFill" />
-                    <Image x:Name="LibraryFish" Width="32" Height="32" HorizontalAlignment="Left" Margin="2,0,0,0" Stretch="Uniform" />
+                <Grid x:Name="LibraryEmblem" Width="40" Height="40" VerticalAlignment="Center">
+                    <Image x:Name="LibraryFish" Width="38" Height="38" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Uniform" />
                 </Grid>
                 <StackPanel Spacing="2" VerticalAlignment="Center">
                 <TextBlock x:Name="PageHeading" Text="全部曲库" FontSize="24" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
@@ -59,7 +58,7 @@
             <!-- 1:1 Web Library Front：倾斜三行流动唱片封面墙 + 换一批 + 随手翻到的 + 收藏/歌单/歌手货架 -->
             <!-- 滚动条落在页面右边距里，不压在内容上 -->
             <ScrollViewer x:Name="WallFrontScroll" VerticalScrollBarVisibility="Auto" Margin="0,0,-24,0">
-                <StackPanel Spacing="24" Padding="0,0,24,16">
+                <StackPanel Spacing="24" Padding="0,0,24,116">
                     <controls:AlbumWallControl x:Name="FeaturedAlbumWall" />
 
                     <!-- 1:1 Web .redraw：换一批（同时刷新倾斜墙面与随手翻到的随机曲目） -->
@@ -233,6 +232,9 @@
                         </StackPanel>
                     </DataTemplate>
                 </GridView.ItemTemplate>
+                <GridView.Footer>
+                    <Border Height="116" />
+                </GridView.Footer>
             </GridView>
 
             <GridView
@@ -268,6 +270,9 @@
                         </StackPanel>
                     </DataTemplate>
                 </GridView.ItemTemplate>
+                <GridView.Footer>
+                    <Border Height="116" />
+                </GridView.Footer>
             </GridView>
 
             <GridView
@@ -304,11 +309,14 @@
                         </StackPanel>
                     </DataTemplate>
                 </GridView.ItemTemplate>
+                <GridView.Footer>
+                    <Border Height="116" />
+                </GridView.Footer>
             </GridView>
 
             <!-- 缺歌清单面板（对应 Web #/library/missing） -->
             <ScrollViewer x:Name="MissingScrollView" Visibility="Collapsed" Margin="0,0,-24,0">
-                <StackPanel x:Name="MissingListStack" Spacing="10" Padding="0,4,24,12" />
+                <StackPanel x:Name="MissingListStack" Spacing="10" Padding="0,4,24,116" />
             </ScrollViewer>
 
             <StackPanel x:Name="LoadingPanel" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" Margin="0,0,0,96" MaxWidth="360">

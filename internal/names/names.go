@@ -111,21 +111,11 @@ func splitFeat(s string) []string {
 	return []string{s}
 }
 
-// ArtistMatch reports whether a credit includes the wanted artist.
+// ArtistMatch reports whether a credit includes the wanted artist,
+// by a name given in full or by the Chinese name of a mixed credit ("G.E.M.邓紫棋"). A Latin alias
+// ("艾热AIR" for "Air") is not enough here: callers that can check it ask for ArtistMatchTier.
 func ArtistMatch(credit, want string) bool {
-	w := Norm(want)
-	if w == "" {
-		return false
-	}
-	if Norm(credit) == w {
-		return true
-	}
-	for _, a := range Artists(credit) {
-		if a == w {
-			return true
-		}
-	}
-	return false
+	return ArtistMatchTier(credit, want) >= MatchHanAlias
 }
 
 // Other versions of a song people do not mean unless they say so.
@@ -157,17 +147,24 @@ func Versions(text string) []string {
 }
 
 // SameArtist reports whether two credits share a singer, under any name they give.
+// 除精确规范名外，还允许高信任中文简称互认（如 "邓紫棋" ↔ "G.E.M.邓紫棋"），
+// 但绝不凭拉丁简称判同人，防止 "Eric周兴哲" 与 "Eric Clapton" 等误合。
 func SameArtist(a, b string) bool {
 	if Norm(a) != "" && Norm(a) == Norm(b) {
 		return true
 	}
 	as := Artists(a)
-	for _, x := range Artists(b) {
+	bs := Artists(b)
+	for _, x := range bs {
 		for _, y := range as {
 			if x == y {
 				return true
 			}
 		}
 	}
-	return false
+	aHan := artistHanKeys(a, as)
+	if len(aHan) == 0 {
+		return false
+	}
+	return sharesHanKey(aHan, artistHanKeys(b, bs))
 }

@@ -28,13 +28,15 @@
                 <ScrollViewer VerticalScrollBarVisibility="Hidden">
                 <StackPanel Spacing="16" VerticalAlignment="Top" Padding="0,0,0,112">
                     <!-- 焦点大图 + 排名大角标 -->
-                    <Grid Width="312" Height="312">
+                    <Grid Width="312" Height="312" CornerRadius="20">
                         <Border
                             CornerRadius="20"
                             Background="{ThemeResource TfElevatedBrush}"
                             BorderBrush="{ThemeResource TfLineBrush}"
                             BorderThickness="1">
-                            <Image x:Name="FocusCoverImage" Stretch="UniformToFill" />
+                            <Grid CornerRadius="19">
+                                <Image x:Name="FocusCoverImage" Stretch="UniformToFill" />
+                            </Grid>
                         </Border>
                         <Border
                             HorizontalAlignment="Left"

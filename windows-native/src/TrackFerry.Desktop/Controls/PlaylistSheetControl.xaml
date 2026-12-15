@@ -7,7 +7,7 @@
 
     <Grid>
         <!-- 半透明遮罩：点击即关 -->
-        <Border Background="#38000000" Tapped="OnBackdropTapped" />
+        <Border Background="{ThemeResource TfScrimBrush}" Tapped="OnBackdropTapped" />
 
         <!-- 1:1 复刻 Web AddToSheet / NewList 居中高质感弹窗 -->
         <Border

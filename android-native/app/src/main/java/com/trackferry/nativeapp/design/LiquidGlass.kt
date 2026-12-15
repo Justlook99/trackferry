@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -404,6 +405,7 @@ fun GlassBottomSheet(
                                 targetOffsetY = { (it * 0.5f).roundToInt() },
                             ) + fadeOut(tween(150)),
                         )
+                        .widthIn(max = DesignTokens.Layout.updateGateMaxWidthDp + DesignTokens.Layout.updateGateRingDp)
                         .fillMaxWidth()
                         .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                         .padding(horizontal = DesignTokens.Layout.trackCoverRadiusDp, vertical = DesignTokens.Layout.trackCoverRadiusDp)

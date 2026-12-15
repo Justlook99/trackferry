@@ -23,7 +23,7 @@
                 Margin="14,14,0,14"
                 CornerRadius="14"
                 Background="{ThemeResource TfElevatedBrush}"
-                BorderBrush="{ThemeResource TfLineBrush}"
+                BorderBrush="{ThemeResource TfSurfaceRimBrush}"
                 BorderThickness="1"
                 Padding="16,16,16,14">
                 <Grid RowSpacing="14">
@@ -200,30 +200,35 @@
                     </StackPanel>
                 </Grid>
 
-                <Border
+                <Grid
                     x:Name="FloatingPlayerCapsule"
                     Grid.Row="1"
                     VerticalAlignment="Bottom"
                     HorizontalAlignment="Stretch"
                     MaxWidth="1060"
-                    Height="70"
-                    Margin="28,0,28,18"
-                    CornerRadius="16"
-                    Background="{ThemeResource TfSheetSolidBrush}"
-                    BorderBrush="{ThemeResource TfLineBrush}"
-                    BorderThickness="1"
+                    Height="90"
+                    Margin="28,0,28,6"
                     SizeChanged="OnPlayerCapsuleSizeChanged">
-                    <Grid>
-                        <!-- 三段式专业实用布局 -->
+                    <!-- 紧凑单行悬浮胶囊（68px 固定不撑高，材质与 EQ 面板 100% 统一） -->
+                    <Border
+                        Height="68"
+                        VerticalAlignment="Top"
+                        UseLayoutRounding="True"
+                        BackgroundSizing="OuterBorderEdge"
+                        Background="{ThemeResource TfSheetBrush}"
+                        BorderBrush="{ThemeResource TfSurfaceRimBrush}"
+                        BorderThickness="1"
+                        CornerRadius="18">
+                        <!-- 三段式专业实用布局（左曲目信息 | 中核心播控 | 右输出与音量） -->
                         <Grid Padding="16,0,16,0" ColumnSpacing="14">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="1.05*" />
+                                <ColumnDefinition Width="1*" />
                                 <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="1.05*" />
+                                <ColumnDefinition Width="1*" />
                             </Grid.ColumnDefinitions>
 
-                            <!-- 左段：高清封面 + 曲名/音质微标/歌手/时间 + 收藏 + 加入歌单 -->
-                            <Grid Grid.Column="0" ColumnSpacing="10" VerticalAlignment="Center">
+                            <!-- 左段：高清封面 + 曲名/音质微标/歌手/时间 + 收藏 + 加入歌单（随文字自然收紧，长标题自动省略） -->
+                            <Grid Grid.Column="0" HorizontalAlignment="Left" ColumnSpacing="10" VerticalAlignment="Center">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
@@ -234,33 +239,40 @@
                                     Click="OnOpenImmersiveClick"
                                     Padding="0"
                                     ToolTipService.ToolTip="展开沉浸播放页">
-                                    <Border x:Name="BarCoverBox" Width="44" Height="44" CornerRadius="7" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
+                                    <Border x:Name="BarCoverBox" Width="42" Height="42" CornerRadius="8" Background="{ThemeResource TfFillBrush}">
                                         <Image x:Name="BarCoverImage" Stretch="UniformToFill" />
                                     </Border>
                                 </Button>
 
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                    <Grid ColumnSpacing="5">
+                                    <Grid HorizontalAlignment="Left" ColumnSpacing="7">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="BarTrackTitle" Text="未在播放" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
-                                        <Border x:Name="BarQualityBox" Grid.Column="1" Padding="5,1" CornerRadius="4" Background="{ThemeResource TfBgBrush}" VerticalAlignment="Center" Visibility="Collapsed">
-                                            <TextBlock x:Name="BarQualityBadge" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TfStoneHiBrush}" />
+                                        <Border x:Name="BarQualityBox" Grid.Column="1" MaxWidth="136" Padding="5,1.5" CornerRadius="5" Background="{ThemeResource TfFillBrush}" VerticalAlignment="Center" Visibility="Collapsed">
+                                            <Grid VerticalAlignment="Center">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <controls:SourceBadgeControl x:Name="BarSourceIcon" BadgeSize="13" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="BarQualityBadge" Grid.Column="1" FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfStoneHiBrush}" VerticalAlignment="Center" />
+                                            </Grid>
                                         </Border>
                                     </Grid>
-                                    <Grid ColumnSpacing="6">
+                                    <Grid HorizontalAlignment="Left" ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="BarTrackSubtitle" Text="选一首歌播放" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" />
-                                        <TextBlock x:Name="BarTimeText" Grid.Column="1" Text="00:00 / 00:00" FontSize="12" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="BarTimeText" Grid.Column="1" Text="00:00 / 00:00" FontSize="11.5" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
                                     </Grid>
                                 </StackPanel>
 
-                                <Button Grid.Column="2" Style="{StaticResource TfIconButtonStyle}" Click="OnToggleFavoriteClick" Padding="6" ToolTipService.ToolTip="收藏当前歌曲">
+                                <Button Grid.Column="2" Margin="4,0,0,0" Style="{StaticResource TfIconButtonStyle}" Click="OnToggleFavoriteClick" Padding="6" ToolTipService.ToolTip="收藏当前歌曲">
                                     <controls:MorphIcon x:Name="BarFavIcon" Kind="Favorite" Active="False" Size="14" Foreground="{ThemeResource TfHeartBrush}" />
                                 </Button>
 
@@ -269,30 +281,30 @@
                                 </Button>
                             </Grid>
 
-                            <!-- 中段：播放模式 + 上一曲 + 圆形播放主钮 + 下一曲 + 桌面歌词 + 热评 -->
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                <Button Style="{StaticResource TfIconButtonStyle}" Click="OnCyclePlayModeClick" Padding="7" ToolTipService.ToolTip="切换播放模式">
+                            <!-- 中段：核心播控键 -->
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Button Style="{StaticResource TfIconButtonStyle}" Click="OnCyclePlayModeClick" Padding="6" ToolTipService.ToolTip="切换播放模式">
                                     <controls:MorphIcon x:Name="PlayModeIcon" Kind="Sequential" Size="14" />
                                 </Button>
-                                <Button Style="{StaticResource TfIconButtonStyle}" Click="OnPrevClick" Padding="7" ToolTipService.ToolTip="上一首">
-                                    <controls:MorphIcon Kind="Previous" Size="16" Foreground="{ThemeResource TfInkBrush}" />
+                                <Button Style="{StaticResource TfIconButtonStyle}" Click="OnPrevClick" Padding="6" ToolTipService.ToolTip="上一首">
+                                    <controls:MorphIcon Kind="Previous" Size="15.5" Foreground="{ThemeResource TfInkBrush}" />
                                 </Button>
                                 <Button Style="{StaticResource TfPlayButtonStyle}"
                                     Click="OnPlayPauseClick"
                                     AutomationProperties.AcceleratorKey="Space"
-                                    Width="38"
-                                    Height="38"
+                                    Width="36"
+                                    Height="36"
                                     ToolTipService.ToolTip="播放 / 暂停 (Space)">
                                     <controls:PlayOrb x:Name="BarPlayPauseIcon" />
                                 </Button>
-                                <Button Style="{StaticResource TfIconButtonStyle}" Click="OnNextClick" Padding="7" ToolTipService.ToolTip="下一首">
-                                    <controls:MorphIcon Kind="Next" Size="16" Foreground="{ThemeResource TfInkBrush}" />
+                                <Button Style="{StaticResource TfIconButtonStyle}" Click="OnNextClick" Padding="6" ToolTipService.ToolTip="下一首">
+                                    <controls:MorphIcon Kind="Next" Size="15.5" Foreground="{ThemeResource TfInkBrush}" />
                                 </Button>
-                                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="BarLyricsBtn" Click="OnToggleDesktopLyricsClick" RightTapped="OnDesktopLyricsRightTapped" Padding="7,5" ToolTipService.ToolTip="桌面歌词，右键查看更多选项">
-                                    <TextBlock x:Name="BarLyricsText" Text="词" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
+                                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="BarLyricsBtn" Click="OnToggleDesktopLyricsClick" RightTapped="OnDesktopLyricsRightTapped" Padding="6,4" ToolTipService.ToolTip="桌面歌词，右键查看更多选项">
+                                    <TextBlock x:Name="BarLyricsText" Text="词" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
                                 </Button>
-                                <Button Style="{StaticResource TfIconButtonStyle}" Click="OnOpenImmersiveCommentsClick" Padding="7,5" ToolTipService.ToolTip="查看当前歌曲热评">
-                                    <controls:MorphIcon Kind="Comments" Size="14" />
+                                <Button Style="{StaticResource TfIconButtonStyle}" Click="OnOpenImmersiveCommentsClick" Padding="6,4" ToolTipService.ToolTip="查看当前歌曲热评">
+                                    <controls:MorphIcon Kind="Comments" Size="13.5" />
                                 </Button>
                             </StackPanel>
 
@@ -303,7 +315,7 @@
                                     Click="OnOpenOutputTargetMenuClick"
                                     Padding="9,5"
                                     CornerRadius="12"
-                                    Background="{ThemeResource TfBgBrush}"
+                                    Background="{ThemeResource TfFillBrush}"
                                     BorderThickness="0"
                                     ToolTipService.ToolTip="一键切换或推送到本机 / 小爱音箱 / 电视">
                                     <StackPanel Orientation="Horizontal" Spacing="5">
@@ -344,40 +356,24 @@
                                 </Button>
                             </StackPanel>
                         </Grid>
+                    </Border>
 
-                        <!-- 底部贴边可拖动极细进度条（融入胶囊内下缘，悬停加粗不裁边） -->
-                        <Slider
-                            x:Name="BarSeekSlider"
-                            AutomationProperties.Name="播放进度"
-                            IsThumbToolTipEnabled="False"
-                            SmallChange="1"
-                            LargeChange="5"
-                            StepFrequency="0.1"
-                            VerticalAlignment="Bottom"
-                            Minimum="0"
-                            Maximum="100"
-                            Value="0"
-                            Height="10"
-                            Margin="20,0,20,0"
-                            ValueChanged="OnBarSeekValueChanged"
-                            ToolTipService.ToolTip="拖动调整播放进度">
-                            <Slider.Resources>
-                                <x:Double x:Key="SliderHorizontalHeight">10</x:Double>
-                                <x:Double x:Key="SliderPreContentMargin">0</x:Double>
-                                <x:Double x:Key="SliderPostContentMargin">0</x:Double>
-                                <x:Double x:Key="SliderTrackThemeHeight">3</x:Double>
-                            </Slider.Resources>
-                        </Slider>
-                    </Grid>
-                </Border>
+                    <!-- 标志性渡口小鱼进度条：独立悬浮于播放栏正下方，不压胶囊底边、不撑高播放栏、小鱼舒展精致 -->
+                    <controls:FishProgressBar
+                        x:Name="BarFishProgress"
+                        IsDock="True"
+                        VerticalAlignment="Bottom"
+                        HorizontalAlignment="Stretch"
+                        Margin="24,0,24,-1"
+                        ToolTipService.ToolTip="拖动调整播放进度" />
+                </Grid>
             </Grid>
         </Grid>
 
         <!-- 新版本提醒：右上角一颗小胶囊，金点 + 一句话 + 一个动作，可以关掉 -->
         <Border x:Name="NativeUpdateReminder" HorizontalAlignment="Right" VerticalAlignment="Top"
-                Margin="0,46,28,0" Padding="14,5,5,5" CornerRadius="20" Background="{ThemeResource TfElevatedBrush}"
-                BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Visibility="Collapsed"
-                Translation="0,0,24">
+                Margin="0,46,28,0" Padding="14,5,5,5" CornerRadius="20" Background="{ThemeResource TfSheetBrush}"
+                BorderBrush="{ThemeResource TfSurfaceRimBrush}" BorderThickness="1" Visibility="Collapsed">
             <Border.Shadow><ThemeShadow /></Border.Shadow>
             <Border.Transitions><TransitionCollection><EntranceThemeTransition FromVerticalOffset="-12" /></TransitionCollection></Border.Transitions>
             <StackPanel Orientation="Horizontal" Spacing="10">
@@ -460,8 +456,8 @@
                 </Grid>
 
                 <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
-                    <Button x:Name="QueueReorderBtn" Content="调整顺序" Click="OnToggleQueueReorderClick" CornerRadius="10" Padding="11,4" FontSize="12" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" />
-                    <Button Content="仅保留当前曲目" Click="OnClearUpcomingQueueClick" CornerRadius="10" Padding="11,4" FontSize="12" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" />
+                    <Button x:Name="QueueReorderBtn" Content="调整顺序" Click="OnToggleQueueReorderClick" CornerRadius="10" Padding="11,4" FontSize="12" Background="{ThemeResource TfFillBrush}" BorderThickness="0" />
+                    <Button Content="仅保留当前曲目" Click="OnClearUpcomingQueueClick" CornerRadius="10" Padding="11,4" FontSize="12" Background="{ThemeResource TfFillBrush}" BorderThickness="0" />
                 </StackPanel>
 
                 <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
@@ -469,7 +465,7 @@
                 </ScrollViewer>
 
                 <StackPanel Grid.Row="3" Spacing="6">
-                    <Button Click="OnStopPlaybackFromQueueClick" HorizontalAlignment="Stretch" CornerRadius="11" Padding="12,7" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
+                    <Button Click="OnStopPlaybackFromQueueClick" HorizontalAlignment="Stretch" CornerRadius="11" Padding="12,7" Background="{ThemeResource TfFillBrush}" BorderThickness="0">
                         <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
                             <controls:MorphIcon Kind="Stop" Size="11" Foreground="{ThemeResource TfInk2Brush}" />
                             <TextBlock Text="停止播放" FontSize="12.5" Foreground="{ThemeResource TfInkBrush}" />
@@ -518,8 +514,8 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <Button Content="音箱与闹钟" Click="OnGoSpeakersFromDrawerClick" HorizontalAlignment="Stretch" CornerRadius="10" Padding="10,7" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" FontSize="12" />
-                    <Button Grid.Column="1" Content="实时点歌流转" Click="OnGoFlowFromDrawerClick" HorizontalAlignment="Stretch" CornerRadius="10" Padding="10,7" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" FontSize="12" />
+                    <Button Content="音箱与闹钟" Click="OnGoSpeakersFromDrawerClick" HorizontalAlignment="Stretch" CornerRadius="10" Padding="10,7" Background="{ThemeResource TfFillBrush}" BorderThickness="0" FontSize="12" />
+                    <Button Grid.Column="1" Content="实时点歌流转" Click="OnGoFlowFromDrawerClick" HorizontalAlignment="Stretch" CornerRadius="10" Padding="10,7" Background="{ThemeResource TfFillBrush}" BorderThickness="0" FontSize="12" />
                 </Grid>
             </Grid>
         </Border>
@@ -544,9 +540,9 @@
             Margin="0,8,0,0"
             Padding="12,6,16,6"
             MaxWidth="460"
-            CornerRadius="10"
-            Background="{ThemeResource TfElevatedBrush}"
-            BorderBrush="{ThemeResource TfLineBrush}"
+            CornerRadius="12"
+            Background="{ThemeResource TfSheetBrush}"
+            BorderBrush="{ThemeResource TfSurfaceRimBrush}"
             BorderThickness="1"
             IsHitTestVisible="False"
             Opacity="0"

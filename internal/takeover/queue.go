@@ -1,6 +1,7 @@
 package takeover
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -1011,7 +1012,14 @@ func (d *Dispatcher) skip(q *queue, c store.Command, hardware string, tr *live.T
 		return nil, Request{}, false
 	}
 	rt.MS = time.Since(start).Milliseconds()
-	return rt, Request{DeviceID: q.dev, Hardware: hardware, Kind: "command", CommandID: c.ID, UpstreamMS: c.UpstreamMS, Track: t, Trace: tr}, true
+	list := q.list
+	d.mu.Lock()
+	if q.aside {
+		list = ""
+	}
+	d.mu.Unlock()
+	song := &store.Song{TrackID: rt.TrackID, Title: rt.Title, Artist: rt.Artist, Album: rt.Album, Cover: rt.Cover, DurationMS: rt.DurationMS, List: list, Online: onlineKey(rt), Source: onlineSource(rt), Origin: rt.Origin, MP3: t.MP3}
+	return rt, Request{DeviceID: q.dev, Hardware: hardware, Kind: "command", CommandID: c.ID, UpstreamMS: c.UpstreamMS, Track: t, Song: song, Trace: tr, PlaybackEvent: d.playbackEvents(q.dev, rt, list), Progress: d.progressOf(q, rt)}, true
 }
 
 // put adds the song on the speaker to a playlist, or takes it out, and says how it went.
@@ -1101,6 +1109,8 @@ type Continuation struct {
 	Drift      bool   `json:"drift"`
 	PlaylistID string `json:"playlist_id,omitempty"`
 	SessionMS  int64  `json:"session_ms,omitempty"`
+	// Resumed says the first song came from saved progress, not from a hand: if it cannot be had, the songs after it are tried.
+	Resumed bool `json:"-"`
 }
 
 func (d *Dispatcher) SnapshotContinuation(dev string, current Item) ([]Item, int, Continuation) {
@@ -1274,11 +1284,19 @@ func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list 
 		at = 0
 	}
 	tries := 1
-	if !picked {
+	if !picked || scope.Resumed {
 		tries = min(10, len(q.ids))
 	}
+	// 按顺序放一次的到尾就停，不绕回第一首：听到最后一集的人不该又从头听起。
+	if mode := cmp.Or(scope.Mode, d.PlayMode(ctx, dev.DeviceID)); mode == ModeOrder {
+		tries = min(tries, len(q.ids)-at)
+	}
 	var last error
-	for k := at; k < at+tries; k++ {
+	for n := range tries {
+		k := (at + n) % len(q.ids)
+		if n > 0 {
+			offset = 0 // the saved position belongs to the song that could not be had
+		}
 		rt, err := d.itemRoute(ctx, q, q.ids[k], list)
 		if err != nil {
 			last = err
@@ -1295,7 +1313,7 @@ func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list 
 		}
 		return run, err
 	}
-	if last == nil || !picked {
+	if last == nil || !picked || scope.Resumed {
 		last = errors.New(list + "里的歌暂时读不到")
 	}
 	return store.TakeoverRun{}, last

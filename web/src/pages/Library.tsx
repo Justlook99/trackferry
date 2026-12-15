@@ -359,9 +359,18 @@ function PlaylistPage({ guid, devices, navigate }: { guid: string; devices: Devi
   const [allUsers, setAllUsers] = useState<UserRecord[]>([]);
   const [pickedMgrs, setPickedMgrs] = useState<number[]>([]);
   const collection = { source: 'playlist' as const, id: guid };
-  const from = { collection };
-  const load = () => { api.playlist(guid).then((r) => { setList(r); setError(null); }).catch((e) => setError((e as ApiError).message)); };
-  useEffect(load, [guid]);
+  const from = { collection }; // 继续播放也不指定哪一首：服务端按记住的进度接，那首放不了会顺着往下找
+  const live = useRef(0);
+  const load = () => {
+    const token = ++live.current; // 先问的后答时不要盖掉新的
+    api.playlist(guid).then((r) => { if (token === live.current) { setList(r); setError(null); } }).catch((e) => token === live.current && setError((e as ApiError).message));
+  };
+  useEffect(() => {
+    load();
+    const onShow = () => { if (document.visibilityState === 'visible') load(); };
+    document.addEventListener('visibilitychange', onShow);
+    return () => { live.current++; document.removeEventListener('visibilitychange', onShow); };
+  }, [guid]);
   useListsChanged(load);
   const key = q.trim().toLowerCase();
   // 一直按条目列：每一行都带着它在歌单里的位置，才能从歌单里移除。
@@ -406,7 +415,7 @@ function PlaylistPage({ guid, devices, navigate }: { guid: string; devices: Devi
           {canManage ? <EditableListCover id={guid} cover={list.coverId} title={list.name} /> : <ListCover id={guid} cover={list.coverId} title={list.name} size={600} />}
           <div>
             <p className="fixed-kind">{list.local ? 'TrackFerry 本地歌单' : list.from || '曲库歌单'}</p>
-            <div className="list-head"><h1>{list.name}</h1><span className="num">{list.total.toLocaleString('zh-CN')} 首</span>{list.total > 0 && <Play what={list.resume ? { ...from, ref: list.resume.ref, start: list.resume.track_id, at: list.resume.position_ms } : from} title={`歌单${list.name}`} devices={devices} label={list.resume ? '继续播放' : '播放歌单'} />}</div>
+            <div className="list-head"><h1>{list.name}</h1><span className="num">{list.total.toLocaleString('zh-CN')} 首</span>{list.total > 0 && <Play what={from} title={`歌单${list.name}`} devices={devices} label={list.resume ? '继续播放' : '播放歌单'} />}</div>
             {list.managers && list.managers.length > 0 && (
               <p className="list-managers-badge muted">由 {list.managers.map((m) => m.name).join('、')} 管理</p>
             )}
@@ -433,7 +442,7 @@ function PlaylistPage({ guid, devices, navigate }: { guid: string; devices: Devi
                   {allUsers.length === 0 ? <p className="muted">还没有家庭成员，请先在「设置 → 家庭成员」添加。</p> : (
                     <div className="check-grid">
                       {allUsers.map((u) => (
-                        <label key={u.id} className="check-item">
+                        <label key={u.id} className="check-item" title={`${u.display_name}（${u.username}）`}>
                           <input
                             type="checkbox"
                             checked={pickedMgrs.includes(u.id)}
@@ -658,7 +667,7 @@ function AllSongs({ total, devices, navigate }: { total: number; devices: Device
       {error && <div className="catalog-state catalog-error" role="alert"><p>{error}</p><button className="btn" onClick={() => setRetry((v) => v + 1)}>重试</button></div>}
       {!view && !error && <div className="catalog-state muted" role="status"><span className="spinner spinner-tiny" aria-hidden="true" />正在加载歌曲…</div>}
       {view && view.items.length > 0 && <div className={data ? undefined : 'all-songs-stale'}>
-        <Tracks key={`${view.page}/${sort}`} tracks={view.items} from={{ picks: { list: '全部歌曲', tracks: view.items } }} devices={devices} showAlbum navigate={navigate} />
+        <Tracks key={`${view.page}/${sort}`} tracks={view.items} from={{ picks: { list: '全部歌曲', tracks: view.items, whole: true } }} devices={devices} showAlbum navigate={navigate} />
       </div>}
       {view && view.pages > 1 && (
         <nav className="catalog-pager" aria-label="全部歌曲分页">
@@ -774,7 +783,7 @@ function Catalog({ kind, place, devices, navigate }: { kind: CatalogKind; place:
       {!data && !error && <div className="catalog-state muted" role="status"><span className="spinner spinner-tiny" aria-hidden="true" />正在加载{title}…</div>}
       {data?.total === 0 && <p className="catalog-state muted">曲库里还没有{title}。</p>}
       {data && data.total > 0 && kind === 'tracks' && (
-        <Tracks key={`${key}`} tracks={data.items as Track[]} from={{ picks: { list: '全部歌曲', tracks: data.items as Track[] } }} devices={devices} showAlbum navigate={navigate} />
+        <Tracks key={`${key}`} tracks={data.items as Track[]} from={{ picks: { list: '全部歌曲', tracks: data.items as Track[], whole: true } }} devices={devices} showAlbum navigate={navigate} />
       )}
       {data && data.total > 0 && kind !== 'tracks' && (
         <ul className={`catalog-grid ${kind === 'artists' ? 'catalog-artists' : ''}`} aria-label={title}>
@@ -822,7 +831,12 @@ function AlbumPage({ id, devices, navigate }: { id: string; devices: Device[]; n
     const token = ++live.current;
     api.album(id).then((r) => { if (token === live.current) { setAlbum(r.album); setData(r); setError(null); } }).catch((e) => token === live.current && setError((e as ApiError).message));
   };
-  useEffect(() => { load(); return () => { live.current++; }; }, [id]);
+  useEffect(() => {
+    load();
+    const onShow = () => { if (document.visibilityState === 'visible') load(); };
+    document.addEventListener('visibilitychange', onShow);
+    return () => { live.current++; document.removeEventListener('visibilitychange', onShow); };
+  }, [id]);
   const tracks = data?.tracks ?? null;
   const listening = data?.listening;
   const byTitle = !!listening?.by_title;
@@ -836,7 +850,7 @@ function AlbumPage({ id, devices, navigate }: { id: string; devices: Device[]; n
   };
   if (!album) return <>{error ? <><Back navigate={navigate} /><Notice tone="error" title={error} /></> : <div className="boot"><span className="spinner" /></div>}</>;
   const total = tracks?.reduce((a, t) => a + t.duration_ms, 0) ?? 0;
-  const from = { collection: { source: 'album' as const, id }, snapshot: tracks ? { list: `专辑“${album.name}”`, tracks } : undefined };
+  const from = { collection: { source: 'album' as const, id }, snapshot: tracks ? { list: `专辑“${album.name}”`, tracks, playlistID: listening?.remember ? `libalbum:${id}` : undefined, ordered: listening?.ordered } : undefined };
   const resume = data?.resume;
   return (
     <article className="album">
@@ -846,7 +860,7 @@ function AlbumPage({ id, devices, navigate }: { id: string; devices: Device[]; n
       </div>
       <div className="album-main">
         <h1>{album.name}</h1>
-        <p className="album-by"><Singers name={album.artist} to={(a) => `#/library/artist/${encodeURIComponent(a)}`} go={(a) => navigate({ page: 'library', kind: 'artist', id: a })} /><span className="num">{album.tracks} 首{total > 0 && `，${Math.round(total / 60000)} 分钟`}</span><Play what={resume ? { ...from, start: resume.track_id, at: resume.position_ms } : from} title={album.name} devices={devices} label={resume ? '继续播放' : '播放专辑'} />
+        <p className="album-by"><Singers name={album.artist} to={(a) => `#/library/artist/${encodeURIComponent(a)}`} go={(a) => navigate({ page: 'library', kind: 'artist', id: a })} /><span className="num">{album.tracks} 首{total > 0 && `，${Math.round(total / 60000)} 分钟`}</span><Play what={from} title={album.name} devices={devices} label={resume ? '继续播放' : '播放专辑'} />
           {(tracks?.length ?? 0) > 1 && listening && <button type="button" className="catalog-sort album-order" onClick={flip} disabled={sorting} aria-label={`曲目排序，当前${byTitle ? '按标题' : '专辑顺序'}，点一下改为${byTitle ? '专辑顺序' : '按标题'}`}>
             <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 5h9M3 9h6M3 13h4M15 5v10m-3-3 3 3 3-3" /></svg>
             {byTitle ? '按标题' : '专辑顺序'}

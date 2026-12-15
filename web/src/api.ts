@@ -98,7 +98,7 @@ export type Collection = { source: 'library_random' } | { source: 'favorites'; i
 export type Single = { source: 'track'; track_id: number } | { source: 'online'; id: string; title?: string; artist?: string };
 /** Online songs in the order shown, played from one of them: what a search typed as an artist or an album found. */
 export type SongList = { source: 'songs'; list: string; songs: { key?: string; track_id?: number; title: string; artist: string }[]; start: number };
-export type Sendable = ((Collection | { source: 'picks'; track_ids: number[] }) & { track_id?: number; ref?: string; position_ms?: number }) | Single | SongList;
+export type Sendable = ((Collection | { source: 'picks'; name?: string; track_ids: number[] }) & { track_id?: number; ref?: string; position_ms?: number }) | Single | SongList;
 export type Press = 'play' | 'pause' | 'stop' | 'next' | 'previous' | 'mode' | 'volume' | 'wake' | 'seek';
 export type PlayMode = 'loop' | 'shuffle' | 'one' | 'order';
 export interface Controls { state: 'playing' | 'paused' | 'idle'; volume: number | null; mode: PlayMode | ''; queue: { list: string; at: number; total: number; next: string[]; by?: string } | null }
@@ -1028,7 +1028,7 @@ export const api = {
   }),
   queuePlay: (id: string, s: Coming) => request<void>('POST', `/api/devices/${encodeURIComponent(id)}/queue`, { action: 'play', wish: s.wish, at: s.at, id: s.id }),
   queueRemove: (id: string, s: Coming | null) => request<void>('POST', `/api/devices/${encodeURIComponent(id)}/queue`, s ? { action: 'remove', wish: s.wish, at: s.at, id: s.id } : { action: 'remove', now: true }),
-  hereList: (what: { source: string; id?: string; name?: string }) => request<{ list: string; songs: HereListed[]; playlist_id?: string; listening?: PlaylistListening }>('GET', `/api/here?${new URLSearchParams(Object.entries(what).filter(([, v]) => v) as [string, string][])}`),
+  hereList: (what: { source: string; id?: string; name?: string }) => request<{ list: string; songs: HereListed[]; playlist_id?: string; listening?: PlaylistListening; resume?: PlaylistResume | null }>('GET', `/api/here?${new URLSearchParams(Object.entries(what).filter(([, v]) => v) as [string, string][])}`),
   home: () => request<HomeStatus>('GET', '/api/home'),
   setHome: (enabled: boolean) => request<HomeStatus>('PUT', '/api/home', { enabled }),
   homeToken: () => request<{ token: string }>('POST', '/api/home/token'),

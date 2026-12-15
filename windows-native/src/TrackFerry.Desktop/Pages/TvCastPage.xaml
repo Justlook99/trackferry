@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Background="Transparent">
 
-    <Grid Padding="32,10,32,108" RowSpacing="18">
+    <Grid Padding="32,10,32,0" RowSpacing="18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -19,7 +19,7 @@
         </Grid>
 
         <ScrollViewer Grid.Row="1">
-            <StackPanel Spacing="18" Padding="0,0,6,12">
+            <StackPanel Spacing="18" Padding="0,0,6,116">
                 <!-- Android TV 配对输入栏 -->
                 <Border x:Name="PairPanel" CornerRadius="16" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="18,14">
                     <StackPanel Spacing="10">

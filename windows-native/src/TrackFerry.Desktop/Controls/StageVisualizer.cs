@@ -169,6 +169,20 @@ public sealed class StageVisualizer : UserControl
 
     public void Redraw() => _canvas.Invalidate();
 
+    private float _drawnArm = -1, _drawnEnergy = -1;
+
+    /// <summary>
+    /// 封面前那层自上次画过以后有没有变。多数显示方式前面没东西或是静止的高光，不必跟着每帧重画；
+    /// 换显示方式、换颜色和改大小时另有一次重画。
+    /// </summary>
+    internal bool Moving => Source is { } s && CoverStyle switch
+    {
+        "orbit" => true,
+        "vinyl" => Math.Abs(s.Arm - _drawnArm) > 0.001f,
+        "glass" => Math.Abs(s.Energy - _drawnEnergy) > 0.02f,
+        _ => false,
+    };
+
     private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
         var s = Source;
@@ -214,37 +228,32 @@ public sealed class StageVisualizer : UserControl
         ? Color.FromArgb((byte)Math.Clamp(alpha * 255, 0, 255), 255, 255, 255)
         : WithAlpha(Palette.Ink, alpha * 0.8);
 
-    private CanvasGradientStop[] SpectralStops(double alpha)
-    {
-        var n = 2;
-        var stops = new CanvasGradientStop[n];
-        for (var i = 0; i < n; i++)
-        {
-            var t = i / (double)(n - 1);
-            stops[i] = new CanvasGradientStop { Position = (float)t, Color = Spectral(t, alpha) };
-        }
-        return stops;
-    }
+    // 柔光用的效果建一次反复用，每帧只换底片
+    private readonly GaussianBlurEffect _soft = new() { BorderMode = EffectBorderMode.Soft, Optimization = EffectOptimization.Speed };
+    private readonly OpacityEffect _faded = new();
 
     /// <summary>先画到一张底片上，再叠一层高斯柔光，亮部才有发光感。</summary>
     private void WithGlow(ICanvasResourceCreator rc, CanvasDrawingSession ds, float blur, float glowOpacity, Action<CanvasDrawingSession> draw)
     {
         using var list = new CanvasCommandList(rc);
         using (var inner = list.CreateDrawingSession()) draw(inner);
-        using var soft = new GaussianBlurEffect { Source = list, BlurAmount = blur, BorderMode = EffectBorderMode.Soft };
-        using var faded = new OpacityEffect { Source = soft, Opacity = glowOpacity };
+        _soft.Source = list;
+        _soft.BlurAmount = blur;
+        _faded.Source = _soft;
+        _faded.Opacity = glowOpacity;
         if (Palette.IsDark)
         {
             var old = ds.Blend;
             ds.Blend = CanvasBlend.Add;
-            ds.DrawImage(faded);
+            ds.DrawImage(_faded);
             ds.Blend = old;
         }
         else
         {
-            ds.DrawImage(faded);
+            ds.DrawImage(_faded);
         }
         ds.DrawImage(list);
+        _soft.Source = null; // 底片马上释放，别留着引用
     }
 
     // ───────────────────────── 底部音波 ─────────────────────────
@@ -258,6 +267,8 @@ public sealed class StageVisualizer : UserControl
         var right = w - WaveSide;
         if (right - left < 80) return;
 
+        // 没点亮的小点几乎透明，直接画；放进柔光里要多画一遍，又看不出差别
+        if (WaveStyle == "dots") DrawDotMatrix(ds, left, right, top, baseY, s, lit: false);
         WithGlow(rc, ds, Palette.IsDark ? 5f : 3f, Palette.IsDark ? 0.45f : 0.18f, g =>
         {
             switch (WaveStyle)
@@ -265,7 +276,7 @@ public sealed class StageVisualizer : UserControl
                 case "bars": DrawDottedBars(g, left, right, top, baseY, s); break;
                 case "blocks": DrawLevelBlocks(g, left, right, top, baseY, s); break;
                 case "mirror": DrawMirrorDots(g, left, right, top, baseY, s); break;
-                case "dots": DrawDotMatrix(g, left, right, top, baseY, s); break;
+                case "dots": DrawDotMatrix(g, left, right, top, baseY, s, lit: true); break;
                 default: DrawFlowCurves(rc, g, left, right, top, baseY, s); break;
             }
         });
@@ -368,8 +379,8 @@ public sealed class StageVisualizer : UserControl
         }
     }
 
-    /// <summary>点阵：整片点阵都在，被音乐点亮的那部分变大变亮，熄灭处只剩细小的底点。</summary>
-    private void DrawDotMatrix(CanvasDrawingSession g, float left, float right, float top, float baseY, StageSpectrum s)
+    /// <summary>点阵：整片点阵都在，被音乐点亮的那部分变大变亮，熄灭处只剩细小的底点。lit 选这次画哪一种。</summary>
+    private void DrawDotMatrix(CanvasDrawingSession g, float left, float right, float top, float baseY, StageSpectrum s, bool lit)
     {
         var cols = Math.Clamp((int)((right - left) / 7), 64, 220);
         const int rows = 8;
@@ -381,15 +392,16 @@ public sealed class StageVisualizer : UserControl
         for (var c = 0; c < cols; c++)
         {
             var t = c / (double)(cols - 1);
-            var lit = BandAt(s, t) * rows;
+            var level = BandAt(s, t) * rows;
             var x = left + stepX * (c + 0.5f);
             // 一道很淡的亮带从左往右扫，静音时点阵也不死板
             var shine = Math.Max(0, 1 - Math.Abs(t - sweep) * 9) * 0.25;
             for (var k = 0; k < rows; k++)
             {
+                var on = Math.Clamp(level - k, 0, 1);
+                if (on > 0.04 != lit) continue;
                 var y = baseY - stepY * (k + 0.5f);
-                var on = Math.Clamp(lit - k, 0, 1);
-                if (on > 0.04)
+                if (lit)
                 {
                     g.FillCircle(x, y, rMax * (0.55f + 0.45f * (float)on), Spectral(t, 0.4 + 0.6 * on));
                 }
@@ -401,64 +413,196 @@ public sealed class StageVisualizer : UserControl
         }
     }
 
-    /// <summary>流光曲线：三条错开的平滑曲线，主线渐变描边、底下淡淡的光幕，波峰上有亮点。</summary>
+    // 每帧都用的描边样式和曲线点，建一次反复用
+    private readonly CanvasStrokeStyle _flowStroke = new() { StartCap = CanvasCapStyle.Round, EndCap = CanvasCapStyle.Round, LineJoin = CanvasLineJoin.Round };
+    private readonly Vector2[] _flowUpper = new Vector2[FlowPoints], _flowLower = new Vector2[FlowPoints];
+    private readonly float[] _flowSpec = new float[FlowPoints];
+    private const int FlowPoints = 48;
+    private const int FlowStops = 7;
+    // 两端收尖和渐变淡出只跟位置有关，算一次就够
+    private static readonly float[] FlowEnvelope = Taper(FlowPoints, 1.65);
+    private static readonly float[] FlowFade = Taper(FlowStops, 0.85);
+
+    /// <summary>末点的正弦会因误差略小于 0，不夹住开方就成了 NaN。</summary>
+    private static float[] Taper(int count, double power)
+    {
+        var values = new float[count];
+        for (var i = 0; i < count; i++) values[i] = (float)Math.Pow(Math.Max(0, Math.Sin(i / (double)(count - 1) * Math.PI)), power);
+        return values;
+    }
+
+    // 三层交错液态丝绸光带（由远及近，叠加出柔润通透的极光纵深感）
+    private readonly record struct FlowLayer(float Speed, float Freq, float Phase, float Scale, float FillAlpha, float LineAlpha, float Thickness);
+    private static readonly FlowLayer[] DarkFlow =
+    [
+        new(1.15f, 2.2f, 2.1f, 0.72f, 0.14f, 0.34f, 1.1f),
+        new(-1.55f, 3.1f, 4.4f, 0.86f, 0.20f, 0.56f, 1.5f),
+        new(2.05f, 2.6f, 0.0f, 1.00f, 0.30f, 0.94f, 2.2f),
+    ];
+    private static readonly FlowLayer[] LightFlow =
+    [
+        new(1.15f, 2.2f, 2.1f, 0.72f, 0.10f, 0.24f, 1.1f),
+        new(-1.55f, 3.1f, 4.4f, 0.86f, 0.15f, 0.42f, 1.5f),
+        new(2.05f, 2.6f, 0.0f, 1.00f, 0.22f, 0.80f, 2.2f),
+    ];
+
+    /// <summary>液态丝绸流光波：多层相位交错的对称光绸丝带 + 游走流光高光丝线 + 鼓点呼吸柔光，零锯齿。</summary>
     private void DrawFlowCurves(ICanvasResourceCreator rc, CanvasDrawingSession g, float left, float right, float top, float baseY, StageSpectrum s)
     {
-        const int pts = 40;
+        const int pts = FlowPoints;
+        var round = _flowStroke;
         var span = baseY - top;
-        using var stroke = new CanvasLinearGradientBrush(rc, SpectralStops(1))
-        {
-            StartPoint = new Vector2(left, 0),
-            EndPoint = new Vector2(right, 0),
-        };
-        using var round = new CanvasStrokeStyle { StartCap = CanvasCapStyle.Round, EndCap = CanvasCapStyle.Round, LineJoin = CanvasLineJoin.Round };
+        var midY = top + span * 0.56f;
+        var maxHalf = span * 0.48f;
+        var width = right - left;
+        var dark = Palette.IsDark;
 
-        for (var layer = 2; layer >= 0; layer--)
+        // 提取 4 个频段能量（低频鼓点 / 暖中低 / 旋律中高 / 泛音高亮），驱动丝滑谐波而非锯齿折线
+        float AvgBand(int start, int end)
         {
-            var p = new Vector2[pts];
-            var amp = layer switch { 0 => 0.92, 1 => 0.66, _ => 0.44 };
-            var shift = layer * 1.9;
+            float sum = 0;
+            var count = Math.Max(1, end - start);
+            for (var i = start; i < end && i < StageSpectrum.Count; i++) sum += s.Bands[i];
+            return sum / count;
+        }
+        var bass = MathF.Sqrt(Math.Clamp(s.Bass, 0f, 1f));
+        var midLow = MathF.Sqrt(Math.Clamp(AvgBand(6, 18), 0f, 1f));
+        var midHigh = MathF.Sqrt(Math.Clamp(AvgBand(18, 36), 0f, 1f));
+        var treble = MathF.Sqrt(Math.Clamp(AvgBand(36, 56), 0f, 1f));
+        var energy = MathF.Sqrt(Math.Clamp(s.Energy, 0f, 1f));
+        var beatLift = 1f + s.Beat * 0.24f;
+        var time = (float)s.Time;
+
+        // 沿水平方向构造三色流光渐变，带一道缓慢游走的柔亮光段
+        var sheen = (float)((s.Time * 0.22) % 1.0);
+        Color RibbonColor(double t, double alpha)
+        {
+            var baseCol = Spectral(t, 1.0);
+            var mix = Math.Max(0, 1.0 - Math.Abs(t - sheen) * 3.8);
+            var hi = dark ? Color.FromArgb(255, 255, 255, 255) : Palette.StoneHi;
+            var r = (byte)Math.Clamp(baseCol.R + (hi.R - baseCol.R) * mix * (dark ? 0.42 : 0.28), 0, 255);
+            var gr = (byte)Math.Clamp(baseCol.G + (hi.G - baseCol.G) * mix * (dark ? 0.42 : 0.28), 0, 255);
+            var b = (byte)Math.Clamp(baseCol.B + (hi.B - baseCol.B) * mix * (dark ? 0.42 : 0.28), 0, 255);
+            return Color.FromArgb((byte)Math.Clamp(alpha * 255, 0, 255), r, gr, b);
+        }
+
+        // 各层颜色一样，只差浓淡：一帧只建一支渐变，画之前改不透明度
+        var stops = new CanvasGradientStop[FlowStops];
+        for (var i = 0; i < stops.Length; i++)
+        {
+            var pos = i / (double)(stops.Length - 1);
+            stops[i] = new CanvasGradientStop { Position = (float)pos, Color = RibbonColor(pos, FlowFade[i]) };
+        }
+        using var flow = new CanvasLinearGradientBrush(rc, stops)
+        {
+            StartPoint = new Vector2(left, midY),
+            EndPoint = new Vector2(right, midY),
+        };
+
+        // 5 抽头空间平滑取局部频谱，让丝带保留真实乐句轮廓但不出现任何毛刺锯齿
+        float SmoothBand(double t)
+        {
+            var c = BandAt(s, t);
+            var l1 = BandAt(s, Math.Max(0, t - 0.035));
+            var r1 = BandAt(s, Math.Min(1, t + 0.035));
+            var l2 = BandAt(s, Math.Max(0, t - 0.075));
+            var r2 = BandAt(s, Math.Min(1, t + 0.075));
+            return c * 0.34f + (l1 + r1) * 0.23f + (l2 + r2) * 0.10f;
+        }
+
+        // 三层共用同一份局部频谱
+        for (var i = 0; i < pts; i++) _flowSpec[i] = MathF.Sqrt(Math.Clamp(SmoothBand(i / (double)(pts - 1)), 0f, 1f));
+
+        var upper = _flowUpper;
+        var lower = _flowLower;
+
+        foreach (var cfg in dark ? DarkFlow : LightFlow)
+        {
             for (var i = 0; i < pts; i++)
             {
                 var t = i / (double)(pts - 1);
-                var env = Math.Pow(Math.Sin(t * Math.PI), 0.7);
-                var drift = Math.Sin(s.Time * (1.1 + layer * 0.35) + t * 7 + shift) * 0.5 + 0.5;
-                var v = BandAt(s, t) * 0.82 + drift * 0.18 * (s.Playing ? 1 : 0.3);
-                p[i] = new Vector2(left + (right - left) * (float)t, baseY - (float)(Math.Max(0.015, v * env * amp) * span));
+                var x = left + width * (float)t;
+                var env = FlowEnvelope[i]; // 两端柔和收尖融进空气
+                var localSpec = _flowSpec[i];
+
+                var w1 = MathF.Sin((float)(t * Math.PI * cfg.Freq) + time * cfg.Speed + cfg.Phase) * (0.42f + bass * 0.58f);
+                var w2 = MathF.Sin((float)(t * Math.PI * (cfg.Freq * 1.85f)) - time * (cfg.Speed * 1.32f) + cfg.Phase * 1.4f) * (0.28f + midLow * 0.48f);
+                var w3 = MathF.Cos((float)(t * Math.PI * (cfg.Freq * 2.9f)) + time * (cfg.Speed * 1.8f)) * (0.14f + midHigh * 0.32f + treble * 0.18f);
+
+                // 脊线偏移（丝绸整体波浪感）+ 丝带厚度（随音乐能量舒张）
+                var crest = (w1 * 0.52f + w2 * 0.32f + w3 * 0.16f) * env * maxHalf * cfg.Scale * (0.38f + energy * 0.72f) * beatLift;
+                var thickness = (0.12f + localSpec * 0.44f + energy * 0.24f) * env * maxHalf * cfg.Scale * beatLift;
+                var asym = (w2 - w3) * 0.26f * thickness;
+
+                upper[i] = new Vector2(x, midY + crest - thickness + asym);
+                lower[i] = new Vector2(x, midY + crest * 0.55f + thickness * 0.82f + asym * 0.4f);
             }
 
-            using var line = Smooth(rc, p, false, baseY);
-            if (layer == 0)
+            // 1. 丝绸光带柔和半透明填充
+            using (var ribbonGeo = SmoothRibbon(rc, upper, lower))
             {
-                using var fillPath = Smooth(rc, p, true, baseY);
-                using var curtain = new CanvasLinearGradientBrush(rc, new[]
-                {
-                    new CanvasGradientStop { Position = 0, Color = Spectral(0.45, Palette.IsDark ? 0.30 : 0.18) },
-                    new CanvasGradientStop { Position = 1, Color = Spectral(0.45, 0) },
-                })
-                {
-                    StartPoint = new Vector2(0, top),
-                    EndPoint = new Vector2(0, baseY),
-                };
-                g.FillGeometry(fillPath, curtain);
-                g.DrawGeometry(line, stroke, 3.2f, round);
-
-                // 波峰处点一颗亮珠
-                for (var i = 2; i < pts - 2; i++)
-                {
-                    if (p[i].Y < p[i - 1].Y && p[i].Y <= p[i + 1].Y && baseY - p[i].Y > span * 0.22)
-                    {
-                        g.FillCircle(p[i], 3.2f, Glint(0.95));
-                    }
-                }
+                flow.Opacity = cfg.FillAlpha;
+                g.FillGeometry(ribbonGeo, flow);
             }
-            else
+
+            // 2. 丝绸上沿主光丝（流光亮点沿曲线平滑游走）
+            using (var topLine = Smooth(rc, upper, false, baseY))
             {
-                stroke.Opacity = layer == 1 ? 0.55f : 0.32f;
-                g.DrawGeometry(line, stroke, layer == 1 ? 2.0f : 1.4f, round);
-                stroke.Opacity = 1;
+                flow.Opacity = cfg.LineAlpha;
+                g.DrawGeometry(topLine, flow, cfg.Thickness, round);
+            }
+
+            // 3. 丝绸下沿细回声丝线，强化玻璃水波折光感
+            using (var botLine = Smooth(rc, lower, false, baseY))
+            {
+                flow.Opacity = cfg.LineAlpha * 0.48f;
+                g.DrawGeometry(botLine, flow, MathF.Max(0.9f, cfg.Thickness * 0.55f), round);
             }
         }
+
+        // 中心极细水平光丝 + 鼓点柔光核：稳住整条丝绸波的视觉重心
+        flow.Opacity = dark ? 0.32f + s.Beat * 0.28f : 0.20f + s.Beat * 0.18f;
+        g.DrawLine(new Vector2(left, midY), new Vector2(right, midY), flow, 1.0f, round);
+        if (s.Beat > 0.08f)
+        {
+            using var pulseGlow = new CanvasRadialGradientBrush(rc, new[]
+            {
+                new CanvasGradientStop { Position = 0f, Color = Glint((dark ? 0.28 : 0.14) * s.Beat) },
+                new CanvasGradientStop { Position = 1f, Color = Glint(0) },
+            })
+            {
+                Center = new Vector2(left + width * 0.5f, midY),
+                RadiusX = width * 0.36f,
+                RadiusY = maxHalf * 0.65f,
+            };
+            g.FillEllipse(pulseGlow.Center, pulseGlow.RadiusX, pulseGlow.RadiusY, pulseGlow);
+        }
+    }
+
+    /// <summary>把上下两条曲线用 Catmull-Rom 三次贝塞尔首尾平滑闭合成一条液态丝绸光带。</summary>
+    private static CanvasGeometry SmoothRibbon(ICanvasResourceCreator rc, Vector2[] upper, Vector2[] lower)
+    {
+        using var pb = new CanvasPathBuilder(rc);
+        pb.BeginFigure(upper[0]);
+        for (var i = 0; i < upper.Length - 1; i++)
+        {
+            var p0 = i > 0 ? upper[i - 1] : upper[i];
+            var p1 = upper[i];
+            var p2 = upper[i + 1];
+            var p3 = i + 2 < upper.Length ? upper[i + 2] : p2;
+            pb.AddCubicBezier(p1 + (p2 - p0) / 6f, p2 - (p3 - p1) / 6f, p2);
+        }
+        pb.AddLine(lower[^1]);
+        for (var i = lower.Length - 1; i > 0; i--)
+        {
+            var p0 = i + 1 < lower.Length ? lower[i + 1] : lower[i];
+            var p1 = lower[i];
+            var p2 = lower[i - 1];
+            var p3 = i - 2 >= 0 ? lower[i - 2] : p2;
+            pb.AddCubicBezier(p1 + (p2 - p0) / 6f, p2 - (p3 - p1) / 6f, p2);
+        }
+        pb.EndFigure(CanvasFigureLoop.Closed);
+        return CanvasGeometry.CreatePath(pb);
     }
 
     /// <summary>把点串成连续三次贝塞尔（Catmull-Rom），closed 时向下封口用来填色。</summary>
@@ -519,6 +663,10 @@ public sealed class StageVisualizer : UserControl
                 DrawHalo(rc, ds, c, r, s, 1.3f);
                 WithGlow(rc, ds, 4f, Palette.IsDark ? 0.9f : 0.3f, g => DrawOrbits(g, c, r, s, front: false));
                 break;
+            case "glass":
+                DrawHalo(rc, ds, c, r * 1.12f, s, 1.32f);
+                DrawCrystalBackShadow(rc, ds, c, r);
+                break;
             default:
                 DrawHalo(rc, ds, c, r * 1.05f, s, 1.25f);
                 break;
@@ -527,6 +675,7 @@ public sealed class StageVisualizer : UserControl
 
     private void DrawCoverFront(CanvasDrawingSession ds, float w, float h, StageSpectrum s)
     {
+        (_drawnArm, _drawnEnergy) = (s.Arm, s.Energy);
         var c = new Vector2(w / 2, h / 2);
         var r = (float)CoverRadius;
         switch (CoverStyle)
@@ -536,6 +685,9 @@ public sealed class StageVisualizer : UserControl
                 break;
             case "orbit":
                 DrawOrbits(ds, c, r, s, front: true);
+                break;
+            case "glass":
+                DrawCrystalSticker(ds, c, r, s);
                 break;
             case "ripple":
                 // 玻璃唱盘的高光边：上亮下暗
@@ -572,6 +724,129 @@ public sealed class StageVisualizer : UserControl
             RadiusY = r * reach,
         };
         ds.FillCircle(c, r * reach, brush);
+    }
+
+    /// <summary>水晶贴底层立体贴合投影与透底微折射光。</summary>
+    private void DrawCrystalBackShadow(ICanvasResourceCreator rc, CanvasDrawingSession ds, Vector2 c, float r)
+    {
+        var dark = Palette.IsDark;
+        var rect = new Rect(c.X - r, c.Y - r + 7, r * 2, r * 2);
+        using var shadowGeo = CanvasGeometry.CreateRoundedRectangle(rc, rect, 28f, 28f);
+        ds.FillGeometry(shadowGeo, Color.FromArgb((byte)(dark ? 78 : 34), 0, 0, 0));
+    }
+
+    /// <summary>光学水晶贴封层：曲面滴胶弧光 + 5px 厚水晶折射倒角 + 内部焦散反光 + 锐利镜面棱边。</summary>
+    private void DrawCrystalSticker(CanvasDrawingSession ds, Vector2 c, float r, StageSpectrum s)
+    {
+        var dark = Palette.IsDark;
+        const float corner = 26f;
+        var rect = new Rect(c.X - r, c.Y - r, r * 2, r * 2);
+        using var clipGeo = CanvasGeometry.CreateRoundedRectangle(ds, rect, corner, corner);
+        using (ds.CreateLayer(1f, clipGeo))
+        {
+            // 1. 水晶贴隆起曲面：上方自然柔和弧形镜面反射（非生硬斜条）
+            var domeCenter = new Vector2(c.X - r * 0.14f, c.Y - r * 0.92f);
+            using (var domeBrush = new CanvasRadialGradientBrush(ds, new[]
+            {
+                new CanvasGradientStop { Position = 0f, Color = Color.FromArgb((byte)(dark ? 116 : 138), 255, 255, 255) },
+                new CanvasGradientStop { Position = 0.56f, Color = Color.FromArgb((byte)(dark ? 44 : 58), 255, 255, 255) },
+                new CanvasGradientStop { Position = 0.88f, Color = Color.FromArgb((byte)(dark ? 14 : 20), 255, 255, 255) },
+                new CanvasGradientStop { Position = 1f, Color = Color.FromArgb(0, 255, 255, 255) },
+            })
+            {
+                Center = domeCenter,
+                RadiusX = r * 1.38f,
+                RadiusY = r * 0.94f,
+            })
+            {
+                ds.FillEllipse(domeCenter, r * 1.38f, r * 0.94f, domeBrush);
+            }
+
+            // 2. 顶部极细腻曲面高光月牙缘（强化滴胶水晶的饱满弧度）
+            var crestCenter = new Vector2(c.X - r * 0.08f, c.Y - r * 0.72f);
+            using (var crestBrush = new CanvasRadialGradientBrush(ds, new[]
+            {
+                new CanvasGradientStop { Position = 0f, Color = Color.FromArgb((byte)(dark ? 68 : 88), 255, 255, 255) },
+                new CanvasGradientStop { Position = 0.72f, Color = Color.FromArgb(0, 255, 255, 255) },
+            })
+            {
+                Center = crestCenter,
+                RadiusX = r * 0.78f,
+                RadiusY = r * 0.30f,
+            })
+            {
+                ds.FillEllipse(crestCenter, r * 0.78f, r * 0.30f, crestBrush);
+            }
+
+            // 3. 水晶砖内部底缘折射焦散光（光线穿过厚玻璃在底角折回，随音乐能量微息）
+            var breath = 0.88f + s.Energy * 0.24f;
+            var causticCenter = new Vector2(c.X + r * 0.22f, c.Y + r * 0.96f);
+            var tint = Spectral(0.68, 1.0);
+            using (var caustic = new CanvasRadialGradientBrush(ds, new[]
+            {
+                new CanvasGradientStop { Position = 0f, Color = Color.FromArgb((byte)Math.Clamp((dark ? 88 : 74) * breath, 0, 255), 255, 255, 255) },
+                new CanvasGradientStop { Position = 0.45f, Color = WithAlpha(tint, (dark ? 0.26 : 0.18) * breath) },
+                new CanvasGradientStop { Position = 1f, Color = Color.FromArgb(0, 255, 255, 255) },
+            })
+            {
+                Center = causticCenter,
+                RadiusX = r * 0.95f,
+                RadiusY = r * 0.42f,
+            })
+            {
+                ds.FillEllipse(causticCenter, r * 0.95f, r * 0.42f, caustic);
+            }
+
+            // 4. 5.5px 厚水晶折射倒角带（四周像真实 5mm 光学透明玻璃边缘的折光厚度）
+            const float bevelInset = 3.2f;
+            var bevelRect = new Rect(rect.X + bevelInset, rect.Y + bevelInset, rect.Width - bevelInset * 2, rect.Height - bevelInset * 2);
+            using (var bevelBrush = new CanvasLinearGradientBrush(ds, new[]
+            {
+                new CanvasGradientStop { Position = 0f, Color = Color.FromArgb((byte)(dark ? 118 : 148), 255, 255, 255) },
+                new CanvasGradientStop { Position = 0.35f, Color = Color.FromArgb((byte)(dark ? 28 : 38), 255, 255, 255) },
+                new CanvasGradientStop { Position = 0.68f, Color = Color.FromArgb((byte)(dark ? 22 : 18), 0, 0, 0) },
+                new CanvasGradientStop { Position = 1f, Color = Color.FromArgb((byte)(dark ? 96 : 112), 255, 255, 255) },
+            })
+            {
+                StartPoint = new Vector2((float)rect.X, (float)rect.Y),
+                EndPoint = new Vector2((float)(rect.X + rect.Width), (float)(rect.Y + rect.Height)),
+            })
+            {
+                ds.DrawRoundedRectangle(bevelRect, corner - bevelInset, corner - bevelInset, bevelBrush, 5.5f);
+            }
+
+            // 5. 内侧晶面折光细线（玻璃厚度内缘的极细折射边界）
+            const float innerInset = 6.4f;
+            var innerRect = new Rect(rect.X + innerInset, rect.Y + innerInset, rect.Width - innerInset * 2, rect.Height - innerInset * 2);
+            using (var innerLine = new CanvasLinearGradientBrush(ds, new[]
+            {
+                new CanvasGradientStop { Position = 0f, Color = Color.FromArgb((byte)(dark ? 72 : 84), 255, 255, 255) },
+                new CanvasGradientStop { Position = 0.5f, Color = Color.FromArgb(14, 255, 255, 255) },
+                new CanvasGradientStop { Position = 1f, Color = Color.FromArgb((byte)(dark ? 54 : 62), 255, 255, 255) },
+            })
+            {
+                StartPoint = new Vector2((float)rect.X, (float)rect.Y),
+                EndPoint = new Vector2((float)(rect.X + rect.Width), (float)(rect.Y + rect.Height)),
+            })
+            {
+                ds.DrawRoundedRectangle(innerRect, corner - innerInset, corner - innerInset, innerLine, 0.9f);
+            }
+        }
+
+        // 6. 最外缘锐利镜面水晶棱线（左上纯白高光，右下清透折光）
+        var rimRect = new Rect(rect.X + 0.75, rect.Y + 0.75, rect.Width - 1.5, rect.Height - 1.5);
+        using var outerRim = new CanvasLinearGradientBrush(ds, new[]
+        {
+            new CanvasGradientStop { Position = 0f, Color = Color.FromArgb(232, 255, 255, 255) },
+            new CanvasGradientStop { Position = 0.28f, Color = Color.FromArgb(110, 255, 255, 255) },
+            new CanvasGradientStop { Position = 0.55f, Color = Color.FromArgb((byte)(dark ? 36 : 44), 255, 255, 255) },
+            new CanvasGradientStop { Position = 1f, Color = Color.FromArgb(165, 255, 255, 255) },
+        })
+        {
+            StartPoint = new Vector2((float)rect.X, (float)rect.Y),
+            EndPoint = new Vector2((float)(rect.X + rect.Width), (float)(rect.Y + rect.Height)),
+        };
+        ds.DrawRoundedRectangle(rimRect, corner - 0.75f, corner - 0.75f, outerRim, 1.5f);
     }
 
     /// <summary>黑胶唱盘：细密纹路、两道不随盘转的反光、随盘转的几道暗纹，转起来才看得出来。</summary>
@@ -678,7 +953,7 @@ public sealed class StageVisualizer : UserControl
         var end = pivot + dir * len;
         var bend = pivot + dir * (len * 0.78f);
 
-        using var round = new CanvasStrokeStyle { StartCap = CanvasCapStyle.Round, EndCap = CanvasCapStyle.Round };
+        var round = _flowStroke;
         // 影子
         var sh = new Vector2(4, 7);
         ds.DrawLine(pivot + sh, bend + sh, Color.FromArgb(60, 0, 0, 0), 6f, round);

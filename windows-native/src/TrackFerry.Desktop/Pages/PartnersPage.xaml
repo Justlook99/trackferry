@@ -140,15 +140,19 @@
                             <StackPanel Grid.Column="1" Spacing="12" VerticalAlignment="Center">
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="1. 扫码赞赏" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
-                                    <TextBlock Text="多少都是心意，V50 随缘。" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
+                                    <TextBlock Text="多少都是心意，不设门槛。赞赏满 ¥20 可凭单号自助进「微信老祖群」，和同好深聊音箱玩法、需求优先琢磨。" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="2. 留一句话" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
-                                    <TextBlock Text="想留在船上的名字和想说的话，写在赞赏留言里。" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
+                                    <TextBlock Text="想留在船上的名字和想说的话，写在赞赏留言里；忘了写也没关系，登船后随时能凭单号改。" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" />
                                 </StackPanel>
-                                <StackPanel Spacing="4">
-                                    <TextBlock Text="3. 登船" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
-                                    <TextBlock Text="记上之后，你会出现在这面墙上，还有一张自己的登船证。想换头像、名字或补一句留言，可凭收款单号自助修改一次，或进 QQ 交流群 126231567 找作者。" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" />
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="3. 登船与进群" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                                    <TextBlock Text="记上之后你会出现在这面墙上，还有一张专属登船证；凭收款单号可改头像与留名，满 ¥20 直接领 7 天老祖群码，或先来 QQ 群 126231567 唠嗑。" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                        <HyperlinkButton Content="老祖群 · 自助入群 / 修改名片 →" NavigateUri="https://tfapi.iuio.de/claim" Padding="0" FontSize="12.5" FontWeight="SemiBold" />
+                                        <HyperlinkButton Content="QQ 交流群一键加群 →" NavigateUri="https://qm.qq.com/q/BiVvUNeUiA" Padding="0" FontSize="12.5" />
+                                    </StackPanel>
                                 </StackPanel>
                             </StackPanel>
                         </Grid>
@@ -159,7 +163,7 @@
 
         <!-- 1:1 Web Pass：TRACKFERRY · 登船证弹窗（实底不透字，遮罩/× 必关） -->
         <Grid x:Name="BoardingPassOverlay" Visibility="Collapsed">
-            <Border Background="#48000000" Tapped="OnClosePassTapped" />
+            <Border Background="{ThemeResource TfScrimBrush}" Tapped="OnClosePassTapped" />
             <Border
                 Width="380"
                 HorizontalAlignment="Center"

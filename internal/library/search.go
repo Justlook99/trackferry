@@ -12,30 +12,37 @@ import (
 
 // index is immutable once built.
 type index struct {
-	rows     []store.TrackRow
-	stored   map[int]store.TrackRow // rows as saved, where the index reads them otherwise
-	loose    map[string][]int       // songs titled "A - B" whose singer nobody names, under both halves
-	byTitle  map[string][]int       // normalised full and plain titles
-	byArtist map[string][]int
-	byPath   map[string]int
-	byID     map[int64]int
-	hay      []string // normalised title, artist and album, for Find
-	albums   []Album  // newest first
-	artists  []Artist // most songs first
-	catalog  func() catalog
-	tracks   func() trackOrder
-	covers   map[string]bool            // local cover IDs some song uses
-	twins    map[int64][]store.TrackRow // by the ID of a song shown, its copies in other sources (see twin)
+	rows          []store.TrackRow
+	stored        map[int]store.TrackRow // rows as saved, where the index reads them otherwise
+	loose         map[string][]int       // songs titled "A - B" whose singer nobody names, under both halves
+	byTitle       map[string][]int       // normalised full and plain titles
+	byArtist      map[string][]int
+	byArtistHan   map[string][]int // 高信任中文简称索引（如 "邓紫棋" → G.E.M.邓紫棋），不影响歌手页分组
+	hanClash      map[string]bool  // 中文简称分属几位歌手（"小鱼" → DJ小鱼、MC小鱼）：只说简称时不替人挑
+	byArtistLatin map[string][]int // 低信任拉丁简称索引（如 "gem"、"eric"），仅在受限场景兜底
+	byPath        map[string]int
+	byID          map[int64]int
+	hay           []string // normalised title, artist and album, for Find
+	albums        []Album  // newest first
+	artists       []Artist // most songs first
+	catalog       func() catalog
+	tracks        func() trackOrder
+	covers        map[string]bool            // local cover IDs some song uses
+	twins         map[int64][]store.TrackRow // by the ID of a song shown, its copies in other sources (see twin)
 }
 
 func newIndex(rows []store.TrackRow) *index {
 	x := &index{rows: rows, byTitle: map[string][]int{}, byArtist: map[string][]int{},
+		byArtistHan: map[string][]int{}, byArtistLatin: map[string][]int{},
 		byPath: make(map[string]int, len(rows)), byID: make(map[int64]int, len(rows)), hay: make([]string, len(rows)), covers: map[string]bool{}}
 	// Singers are what tags credit; a file name's guess does not count.
 	singers := map[string]bool{}
 	for _, t := range rows {
 		if t.Tagged {
 			for _, a := range names.Artists(t.Artist) {
+				singers[a] = true
+			}
+			for _, a := range names.ArtistHanAliases(t.Artist) {
 				singers[a] = true
 			}
 		}
@@ -85,6 +92,27 @@ func newIndex(rows []store.TrackRow) *index {
 				x.byArtist[a] = append(x.byArtist[a], i)
 			}
 		}
+		seenHan, seenLatin := map[string]bool{}, map[string]bool{}
+		for _, a := range names.ArtistAliases(t.Artist) {
+			switch a.Kind {
+			case names.AliasHan:
+				if !seenHan[a.Name] {
+					seenHan[a.Name] = true
+					x.byArtistHan[a.Name] = append(x.byArtistHan[a.Name], i)
+				}
+			case names.AliasLatin:
+				if !seenLatin[a.Name] {
+					seenLatin[a.Name] = true
+					x.byArtistLatin[a.Name] = append(x.byArtistLatin[a.Name], i)
+				}
+			}
+		}
+	}
+	x.hanClash = map[string]bool{}
+	for a, ids := range x.byArtistHan {
+		if !x.oneSinger(ids, a) {
+			x.hanClash[a] = true
+		}
 	}
 	x.group()
 	x.catalog = catalogFor(x.albums, x.artists, rows, x.byArtist)
@@ -128,7 +156,12 @@ func (x *index) song(title, artist, request string) Result {
 	if want == "" {
 		return Result{}
 	}
-	var ms []Match
+	type ranked struct {
+		m    Match
+		tier names.MatchTier
+	}
+	var hits []ranked
+	bestTier := names.MatchNone
 	for _, i := range x.byTitle[want] {
 		t := x.rows[i]
 		if !t.Tagged && names.Norm(t.Artist) == want && names.Norm(t.Title) != want {
@@ -149,8 +182,15 @@ func (x *index) song(title, artist, request string) Result {
 				t.Title, t.Artist = b, a
 			}
 		}
-		if artist != "" && !names.ArtistMatch(t.Artist, artist) {
-			continue
+		tier := names.MatchExact
+		if artist != "" {
+			tier = names.ArtistMatchTier(t.Artist, artist)
+			if tier == names.MatchNone {
+				continue
+			}
+			if tier > bestTier {
+				bestTier = tier
+			}
 		}
 		score := formatRank(t) + 20*names.VersionPenalty(t.Title+" "+t.Album, request)
 		if names.Norm(t.Title) != want {
@@ -159,7 +199,23 @@ func (x *index) song(title, artist, request string) Result {
 		if t.Favorite {
 			score -= 5
 		}
-		ms = append(ms, Match{TrackRow: t, Score: score})
+		if artist != "" && tier < names.MatchExact {
+			score += 1
+		}
+		hits = append(hits, ranked{m: Match{TrackRow: t, Score: score}, tier: tier})
+	}
+	// 有全称命中时，分属几人的中文简称也不算（说 "小鱼" 就放小鱼的，不放 DJ小鱼、MC小鱼 的）。
+	clash := bestTier == names.MatchExact && x.hanClash[names.Norm(artist)]
+	var ms []Match
+	for _, h := range hits {
+		if clash && h.tier == names.MatchHanAlias {
+			continue
+		}
+		// 存在精确或中文简称命中时，丢弃低信任拉丁简称候选，避免同名歌撞车（如 Air 与 艾热AIR）。
+		if artist != "" && bestTier >= names.MatchHanAlias && h.tier == names.MatchLatinAlias {
+			continue
+		}
+		ms = append(ms, h.m)
 	}
 	sort.SliceStable(ms, func(i, j int) bool { return ms[i].Score < ms[j].Score })
 	res := Result{Matches: ms}
@@ -175,39 +231,28 @@ func (x *index) song(title, artist, request string) Result {
 			plain = ms
 		}
 		res.Artists, res.Ambiguous = groupArtists(plain)
+	} else if bestTier < names.MatchExact {
+		// 只靠简称对上，又是几位歌手的（"Eric" → 周兴哲、周传雄）：当同名歌处理，不按格式随便挑一个。
+		owners := make([]string, len(ms))
+		for i, m := range ms {
+			owners[i] = names.AliasOwner(m.Artist, artist)
+		}
+		if artists := names.GroupSingers(owners); len(artists) > 1 {
+			res.Artists, res.Ambiguous = artists, true
+		}
 	}
 	return res
 }
 
-// groupArtists merges credits that share a name ("周杰伦" and "周杰伦/费玉清" are one singer's
-// song) and reports whether more than one group is left.
+// groupArtists merges credits that share a name ("周杰伦" and "周杰伦/费玉清", or "邓紫棋" and
+// "G.E.M.邓紫棋" are one singer's song) and reports whether more than one group is left.
 func groupArtists(ms []Match) ([]string, bool) {
-	var sets []map[string]bool
-	var credits []string
-next:
-	for _, m := range ms {
-		as := names.Artists(m.Artist)
-		if len(as) == 0 {
-			continue
-		}
-		for _, s := range sets {
-			for _, a := range as {
-				if s[a] {
-					for _, b := range as {
-						s[b] = true
-					}
-					continue next
-				}
-			}
-		}
-		s := map[string]bool{}
-		for _, a := range as {
-			s[a] = true
-		}
-		sets = append(sets, s)
-		credits = append(credits, m.Artist)
+	credits := make([]string, len(ms))
+	for i, m := range ms {
+		credits[i] = m.Artist
 	}
-	return credits, len(credits) > 1
+	artists := names.GroupSingers(credits)
+	return artists, len(artists) > 1
 }
 
 // Split tries to read text as artist and title in either order, with or without a space
@@ -217,7 +262,7 @@ func (l *Library) Split(text, request string) (Result, string, string) {
 	x := l.idx
 	l.mu.RUnlock()
 	try := func(artist, title string) (Result, bool) {
-		if len(x.artist(artist)) == 0 {
+		if !x.hasArtistForSong(artist) {
 			return Result{}, false
 		}
 		r := x.song(title, artist, request)
@@ -260,12 +305,103 @@ func (l *Library) Artist(name string) (Match, int) {
 }
 
 // artist is an artist's songs, with those titled "A - B" where either half is the name.
+// 优先返回精确索引与高信任中文简称的合并曲目；两者皆空时，才允许低信任拉丁简称在无多歌手歧义的前提下兜底。
 func (x *index) artist(name string) []int {
-	n := names.Norm(strings.TrimSpace(name))
-	if len(x.loose[n]) == 0 {
-		return x.byArtist[n]
+	trimmed := strings.TrimSpace(name)
+	n := names.Norm(trimmed)
+	if n == "" {
+		return nil
 	}
-	return append(slices.Clone(x.byArtist[n]), x.loose[n]...)
+	ids := x.artistExactOrHan(n)
+	// 说全称（"G.E.M.邓紫棋"、"陈奕迅 (Eason Chan)"）和说中文名（"邓紫棋"）要得到同一批歌，
+	// 所以全称有歌时也按中文名再查一遍。合唱署名例外：它有自己的歌时不拆成各人的歌。
+	credits := 0
+	for range names.ArtistCredits(trimmed) {
+		credits++
+	}
+	if len(ids) == 0 || credits == 1 {
+		ids = x.withHanNames(ids, trimmed, n)
+	}
+	if len(ids) > 0 {
+		return ids
+	}
+	// 拉丁简称仅在精确与中文简称均无结果、且全部曲目归属同一主歌手时才兜底，防止撞名乱播。
+	if latin := x.byArtistLatin[n]; len(latin) > 0 && x.oneSinger(latin, n) {
+		return latin
+	}
+	return nil
+}
+
+// withHanNames 给 ids 补上按 name 的各个中文名查到的歌；头衔不同的（"MC小鱼" 与 "DJ小鱼"）不算。
+func (x *index) withHanNames(ids []int, name, n string) []int {
+	var seen map[int]bool
+	out := ids
+	for _, h := range names.ArtistHanNames(name) {
+		if h == n || x.hanClash[h] {
+			continue
+		}
+		loose := x.loose[h]
+		for _, i := range x.artistExactOrHan(h) {
+			if seen == nil {
+				out = slices.Clone(ids) // ids 可能就是索引里的切片
+				seen = make(map[int]bool, len(ids))
+				for _, j := range ids {
+					seen[j] = true
+				}
+			}
+			if !seen[i] && (names.SameArtist(x.rows[i].Artist, name) || slices.Contains(loose, i)) {
+				seen[i] = true
+				out = append(out, i)
+			}
+		}
+	}
+	return out
+}
+
+func (x *index) artistExactOrHan(n string) []int {
+	exact, loose, han := x.byArtist[n], x.loose[n], x.byArtistHan[n]
+	if x.hanClash[n] {
+		han = nil
+	}
+	if len(loose) == 0 && len(han) == 0 {
+		return exact
+	}
+	if len(exact) == 0 && len(loose) == 0 {
+		return han
+	}
+	out := make([]int, 0, len(exact)+len(loose)+len(han))
+	seen := make(map[int]bool, len(exact)+len(loose)+len(han))
+	for _, list := range [][]int{exact, loose, han} {
+		for _, i := range list {
+			if !seen[i] {
+				seen[i] = true
+				out = append(out, i)
+			}
+		}
+	}
+	return out
+}
+
+// hasArtistForSong 报告曲库中是否存在该歌手（含拉丁简称和分属几人的中文简称）；供带歌名交叉验证的场景使用。
+func (x *index) hasArtistForSong(name string) bool {
+	if len(x.artist(name)) > 0 {
+		return true
+	}
+	n := names.Norm(strings.TrimSpace(name))
+	return n != "" && len(x.byArtistLatin[n])+len(x.byArtistHan[n]) > 0
+}
+
+// oneSinger 报告这些歌里简称为 n 的是不是同一位歌手；一起唱过的嘉宾不算数。
+func (x *index) oneSinger(ids []int, n string) bool {
+	seen := map[string]bool{}
+	var owners []string
+	for _, i := range ids {
+		if a := x.rows[i].Artist; !seen[a] {
+			seen[a] = true
+			owners = append(owners, names.AliasOwner(a, n))
+		}
+	}
+	return len(names.GroupSingers(owners)) == 1
 }
 
 // Random returns any song.
@@ -343,8 +479,12 @@ func (l *Library) Count(artist string) int {
 	x := l.idx
 	l.mu.RUnlock()
 	n := 0
-	for _, a := range names.Artists(artist) {
-		n = max(n, len(x.byArtist[a])+len(x.loose[a]))
+	for credit := range names.ArtistCredits(artist) {
+		n = max(n, len(x.artist(credit)))
+		// 括号里外的名字各查一次："陈奕迅 (Eason Chan)" 也算陈奕迅的歌。
+		for _, a := range names.Artists(credit) {
+			n = max(n, len(x.byArtist[a])+len(x.loose[a]))
+		}
 	}
 	return n
 }

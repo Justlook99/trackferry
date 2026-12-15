@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Media;
 using System.Text.Json;
 using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.Desktop.Controls;
 using TrackFerry.Desktop.Services;
 using TrackFerry.Desktop.ViewModels;
 
@@ -21,6 +22,7 @@ public sealed partial class TrackTableView : UserControl
     public LibraryViewModel ViewModel { get; } = new();
 
     public string? SourcePlaylistId { get; set; }
+    private bool _sourceOrdered;
 
     public event EventHandler<TrackItem>? CommentsRequested;
 
@@ -31,13 +33,14 @@ public sealed partial class TrackTableView : UserControl
         SizeChanged += OnViewSizeChanged;
     }
 
-    public void BindTracks(IReadOnlyList<TrackItem> tracks, string? playlistId = null)
+    public void BindTracks(IReadOnlyList<TrackItem> tracks, string? playlistId = null, bool ordered = false)
     {
         _pageGeneration++;
         _pagedRepository = null;
         _nextPage = null;
         ViewModel.SetFilter(_query);
         SourcePlaylistId = playlistId;
+        _sourceOrdered = ordered;
         ViewModel.LoadExplicitTracks(tracks);
         UpdateSortHeaders();
     }
@@ -45,6 +48,7 @@ public sealed partial class TrackTableView : UserControl
     public Task BindPagedTracksAsync(CoreMusicRepository repository)
     {
         SourcePlaylistId = null;
+        _sourceOrdered = false;
         _pagedRepository = repository;
         return ResetPagesAsync();
     }
@@ -116,6 +120,12 @@ public sealed partial class TrackTableView : UserControl
             if (img is not null)
             {
                 img.Source = BrandAssets.CoverFor(track.CoverUri, track.AlbumTitle ?? track.Title, args.ItemIndex);
+            }
+            var srcIcon = FindDescendant<SourceBadgeControl>(root, "RowSourceIcon");
+            if (srcIcon is not null)
+            {
+                var srcKey = track.EffectiveSourceKey;
+                srcIcon.SetSource(track.IsMissing ? null : srcKey, track.Origin, size: 13);
             }
         }
     }
@@ -197,7 +207,7 @@ public sealed partial class TrackTableView : UserControl
                 {
                     await _services.PlaybackStore.SelectOutputTargetAsync(t);
                     var idx = ViewModel.DisplayedTracks.IndexOf(track);
-                    await _services.PlaybackStore.PlayQueueAsync(ViewModel.DisplayedTracks.ToList(), Math.Max(0, idx), SourcePlaylistId);
+                    await _services.PlaybackStore.PlayQueueAsync(ViewModel.DisplayedTracks.ToList(), Math.Max(0, idx), SourcePlaylistId, ordered: _sourceOrdered);
                 }
                 else
                 {
@@ -205,7 +215,7 @@ public sealed partial class TrackTableView : UserControl
                     var list = ViewModel.DisplayedTracks.ToList();
                     var at = list.IndexOf(track);
                     var ok = at >= 0
-                        ? await _services.PlaybackStore.PushQueueToTargetAsync(t, list, at, null, SourcePlaylistId)
+                        ? await _services.PlaybackStore.PushQueueToTargetAsync(t, list, at, null, SourcePlaylistId, ordered: _sourceOrdered)
                         : await _services.PlaybackStore.PushQueueToTargetAsync(t, new[] { track }, 0);
                     _services.MainWindow?.ShowToast(ok ? $"已将《{track.Title}》推送至 {t.Name}" : $"推送至 {t.Name} 失败");
                 }
@@ -222,7 +232,7 @@ public sealed partial class TrackTableView : UserControl
             var idx = ViewModel.DisplayedTracks.IndexOf(selected);
             if (idx >= 0)
             {
-                await _services.PlaybackStore.PlayQueueAsync(ViewModel.DisplayedTracks.ToList(), idx, SourcePlaylistId);
+                await _services.PlaybackStore.PlayQueueAsync(ViewModel.DisplayedTracks.ToList(), idx, SourcePlaylistId, ordered: _sourceOrdered);
             }
         }
     }
@@ -254,7 +264,7 @@ public sealed partial class TrackTableView : UserControl
         var flyout = new MenuFlyout();
 
         var playNow = new MenuFlyoutItem { Text = selected.Count > 1 ? $"立即播放已选 {selected.Count} 首" : "立即播放" };
-        playNow.Click += async (_, _) => await _services.PlaybackStore.PlayQueueAsync(selected, 0, SourcePlaylistId);
+        playNow.Click += async (_, _) => await _services.PlaybackStore.PlayQueueAsync(selected, 0, SourcePlaylistId, ordered: _sourceOrdered);
         flyout.Items.Add(playNow);
 
         var playNext = new MenuFlyoutItem { Text = "下一首播放" };
@@ -318,7 +328,7 @@ public sealed partial class TrackTableView : UserControl
         commentsItem.Click += async (_, _) =>
         {
             var idx = ViewModel.DisplayedTracks.IndexOf(primary);
-            if (idx >= 0) await _services.PlaybackStore.PlayQueueAsync(ViewModel.DisplayedTracks.ToList(), idx, SourcePlaylistId);
+            if (idx >= 0) await _services.PlaybackStore.PlayQueueAsync(ViewModel.DisplayedTracks.ToList(), idx, SourcePlaylistId, ordered: _sourceOrdered);
             _services.MainWindow?.OpenImmersiveOverlay("comments");
             CommentsRequested?.Invoke(this, primary);
         };

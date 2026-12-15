@@ -7,7 +7,7 @@
     Background="Transparent">
 
     <!-- 在线专辑、在线歌手：只读，同网页 FixedListPage（album:… / artist:…） -->
-    <Grid Padding="32,10,32,108" RowSpacing="16">
+    <Grid Padding="32,10,32,0" RowSpacing="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -98,7 +98,7 @@
 
         <pages:TrackTableView x:Name="EntriesTable" Grid.Row="2" />
 
-        <Expander x:Name="MissingExpander" Grid.Row="3" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="Collapsed">
+        <Expander x:Name="MissingExpander" Grid.Row="3" Margin="0,0,0,104" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="Collapsed">
             <Expander.Header>
                 <TextBlock x:Name="MissingHeader" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" />
             </Expander.Header>

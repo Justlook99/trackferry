@@ -8,6 +8,7 @@ import (
 
 	"trackferry/internal/lists"
 	"trackferry/internal/online"
+	"trackferry/internal/store"
 	"trackferry/internal/takeover"
 )
 
@@ -139,6 +140,45 @@ func startOf(songs []listSong, ref string, track int64) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+func (s *Server) resumeOf(ctx context.Context, key string, rules lists.Listening, songs []listSong) *lists.Resume {
+	if s.Lists == nil || key == "" || !rules.Remember {
+		return nil
+	}
+	entries := make([]lists.Entry, 0, len(songs))
+	for _, song := range songs {
+		e := lists.Entry{Ref: song.Ref, Title: song.Title, Key: song.Online, State: lists.StateOnline}
+		if song.ID > 0 {
+			e.State = lists.StateLibrary
+			e.Track = &store.TrackRow{ID: song.ID, DurationMS: song.DurationMS}
+		}
+		entries = append(entries, e)
+	}
+	return s.Lists.ResumePlaylist(ctx, key, entries)
+}
+
+func resumeStart(songs []listSong, resume *lists.Resume) (int, int64, bool) {
+	if resume == nil {
+		return -1, 0, false
+	}
+	if resume.Index >= 0 && resume.Index < len(songs) {
+		song := songs[resume.Index]
+		if resume.TrackID > 0 && song.ID == resume.TrackID || resume.Online != "" && song.Online == resume.Online {
+			return resume.Index, resume.Position, true
+		}
+	}
+	if at, found := startOf(songs, resume.Ref, resume.TrackID); found && at >= 0 {
+		return at, resume.Position, true
+	}
+	if resume.Online != "" {
+		for i, song := range songs {
+			if song.Online == resume.Online {
+				return i, resume.Position, true
+			}
+		}
+	}
+	return -1, 0, false
 }
 
 func itemsOf(songs []listSong) []takeover.Item {

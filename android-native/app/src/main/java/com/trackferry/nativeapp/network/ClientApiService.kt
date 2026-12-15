@@ -1918,6 +1918,8 @@ class ClientApiService(
                 "jellyfin" -> "jellyfin"
                 "emby" -> "emby"
                 "folder" -> "folder"
+                "xiaomi", "xiaoai" -> "xiaomi"
+                "qishui", "bili", "ytm", "apple", "deezer", "qianqian", "xiami" -> clean
                 else -> "library"
             }
         }

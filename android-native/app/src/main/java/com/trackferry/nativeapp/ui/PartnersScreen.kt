@@ -84,6 +84,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
@@ -691,7 +692,7 @@ fun FundingAndCrewSection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("加群聊聊", color = palette.inkBright, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.SemiBold)
-                Text("QQ 交流群 · 微信赞赏码", color = palette.ink3, fontSize = DesignTokens.TypeSize.micro)
+                Text("QQ 交流群 · 微信老祖群", color = palette.ink3, fontSize = DesignTokens.TypeSize.micro)
             }
             TfVectorIcon(
                 icon = TfIcon.ChevronDown,
@@ -705,76 +706,85 @@ fun FundingAndCrewSection(
             enter = expandVertically(animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)) + fadeIn(tween(180)),
             exit = shrinkVertically(animationSpec = spring(dampingRatio = 0.90f, stiffness = 480f)) + fadeOut(tween(140)),
         ) {
-            // 严格对齐 settings.css:105-155（@media max-width: 860px 移动端布局）
-            val crewSayBrush = remember {
-                Brush.verticalGradient(
-                    0.30f to Color.hsv(38f, 0.09f, 0.98f),
-                    0.92f to Color.hsv(22f, 0.36f, 1.00f),
-                )
-            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = DesignTokens.Layout.chipRadiusDp),
             ) {
-                // .crew-stage：1240/770 比例 + CSS mask-image 上下真正透明羽化融合（0%→14% 淡入，62%→100% 淡出）
-                Box(
+                // 老祖群头部邀请区：左老祖鱼踏黑胶 + 右文案介绍 + 门槛标语（与 Web 端老祖群排版一致）
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(1240f / 770f),
+                        .padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.playerCoverRadiusDp),
+                    verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp),
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.brand_crew_art),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                            .drawWithContent {
-                                drawContent()
-                                drawRect(
-                                    brush = Brush.verticalGradient(
-                                        0.00f to Color.Transparent,
-                                        0.14f to Color.Black,
-                                        0.62f to Color.Black,
-                                        1.00f to Color.Transparent,
-                                    ),
-                                    blendMode = BlendMode.DstIn,
-                                )
-                            },
-                    )
-                    // .crew-say：移动端固定左下 bottom: 8%, left: 18px，暖奶白→桃金渐变 + 柔和投影 + 34px 桃色短线
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(
-                                start = DesignTokens.Layout.gutterDp,
-                                bottom = DesignTokens.Layout.dockBottomMarginDp,
-                            ),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "掌控喇叭\n的神",
-                            style = TextStyle(
-                                brush = crewSayBrush,
-                                fontSize = DesignTokens.TypeSize.displayLarge,
-                                lineHeight = DesignTokens.TypeSize.displayLargeLineHeight,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = DesignTokens.TypeSize.dockLabel * 0.06f,
-                                shadow = Shadow(
-                                    color = Color.Black.copy(alpha = 0.55f),
-                                    offset = Offset(0f, 4f),
-                                    blurRadius = 20f,
-                                ),
-                            ),
-                        )
-                        Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
                         Box(
                             modifier = Modifier
-                                .width(DesignTokens.Layout.sheetHandleWidthDp)
-                                .height(DesignTokens.Layout.dockCapsulePaddingDp / 2)
-                                .clip(CircleShape)
-                                .background(palette.peach.copy(alpha = 0.85f)),
-                        )
+                                .weight(0.36f)
+                                .aspectRatio(384f / 256f),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        0f to palette.stone.copy(alpha = 0.22f),
+                                        1f to Color.Transparent,
+                                    ),
+                                    radius = size.minDimension * 0.56f,
+                                )
+                            }
+                            Image(
+                                painter = painterResource(id = R.drawable.brand_laozu),
+                                contentDescription = "戴着发髻、踩着黑胶唱片的老祖鱼",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(0.64f),
+                            verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(DesignTokens.Layout.dockBottomMarginDp)
+                                        .height(DesignTokens.Layout.dockCapsulePaddingDp / 2)
+                                        .clip(CircleShape)
+                                        .background(palette.peach.copy(alpha = 0.85f)),
+                                )
+                                Text("道友，来摸鱼啊！", color = palette.peach, fontSize = DesignTokens.TypeSize.micro, fontWeight = FontWeight.SemiBold)
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp),
+                            ) {
+                                Text("老祖群", color = palette.stoneSoft, fontSize = DesignTokens.TypeSize.sheetTitle, fontWeight = FontWeight.ExtraBold)
+                                Text("微信交流群", color = palette.teal, fontSize = DesignTokens.TypeSize.micro, fontWeight = FontWeight.SemiBold)
+                            }
+                            Text(
+                                text = "和同好深聊音箱玩法，群友需求优先考虑。",
+                                color = palette.ink2,
+                                fontSize = DesignTokens.TypeSize.caption,
+                                lineHeight = DesignTokens.TypeSize.bodyMediumLineHeight,
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("微信赞赏 ", color = palette.ink, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.Medium)
+                        Text("满 20 元", color = palette.peach, fontSize = DesignTokens.TypeSize.bodyLarge, fontWeight = FontWeight.Bold)
+                        Text("，即可凭单号自助入群", color = palette.ink, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.Medium)
                     }
                 }
 
@@ -914,13 +924,57 @@ fun FundingAndCrewSection(
                                 .clip(CircleShape)
                                 .background(palette.peach.copy(alpha = 0.85f)),
                         )
-                        Text("WX 支持码", color = palette.ink, fontSize = DesignTokens.TypeSize.bodyLarge, fontWeight = FontWeight.SemiBold)
+                        Text("微信赞赏码", color = palette.ink, fontSize = DesignTokens.TypeSize.bodyLarge, fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = "V50 随缘，\n音量随你。",
+                            text = "V50 随缘 · 满 ¥20 领群码",
                             color = palette.peach,
                             fontSize = DesignTokens.TypeSize.caption,
                             lineHeight = DesignTokens.TypeSize.bodyMediumLineHeight,
                         )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(joinShape)
+                                .border(
+                                    DesignTokens.Glass.borderWidth,
+                                    palette.stone.copy(alpha = 0.42f),
+                                    joinShape,
+                                )
+                                .clickable { openExternalUrl(context, PARTNERS_CLAIM_URL) },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(palette.elevated2)
+                                    .padding(
+                                        horizontal = DesignTokens.Layout.trackCoverRadiusDp,
+                                        vertical = DesignTokens.Layout.trackCoverRadiusDp,
+                                    ),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("老祖群", color = palette.peach, fontSize = DesignTokens.TypeSize.micro, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1.25f)
+                                    .background(palette.stone)
+                                    .padding(
+                                        horizontal = DesignTokens.Layout.trackCoverRadiusDp,
+                                        vertical = DesignTokens.Layout.trackCoverRadiusDp,
+                                    ),
+                                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp / 2, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("自助入群", color = palette.inkOnStone, fontSize = DesignTokens.TypeSize.micro, fontWeight = FontWeight.Bold, maxLines = 1)
+                                SvgPathIcon(
+                                    pathData = "M9 5l6 7-6 7",
+                                    tint = palette.inkOnStone,
+                                    size = DesignTokens.Layout.dockBottomMarginDp,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1116,67 +1170,80 @@ private fun FundingRiverStage(
         )
 
         // 停靠港里程碑节点 .fund-dock（浅色 surface 0.88 白底徽章，深色 ink 0.05 玻璃徽章，funding.css:16 & 71）
+        val edgePad = DesignTokens.Layout.dockCapsulePaddingDp
+        val totalWPx = with(LocalDensity.current) { totalW.roundToPx() }
+        val edgePadPx = with(LocalDensity.current) { edgePad.roundToPx() }
         goals.forEachIndexed { idx, g ->
             val ratio = (g.at / top).toFloat().coerceIn(0.15f, 1f)
             val reached = raised >= g.at
             val isNext = !reached && g == nextGoal
+            val isLast = idx == goals.lastIndex
             val badgeSize = DesignTokens.Layout.nowBarCoverSizeDp
-            val dockX = if (idx == goals.lastIndex) {
-                (totalW - badgeSize - DesignTokens.Layout.dockCapsulePaddingDp).coerceAtLeast(DesignTokens.Layout.dockCapsulePaddingDp)
-            } else {
-                (totalW * ratio - badgeSize / 2).coerceIn(DesignTokens.Layout.dockCapsulePaddingDp, (totalW - badgeSize).coerceAtLeast(DesignTokens.Layout.dockCapsulePaddingDp))
-            }
             Column(
-                modifier = Modifier.offset(x = dockX),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(badgeSize)
-                        .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                        .background(
-                            when {
-                                reached -> Brush.linearGradient(listOf(palette.stoneSoft, palette.stone))
-                                isDark -> SolidColor(palette.ink.copy(alpha = 0.06f))
-                                else -> SolidColor(palette.sheetSolid.copy(alpha = 0.90f))
-                            },
-                        )
-                        .border(
-                            DesignTokens.Glass.borderWidth,
-                            when {
-                                reached -> palette.stone
-                                isNext -> palette.stone.copy(alpha = 0.65f)
-                                else -> palette.line
-                            },
-                            RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (reached) {
-                        TfVectorIcon(icon = TfIcon.Check, tint = palette.inkOnStone, size = DesignTokens.Layout.gutterDp)
+                modifier = Modifier.layout { measurable, constraints ->
+                    // 按实际内容测量宽度再钳制在航道边界内，避免带删除线的 ¥1,000 ¥3,000 被挤出屏幕
+                    val placeable = measurable.measure(constraints.copy(minWidth = 0))
+                    val maxX = (totalWPx - placeable.width - edgePadPx).coerceAtLeast(edgePadPx)
+                    val x = if (isLast) {
+                        maxX
                     } else {
-                        SvgPathIcon(
-                            pathData = if (idx % 2 == 0) {
-                                "M2.5 4h13v9.5h-13zM6 17h6M15.5 8h6v12h-6z"
-                            } else {
-                                "M7 2.5h10v19h-10zM10.5 5h3M11 18.5h2"
-                            },
-                            tint = if (isNext) palette.stone else palette.ink2,
-                            size = DesignTokens.Layout.gutterDp,
-                        )
+                        ((totalWPx * ratio).roundToInt() - placeable.width / 2).coerceIn(edgePadPx, maxX)
                     }
-                }
-                Box(
-                    modifier = Modifier
-                        .width(DesignTokens.Glass.borderWidth)
-                        .height(DesignTokens.Layout.trackCoverSizeDp)
-                        .background(
-                            Brush.verticalGradient(
-                                0f to palette.ink.copy(alpha = 0.28f),
-                                1f to Color.Transparent,
+                    layout(totalWPx, placeable.height) {
+                        placeable.placeRelative(x = x, y = 0)
+                    }
+                },
+                horizontalAlignment = if (isLast) Alignment.End else Alignment.CenterHorizontally,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(badgeSize)
+                            .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
+                            .background(
+                                when {
+                                    reached -> Brush.linearGradient(listOf(palette.stoneSoft, palette.stone))
+                                    isDark -> SolidColor(palette.ink.copy(alpha = 0.06f))
+                                    else -> SolidColor(palette.sheetSolid.copy(alpha = 0.90f))
+                                },
+                            )
+                            .border(
+                                DesignTokens.Glass.borderWidth,
+                                when {
+                                    reached -> palette.stone
+                                    isNext -> palette.stone.copy(alpha = 0.65f)
+                                    else -> palette.line
+                                },
+                                RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp),
                             ),
-                        ),
-                )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (reached) {
+                            TfVectorIcon(icon = TfIcon.Check, tint = palette.inkOnStone, size = DesignTokens.Layout.gutterDp)
+                        } else {
+                            SvgPathIcon(
+                                pathData = if (idx % 2 == 0) {
+                                    "M2.5 4h13v9.5h-13zM6 17h6M15.5 8h6v12h-6z"
+                                } else {
+                                    "M7 2.5h10v19h-10zM10.5 5h3M11 18.5h2"
+                                },
+                                tint = if (isNext) palette.stone else palette.ink2,
+                                size = DesignTokens.Layout.gutterDp,
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(DesignTokens.Glass.borderWidth)
+                            .height(DesignTokens.Layout.trackCoverSizeDp)
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to palette.ink.copy(alpha = 0.28f),
+                                    1f to Color.Transparent,
+                                ),
+                            ),
+                    )
+                }
                 Text(
                     text = buildAnnotatedString {
                         if (g.was > 0.0) {
@@ -1188,6 +1255,8 @@ private fun FundingRiverStage(
                     color = if (reached) palette.stone else palette.ink2,
                     fontSize = DesignTokens.TypeSize.caption,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -2501,12 +2570,12 @@ fun PartnersFullScreen(
                         }
                         // 3 步登船指南（.pt-steps）
                         val steps = listOf(
-                            Triple("1", "扫码赞赏", "多少都是心意，V50 随缘。"),
-                            Triple("2", "留一句话", "想留在船上的名字和想说的话，写在赞赏留言里。"),
+                            Triple("1", "扫码赞赏", "多少都是心意，不设门槛。赞赏满 ¥20 可凭单号自助进「微信老祖群」，和同好深聊音箱玩法、需求优先琢磨。"),
+                            Triple("2", "留一句话", "想留在船上的名字和想说的话，写在赞赏留言里；忘了写也没关系，登船后随时能凭单号改。"),
                             Triple(
                                 "3",
-                                "登船",
-                                "记上之后，你会出现在这面墙上，还有一张自己的登船证。想换头像、名字或补一句留言，可凭收款单号自助修改一次，或进 QQ 群（群号 $QQ_GROUP_NUMBER）找作者。",
+                                "登船与进群",
+                                "记上之后你会出现在这面墙上，还有一张专属登船证；凭收款单号可免费改一次头像与留名，满 ¥20 直接领 7 天老祖群码，或先来 QQ 群（$QQ_GROUP_NUMBER）唠嗑。",
                             ),
                         )
                         Column(
@@ -2542,11 +2611,11 @@ fun PartnersFullScreen(
                                         )
                                         if (idx == 2) {
                                             Text(
-                                                text = "凭收款单号自助修改一次 ↗",
-                                                color = palette.teal,
+                                                text = "老祖群 · 自助入群 / 修改名片 ↗",
+                                                color = palette.stone,
                                                 fontSize = DesignTokens.TypeSize.caption,
                                                 fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.clickable { openExternalUrl(context, "https://tfapi.iuio.de/claim") },
+                                                modifier = Modifier.clickable { openExternalUrl(context, PARTNERS_CLAIM_URL) },
                                             )
                                             Row(
                                                 modifier = Modifier

@@ -81,6 +81,33 @@ public sealed class PlaybackStoreTests
         Assert.Equal(speaker, store.ActiveOutputTarget);
     }
 
+    [Fact]
+    public async Task OrderedListPlaysOnceInItsOrderAndScrubCanBeCanceled()
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        var repository = new SandboxMusicRepository();
+        using var store = new PlaybackStore(audio, repository, new NetworkRouteManager());
+        var tracks = (await repository.GetLibraryTracksAsync()).Take(3).ToArray();
+        while (store.PlaybackMode != PlaybackMode.Shuffle) store.CyclePlaybackMode();
+        await store.PlayQueueAsync(tracks, 1, ordered: true);
+        Assert.Equal(PlaybackMode.Sequential, store.PlaybackMode);
+        Assert.Equal(tracks, store.Queue);
+        Assert.Equal(tracks[1], store.CurrentTrack);
+        store.BeginScrub(30);
+        Assert.Equal(30, store.DisplayedPositionSeconds);
+        store.CancelScrub();
+        Assert.NotEqual(30, store.DisplayedPositionSeconds);
+    }
+
+    [Fact]
+    public void SourceCatalogIsClearedForAnotherAccount()
+    {
+        SourceNames.LearnSource("subsonic-fictional", "虚构服务器", "navidrome", "data:image/png;base64,AA==");
+        SourceNames.Clear();
+        Assert.Null(SourceNames.LabelOf("subsonic-fictional"));
+        Assert.Null(SourceNames.BadgeOf("subsonic-fictional"));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

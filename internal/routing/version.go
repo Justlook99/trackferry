@@ -45,11 +45,20 @@ func (r *Router) version(ctx context.Context, in intent.Intent, query string) (i
 	}
 	song := intent.Intent{Kind: intent.KindSong, Title: in.Title}
 	if after {
-		// What was heard may be a character off from a singer we know sings it.
-		for _, near := range []bool{false, true} {
+		// 依次按高信任匹配（精确/中文简称）→ 拉丁简称 → 差一字容错找换版本目标。
+		for _, mode := range []int{0, 1, 2} {
 			for _, s := range singers {
-				if names.ArtistMatch(s, in.Artist) || near && slices.ContainsFunc(names.Artists(s), func(n string) bool { return names.NearArtist(n, names.Norm(in.Artist)) }) {
-					if !near && names.SameArtist(s, prev.Artist) {
+				matched := false
+				switch mode {
+				case 0:
+					matched = names.ArtistMatchTier(s, in.Artist) >= names.MatchHanAlias
+				case 1:
+					matched = names.ArtistMatchTier(s, in.Artist) == names.MatchLatinAlias
+				case 2:
+					matched = names.CreditNear(s, in.Artist)
+				}
+				if matched {
+					if mode < 2 && names.SameArtist(s, prev.Artist) {
 						return intent.Intent{Kind: intent.KindArtist, Artist: in.Artist}, true // already on: more of theirs
 					}
 					return intent.Intent{Kind: intent.KindSong, Title: prev.Title, Artist: s}, true

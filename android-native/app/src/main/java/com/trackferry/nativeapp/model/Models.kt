@@ -229,6 +229,8 @@ data class SyncedPlaylistEntry(
     val durationMs: Long = 0L,
     val state: String = "library", // "library" | "online" | "missing"
     val sourcePlatform: String? = null,
+    val sourceKey: String = "",
+    val origin: String = "",
     val why: String? = null,
     val track: Track? = null,
 )

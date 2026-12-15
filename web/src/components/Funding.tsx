@@ -166,7 +166,7 @@ export function Funding({ crew }: { crew: ReactNode }) {
 
       <div className="fund-crew" data-open={open || undefined}>
         <button type="button" className="fund-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          <span><b>加群聊聊</b><small>QQ 交流群 · 微信赞赏码</small></span>
+          <span><b>加群聊聊</b><small>QQ 交流群 · 微信老祖群</small></span>
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
         </button>
         <div className="fund-fold"><div>{open && crew}</div></div>

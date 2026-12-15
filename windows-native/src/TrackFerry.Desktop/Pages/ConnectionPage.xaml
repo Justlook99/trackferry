@@ -7,7 +7,7 @@
 
     <!-- 登录 TrackFerry：没有有效令牌时整窗显示（主界面的侧栏和播放条都不出现），也从「更多 → 连接服务器」进入换服务器 -->
     <ScrollViewer x:Name="ConnectionScroll" VerticalScrollBarVisibility="Auto">
-        <Grid Padding="24,24,24,28">
+        <Grid x:Name="ConnectionContentGrid" Padding="24,24,24,28">
             <StackPanel MaxWidth="440" Spacing="18" HorizontalAlignment="Stretch" VerticalAlignment="Center">
                 <StackPanel Spacing="10" HorizontalAlignment="Center">
                     <Border Width="56" Height="56" CornerRadius="18" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="8" HorizontalAlignment="Center">

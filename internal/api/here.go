@@ -185,5 +185,6 @@ func (s *Server) hereList(w http.ResponseWriter, r *http.Request) {
 		out = append(out, song{x.ID, x.Online, x.Ref, x.Source, x.Origin, x.Title, x.Artist, x.Album, x.Cover, x.DurationMS})
 	}
 	key, rules := s.playlistScope(r, q.Get("source"), q.Get("id"))
-	writeJSON(w, http.StatusOK, map[string]any{"list": list, "songs": out, "playlist_id": key, "listening": rules})
+	resume := s.resumeOf(r.Context(), key, rules, songs)
+	writeJSON(w, http.StatusOK, map[string]any{"list": list, "songs": out, "playlist_id": key, "listening": rules, "resume": resume})
 }

@@ -11,6 +11,7 @@ public sealed partial class PlaylistDetailPage : Page
 {
     private readonly AppServices _services = AppServices.Instance;
     private PlaylistItem? _playlist;
+    private bool _ordered;
     private IReadOnlyList<TrackItem> _tracks = Array.Empty<TrackItem>();
 
     public PlaylistDetailPage()
@@ -37,6 +38,7 @@ public sealed partial class PlaylistDetailPage : Page
                 {
                     var detail = await repository.GetPlaylistDetailAsync(playlistId);
                     _tracks = detail.Tracks;
+                    _ordered = detail.Ordered;
                     if (_playlist is not null && detail.Index >= 0)
                         _playlist = _playlist with { LastPlayedTrackId = _tracks[detail.Index].Id,
                             LastPlayedPosition = detail.Position, LastPlayedIndex = detail.Index };
@@ -62,21 +64,31 @@ public sealed partial class PlaylistDetailPage : Page
 
             if (!string.IsNullOrEmpty(_playlist.LastPlayedTrackId))
             {
-                var lastTrack = _tracks.FirstOrDefault(t => t.Id == _playlist.LastPlayedTrackId);
+                var idx = _playlist.LastPlayedIndex;
+                var lastTrack = idx >= 0 && idx < _tracks.Count ? _tracks[idx] : _tracks.FirstOrDefault(t => t.Id == _playlist.LastPlayedTrackId);
                 if (lastTrack is not null)
                 {
-                    ResumeBannerText.Text = $"跨端进度记忆 · 上次听到《{lastTrack.Title}》({TrackItem.FormatTime(_playlist.LastPlayedPosition)})";
+                    var showIndex = idx >= 0 && idx < _tracks.Count ? idx : _tracks.ToList().FindIndex(t => t.Id == lastTrack.Id);
+                    ResumeBannerText.Text = $"跨端进度记忆 · 上次听到第 {showIndex + 1} 首《{lastTrack.Title}》({TrackItem.FormatTime(_playlist.LastPlayedPosition)})";
                     ResumeBanner.Visibility = Visibility.Visible;
+                    PlayPlaylistText.Text = "继续播放";
                 }
             }
         }
 
-        PlaylistTrackTable.BindTracks(_tracks, _playlist?.Id);
+        PlaylistTrackTable.BindTracks(_tracks, _playlist?.Id, _ordered);
+    }
+
+    // 有进度时主按钮接着听，和专辑页、网页、安卓一致；要重听点横条里的「从头播放」
+    private void OnPlayPlaylistClick(object sender, RoutedEventArgs e)
+    {
+        if (ResumeBanner.Visibility == Visibility.Visible) OnResumeProgressClick(sender, e);
+        else OnPlayFromStartClick(sender, e);
     }
 
     private async void OnPlayFromStartClick(object sender, RoutedEventArgs e)
     {
-        if (_tracks.Count > 0) await _services.PlaybackStore.PlayQueueAsync(_tracks, 0, _playlist?.Id);
+        if (_tracks.Count > 0) await _services.PlaybackStore.PlayQueueAsync(_tracks, 0, _playlist?.Id, ordered: _ordered);
     }
 
     private async void OnPushPlaylistClick(object sender, RoutedEventArgs e)
@@ -91,7 +103,12 @@ public sealed partial class PlaylistDetailPage : Page
             {
                 if (_tracks.Count > 0)
                 {
-                    var ok = await _services.PlaybackStore.PushQueueToTargetAsync(t, _tracks, 0, _playlist?.Name, _playlist?.Id);
+                    // 位置只属于上次那首：序号对不上时从头放，不带旧位置
+                    var hasResume = _playlist is not null && !string.IsNullOrEmpty(_playlist.LastPlayedTrackId)
+                        && _playlist.LastPlayedIndex >= 0 && _playlist.LastPlayedIndex < _tracks.Count;
+                    var startIndex = hasResume ? _playlist!.LastPlayedIndex : 0;
+                    TimeSpan? startPos = hasResume ? _playlist!.LastPlayedPosition : null;
+                    var ok = await _services.PlaybackStore.PushQueueToTargetAsync(t, _tracks, startIndex, _playlist?.Name, _playlist?.Id, startPos, ordered: _ordered);
                     _services.MainWindow?.ShowToast(ok ? $"已将整张歌单「{_playlist?.Name}」（{_tracks.Count} 首）推送至 {t.Name}" : $"推送至 {t.Name} 失败");
                 }
             };
@@ -105,8 +122,9 @@ public sealed partial class PlaylistDetailPage : Page
         if (_playlist is null || _tracks.Count == 0) return;
         var idx = _playlist.LastPlayedIndex;
         if (idx < 0 || idx >= _tracks.Count)
-            idx = Math.Max(0, _tracks.ToList().FindIndex(track => track.Id == _playlist.LastPlayedTrackId));
-        await _services.PlaybackStore.PlayQueueAsync(_tracks, idx, _playlist.Id, _playlist.LastPlayedPosition);
+            idx = _tracks.ToList().FindIndex(track => track.Id == _playlist.LastPlayedTrackId);
+        // 上次那首已经不在歌单里：从头放，不把它的位置套到第一首上
+        await _services.PlaybackStore.PlayQueueAsync(_tracks, Math.Max(0, idx), _playlist.Id, idx < 0 ? null : _playlist.LastPlayedPosition, ordered: _ordered);
     }
 
     private async void OnDownloadAllClick(object sender, RoutedEventArgs e)

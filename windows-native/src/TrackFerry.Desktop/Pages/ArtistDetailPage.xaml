@@ -7,7 +7,7 @@
     xmlns:pages="using:TrackFerry.Desktop.Pages"
     Background="Transparent">
 
-    <Grid Padding="32,10,32,108" RowSpacing="20">
+    <Grid Padding="32,10,32,0" RowSpacing="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />

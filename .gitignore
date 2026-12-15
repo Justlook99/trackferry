@@ -3,6 +3,8 @@ node_modules/
 /dist/
 /build/run/
 /.private/
+# 微软开发工具在仓库里留下的设备标识
+/Library/
 *.tsbuildinfo
 /internal/webui/dist/*
 !/internal/webui/dist/.gitkeep

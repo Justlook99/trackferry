@@ -6,8 +6,9 @@
     xmlns:pages="using:TrackFerry.Desktop.Pages"
     Background="Transparent">
 
-    <Grid Padding="32,10,32,108" RowSpacing="22">
+    <Grid Padding="32,10,32,0" RowSpacing="18">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
@@ -27,7 +28,7 @@
                     <Ellipse Width="42" Height="42" Fill="{ThemeResource TfStoneBrush}" />
                     <Ellipse Width="11" Height="11" Fill="#16191D" />
                 </Grid>
-                <Border Width="168" Height="168" HorizontalAlignment="Left" CornerRadius="16" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
+                <Border Width="168" Height="168" HorizontalAlignment="Left" CornerRadius="16" Background="{ThemeResource TfFillBrush}">
                     <Image x:Name="AlbumCoverImage" Stretch="UniformToFill" />
                 </Border>
             </Grid>
@@ -51,7 +52,7 @@
                     <Button Style="{StaticResource TfPrimaryButtonStyle}" Click="OnPlayAlbumClick">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <controls:MorphIcon Kind="Play" Size="11" />
-                            <TextBlock Text="播放整张专辑" FontSize="13" FontWeight="SemiBold" />
+                            <TextBlock x:Name="PlayAlbumText" Text="播放整张专辑" FontSize="13" FontWeight="SemiBold" />
                         </StackPanel>
                     </Button>
                     <Button Style="{StaticResource TfSecondaryButtonStyle}" x:Name="PushAlbumBtn" Click="OnPushAlbumClick">
@@ -60,13 +61,35 @@
                             <TextBlock Text="推到音箱" FontSize="12.5" Foreground="{ThemeResource TfInkBrush}" />
                         </StackPanel>
                     </Button>
-                    <Button Style="{StaticResource TfIconButtonStyle}" Click="OnDownloadAlbumClick" Padding="15,8" BorderBrush="{ThemeResource TfLineBrush}">
+                    <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnDownloadAlbumClick" Padding="15,8">
                         <TextBlock Text="离线缓存" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                     </Button>
                 </StackPanel>
             </StackPanel>
         </Grid>
 
-        <pages:TrackTableView x:Name="AlbumTrackTable" Grid.Row="1" />
+        <!-- 跨端专辑进度记忆条 -->
+        <Border
+            x:Name="ResumeBanner"
+            Grid.Row="1"
+            Visibility="Collapsed"
+            Padding="14,10"
+            CornerRadius="12"
+            Background="{ThemeResource TfElevatedBrush}"
+            BorderBrush="{ThemeResource TfStoneBrush}"
+            BorderThickness="1">
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE81C;" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TfStoneBrush}" />
+                <TextBlock x:Name="ResumeBannerText" Grid.Column="1" Text="上次听到" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInkBrush}" />
+                <Button Grid.Column="2" Style="{StaticResource TfSecondaryButtonStyle}" Content="从头播放" Click="OnPlayFromStartClick" />
+            </Grid>
+        </Border>
+
+        <pages:TrackTableView x:Name="AlbumTrackTable" Grid.Row="2" />
     </Grid>
 </Page>

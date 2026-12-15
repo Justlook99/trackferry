@@ -461,13 +461,45 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                                 fontSize = when { short -> 24.sp; compact -> 30.sp; else -> 44.sp }, lineHeight = when { short -> 29.sp; compact -> 36.sp; else -> 52.sp },
                                 fontWeight = FontWeight.SemiBold, letterSpacing = (-.5).sp)
                             val credit = listOf(playback.artist, playback.album).filter { it.isNotBlank() }.joinToString("  ·  ")
-                            val quality = tech?.takeIf { it.label.isNotBlank() }
-                            // 在线歌出自哪家：原始平台的图标和名字，Subsonic 服务器作右下角角标，和网页播放区一样
-                            val from = playback.source.takeIf { onlineKey != null && it.isNotBlank() }
-                            if (credit.isNotBlank() || quality != null || from != null) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val stored = tech
+                            val quality = stored?.takeIf { it.label.isNotBlank() }
+                            // 在线歌显示原始平台（Subsonic 叠右下角角标）；曲库歌按 /api/tech 标出真实存放来源（飞牛/文件夹/媒体服务器/曲库）
+                            val onlineSrc = tech?.source?.ifBlank { null } ?: playback.source
+                            val onlineOrigin = tech?.upstream?.ifBlank { null } ?: playback.origin
+                            val tagSource: String?
+                            val tagOrigin: String
+                            val tagBrand: String
+                            val tagLabel: String
+                            if (onlineKey != null) {
+                                tagSource = onlineSrc.takeIf { it.isNotBlank() }
+                                tagOrigin = onlineOrigin
+                                tagBrand = ""
+                                tagLabel = ""
+                            } else if (stored != null) {
+                                when (stored.origin) {
+                                    "server" -> { tagSource = "server"; tagOrigin = ""; tagBrand = stored.brand; tagLabel = stored.originName.ifBlank { "曲库" } }
+                                    "feiniu" -> { tagSource = "feiniu"; tagOrigin = ""; tagBrand = ""; tagLabel = stored.originName.ifBlank { "飞牛音乐" } }
+                                    "folder" -> { tagSource = "folder"; tagOrigin = ""; tagBrand = ""; tagLabel = stored.originName.ifBlank { "音乐文件夹" } }
+                                    else -> { tagSource = "library"; tagOrigin = ""; tagBrand = ""; tagLabel = "曲库" }
+                                }
+                            } else {
+                                tagSource = null; tagOrigin = ""; tagBrand = ""; tagLabel = ""
+                            }
+                            if (credit.isNotBlank() || quality != null || tagSource != null) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (credit.isNotBlank()) FitText(credit, Modifier.weight(1f, fill = false), color = Ink.copy(alpha = .70f),
                                     fontSize = if (short) 14.sp else 18.sp)
-                                from?.let { SourceTag(it, playback.origin, size = if (short) 16.dp else 20.dp, text = if (short) 12.sp else 14.sp, color = Ink.copy(alpha = .72f)) }
+                                tagSource?.let {
+                                    SourceTag(
+                                        it,
+                                        tagOrigin,
+                                        modifier = Modifier.widthIn(max = if (short) 150.dp else 210.dp),
+                                        size = if (short) 16.dp else 20.dp,
+                                        text = if (short) 12.sp else 14.sp,
+                                        color = Ink.copy(alpha = .72f),
+                                        brand = tagBrand,
+                                        label = tagLabel,
+                                    )
+                                }
                                 // 音质贴在歌手后面，歌手再长也只截歌手，音质整段留着
                                 quality?.let { q ->
                                     Text(q.shown, Modifier.clip(RoundedCornerShape(6.dp)).border(1.dp, Ink.copy(alpha = .22f), RoundedCornerShape(6.dp))
@@ -553,9 +585,12 @@ private fun VersionsPanel(nas: NasConnection, title: String, artist: String, cur
                 val on = key == current
                 FerryTile(Modifier.fillMaxWidth(), { if (!on && v.error.isBlank()) choose(v) }) {
                     Row(Modifier.padding(horizontal = 13.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val verSrc = v.track.source.ifBlank { if (v.track.id > 0) "library" else "" }
+                        val verOrigin = v.track.origin.ifBlank { v.tech.upstream }
+                        if (verSrc.isNotBlank()) SourceIcon(verSrc, verOrigin, 22.dp)
                         Column(Modifier.weight(1f)) {
                             FitText(listOf(v.track.title, v.track.artist).filter { it.isNotBlank() }.joinToString("  ·  "), color = if (on) CurrentTrackInk else Ink, fontSize = 18.sp)
-                            FitText(listOf(tvSourceName(v.track.source, v.track.origin), v.track.album, if (v.track.duration > 0) clock(v.track.duration) else "", v.error).filter { it.isNotBlank() }.joinToString("  ·  "), color = Muted, fontSize = 13.sp)
+                            FitText(listOf(tvSourceName(v.track.source, verOrigin), v.track.album, if (v.track.duration > 0) clock(v.track.duration) else "", v.error).filter { it.isNotBlank() }.joinToString("  ·  "), color = Muted, fontSize = 13.sp)
                         }
                         Text(if (v.error.isNotBlank()) "放不了" else v.tech.shown.ifBlank { "—" }, color = when (v.tech.tier) { "hires", "lossless" -> Accent; else -> Ink.copy(alpha = .8f) }, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         if (on) Text("在放", color = CurrentTrackInk, fontSize = 13.sp)

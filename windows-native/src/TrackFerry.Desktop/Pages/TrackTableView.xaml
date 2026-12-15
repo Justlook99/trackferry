@@ -73,6 +73,10 @@
                 </Style>
             </ListView.ItemContainerStyle>
 
+            <ListView.Footer>
+                <Border Height="116" />
+            </ListView.Footer>
+
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="models:TrackItem">
                     <Grid ColumnSpacing="12" Background="Transparent">
@@ -98,12 +102,19 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <Border Width="38" Height="38" CornerRadius="8" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
+                            <Border Width="38" Height="38" CornerRadius="8" Background="{ThemeResource TfFillBrush}">
                                 <Image x:Name="RowCoverImage" Stretch="UniformToFill" />
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                 <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="{x:Bind SourceTag}" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <controls:SourceBadgeControl x:Name="RowSourceIcon" BadgeSize="13" Margin="0,0,5,0" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    <TextBlock Grid.Column="1" Text="{x:Bind SourceTag}" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                </Grid>
                             </StackPanel>
                         </Grid>
 

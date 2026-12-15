@@ -111,6 +111,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.trackferry.nativeapp.BuildConfig
+import com.trackferry.nativeapp.core.sourceTracks
+import com.trackferry.nativeapp.core.totalArtists
+import com.trackferry.nativeapp.core.totalTracks
 import com.trackferry.nativeapp.core.SourceCatalog
 import com.trackferry.nativeapp.R
 import com.trackferry.nativeapp.TrackFerryApp
@@ -3962,8 +3965,10 @@ fun SettingsSubPage(
     var authNotice by remember { mutableStateOf<String?>(null) }
 
     // ── 分组 1：曲库 状态（对齐 Account.tsx + Feiniu.tsx + LibraryServer.tsx + Folder.tsx + LibraryOrder.tsx + ListsSettings.tsx）──
-    val defaultTrackCount = library?.tracks?.size ?: 0
-    val defaultArtistCount = remember(library) { library?.artists?.size ?: 0 }
+    val defaultTrackCount = library?.totalTracks() ?: 0
+    val defaultArtistCount = library?.totalArtists() ?: 0
+    // 同时开着几个来源时，文件夹自己的歌数；只开文件夹时为 null，就是整个曲库的歌数
+    var folderTracks by remember { mutableStateOf<Int?>(null) }
     var serverArtistCount by remember { mutableIntStateOf(0) }
 
     // 飞牛音乐（无真实连接时保持干净状态，不编造假内网 IP 与假账号）
@@ -4661,23 +4666,8 @@ fun SettingsSubPage(
                         "%02d-%02d %02d:%02d".format(zdt.monthValue, zdt.dayOfMonth, zdt.hour, zdt.minute)
                     }.getOrDefault("")
                 }
-                val reportTracks = feiniuReport?.let { rep ->
-                    val t = rep.optInt("total", -1)
-                    if (t >= 0) t else {
-                        val roots = rep.optJSONArray("roots")
-                        if (roots != null && roots.length() > 0) {
-                            (0 until roots.length()).sumOf { roots.optJSONObject(it)?.optInt("tracks", 0) ?: 0 }
-                        } else -1
-                    }
-                } ?: -1
-                if (reportTracks >= 0) {
-                    feiniuTracks = reportTracks
-                } else if (totalTracks >= 0 && feiniuServing) {
-                    val onlyFeiniu = !folderServing && !navidromeServing && !jellyfinServing && !embyServing
-                    if (onlyFeiniu || feiniuTracks == 0) {
-                        feiniuTracks = totalTracks
-                    }
-                }
+                folderTracks = sourceTracks(last, "files")
+                (sourceTracks(last, "feiniu") ?: totalTracks.takeIf { it >= 0 && feiniuServing })?.let { feiniuTracks = it }
             }
             val arr = obj.optJSONArray("sources")
             if (arr != null) {
@@ -5465,7 +5455,7 @@ fun SettingsSubPage(
                     "files" -> FolderSettingCard(
                         serving = folderServing,
                         scanning = folderScanning,
-                        trackCount = defaultTrackCount,
+                        trackCount = folderTracks ?: defaultTrackCount,
                         artistCount = defaultArtistCount,
                         scanInterval = folderScanInterval,
                         infoExpanded = folderInfoExpanded,
@@ -5804,7 +5794,7 @@ fun SettingsSubPage(
                             "files" -> FolderSettingCard(
                                 serving = false,
                                 scanning = false,
-                                trackCount = defaultTrackCount,
+                                trackCount = folderTracks ?: defaultTrackCount,
                                 artistCount = defaultArtistCount,
                                 scanInterval = folderScanInterval,
                                 infoExpanded = false,

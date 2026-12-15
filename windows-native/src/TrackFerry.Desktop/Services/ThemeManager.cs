@@ -60,7 +60,7 @@ public sealed class ThemeManager
         return palette with
         {
             Ink3 = Color.FromArgb(palette.IsDark ? (byte)158 : (byte)171, palette.Ink.R, palette.Ink.G, palette.Ink.B),
-            Line = Color.FromArgb(palette.IsDark ? (byte)44 : (byte)38, palette.Ink.R, palette.Ink.G, palette.Ink.B)
+            Line = Color.FromArgb(palette.IsDark ? (byte)14 : (byte)10, palette.Ink.R, palette.Ink.G, palette.Ink.B)
         };
     }
 
@@ -275,12 +275,17 @@ public sealed class ThemeManager
 
         ApplyPaletteToDictionary(root, p, Backdrop);
         ApplyWinUiControlAccents(root, p);
+        var solid = Backdrop == WindowBackdropPreference.Solid;
+        var tintBase = (p.IsDark ? p.SheetSolid : p.Elevated) with { A = 255 };
+        var fallback = p.SheetSolid with { A = 255 };
         if (root["TfSheetBrush"] is AcrylicBrush sheet)
         {
-            sheet.TintColor = sheet.FallbackColor = p.SheetSolid with { A = 255 };
+            sheet.TintTransitionDuration = TimeSpan.Zero;
+            sheet.TintColor = tintBase;
+            sheet.FallbackColor = fallback;
             sheet.TintOpacity = WindowMaterial.SheetTint(Backdrop, p.IsDark);
-            sheet.TintLuminosityOpacity = p.IsDark ? 0.28 : 0.25;
-            sheet.AlwaysUseFallback = Backdrop == WindowBackdropPreference.Solid;
+            sheet.TintLuminosityOpacity = WindowMaterial.SheetLuminosity(Backdrop, p.IsDark);
+            sheet.AlwaysUseFallback = solid;
         }
     }
 
@@ -341,8 +346,56 @@ public sealed class ThemeManager
         SetBrush(res, "TfPanelBrush", Surface(p.Panel, backdrop, p.IsDark));
         SetBrush(res, "TfElevatedBrush", Surface(p.Elevated, backdrop, p.IsDark));
         SetBrush(res, "TfSheetSolidBrush", p.SheetSolid);
+        SetBrush(res, "TfScrimBrush", p.IsDark ? Color.FromArgb(0x34, 0, 0, 0) : Color.FromArgb(0x24, 0x0F, 0x1C, 0x20));
         SetBrush(res, "TfGlassFillBrush", p.GlassFill);
+        ApplyCraftGradients(res, p);
         ApplyControlBrushes(res, p);
+    }
+
+    private static void ApplyCraftGradients(ResourceDictionary res, TrackFerryPalette p)
+    {
+        static byte Clamp(double v) => (byte)Math.Clamp(Math.Round(v), 0, 255);
+        static Color Shift(Color c, double delta) => Color.FromArgb(
+            c.A,
+            Clamp(delta >= 0 ? c.R + (255 - c.R) * delta : c.R * (1 + delta)),
+            Clamp(delta >= 0 ? c.G + (255 - c.G) * delta : c.G * (1 + delta)),
+            Clamp(delta >= 0 ? c.B + (255 - c.B) * delta : c.B * (1 + delta)));
+        static Color A(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
+
+        if (p.IsDark)
+        {
+            SetBrush(res, "TfSurfaceRimBrush", Color.FromArgb(0x14, 255, 255, 255));
+            SetGradient(res, "TfPrimaryFillBrush",
+                (0.0, Shift(p.Stone, 0.03)),
+                (0.55, p.Stone),
+                (1.0, Shift(p.Stone, -0.03)));
+        }
+        else
+        {
+            SetBrush(res, "TfSurfaceRimBrush", A(p.Ink, 0x0C));
+            SetGradient(res, "TfPrimaryFillBrush",
+                (0.0, Shift(p.Stone, 0.025)),
+                (0.55, p.Stone),
+                (1.0, Shift(p.Stone, -0.03)));
+        }
+        SetBrush(res, "TfPrimaryRimBrush", Color.FromArgb(0, 0, 0, 0));
+    }
+
+    private static void SetGradient(ResourceDictionary res, string key, params (double Offset, Color Color)[] stops)
+    {
+        if (!res.TryGetValue(key, out var existing) || existing is not LinearGradientBrush brush) return;
+        if (brush.GradientStops.Count == stops.Length)
+        {
+            for (var i = 0; i < stops.Length; i++)
+            {
+                brush.GradientStops[i].Offset = stops[i].Offset;
+                brush.GradientStops[i].Color = stops[i].Color;
+            }
+            return;
+        }
+        brush.GradientStops.Clear();
+        foreach (var (offset, color) in stops)
+            brush.GradientStops.Add(new GradientStop { Offset = offset, Color = color });
     }
 
     // 系统控件（按钮、滑块、开关、强调色）跟着配色走：墨色做底和轨道，石黄做强调
@@ -350,9 +403,26 @@ public sealed class ThemeManager
     {
         static Color A(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
         var onStone = p.IsDark ? p.Bg : Color.FromArgb(255, 255, 255, 255);
-        SetBrush(res, "TfFillBrush", A(p.Ink, p.IsDark ? (byte)0x14 : (byte)0x0F));
-        SetBrush(res, "TfHoverBrush", A(p.Ink, p.IsDark ? (byte)0x2B : (byte)0x20));
+        SetBrush(res, "TfFillBrush", A(p.Ink, p.IsDark ? (byte)0x14 : (byte)0x0E));
+        SetBrush(res, "TfHoverBrush", A(p.Ink, p.IsDark ? (byte)0x26 : (byte)0x1B));
         SetBrush(res, "TfOnStoneBrush", onStone);
+        // 统一柔化 WinUI 3 系统默认控件描边（彻底去掉浅色下默认立体灰黑边）
+        var hairline = p.Line;
+        var surfaceRim = p.IsDark ? Color.FromArgb(0x14, 255, 255, 255) : A(p.Ink, 0x0C);
+        foreach (var k in new[]
+        {
+            "ControlElevationBorderBrush",
+            "ControlStrokeColorDefaultBrush",
+            "ControlStrokeColorSecondaryBrush",
+            "CardStrokeColorDefaultBrush",
+            "DividerStrokeColorDefaultBrush"
+        }) SetBrush(res, k, hairline);
+        foreach (var k in new[] { "SurfaceStrokeColorDefaultBrush", "SurfaceStrokeColorFlyoutBrush" }) SetBrush(res, k, surfaceRim);
+        // 输入框靠边框认，比别的描边明显一些
+        SetBrush(res, "TextControlBorderBrush", A(p.Ink, 0x2E));
+        SetBrush(res, "TextControlBorderBrushPointerOver", A(p.Ink, 0x47));
+        SetBrush(res, "TextControlBorderBrushFocused", p.Stone);
+        foreach (var k in new[] { "ControlStrokeColorOnAccentDefaultBrush", "ControlStrokeColorOnAccentSecondaryBrush" }) SetBrush(res, k, Color.FromArgb(0, 0, 0, 0));
         foreach (var k in new[] { "AccentFillColorDefaultBrush", "AccentTextFillColorPrimaryBrush", "ToggleSwitchFillOn" }) SetBrush(res, k, p.Stone);
         SetBrush(res, "AccentFillColorSecondaryBrush", A(p.Stone, 0xE6));
         SetBrush(res, "AccentFillColorTertiaryBrush", A(p.Stone, 0xCC));

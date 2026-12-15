@@ -30,7 +30,9 @@ public sealed partial class ConnectionPage : Page
         base.OnNavigatedTo(e);
         _asGate = e.Parameter as string == "gate";
         if (_asGate) ShowModeIntent();
-        ConnectionScroll.Margin = _asGate ? new Thickness(0) : new Thickness(0, 0, 0, (_services.MainWindow?.PlayerBarInset ?? 88) + 12);
+        ConnectionContentGrid.Padding = _asGate
+            ? new Thickness(24, 24, 24, 28)
+            : new Thickness(24, 24, 24, (_services.MainWindow?.PlayerBarInset ?? 88) + 28);
         if (!_asGate)
         {
             TitleText.Text = "连接服务器";

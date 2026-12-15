@@ -177,6 +177,11 @@ func TestPicksAndSingleSongsGoOnAtRandom(t *testing.T) {
 		}
 		seen[id] = true
 	}
+	// A page of "全部歌曲" has a name: longer than the draw, and nothing at random after it.
+	page := all[:30]
+	if list, ids, ok := s.collect(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil), "picks", "", "全部歌曲", page, ""); !ok || list != "全部歌曲" || !slices.Equal(ids, page) {
+		t.Fatal("a page of all songs", ok, list, len(ids))
+	}
 	one := s.withRandom(all[7])
 	if len(one) != len(all) || one[0] != all[7] || slices.Contains(one[1:], all[7]) {
 		t.Fatal("a single song did not go on with the library", len(one))

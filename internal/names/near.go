@@ -27,10 +27,16 @@ func NearTitle(a, b string, singer bool) bool {
 func NearArtist(a, b string) bool { return near(a, b, 3, false) }
 
 // CreditNear reports whether a credit includes a singer whose name may have been misheard as want.
+// 同时对派生的中文简称开启差一字容错（如 "邓子棋" → "G.E.M.邓紫棋"），不对短拉丁简称开容错。
 func CreditNear(credit, want string) bool {
 	w := Norm(want)
 	for _, a := range Artists(credit) {
 		if NearArtist(a, w) {
+			return true
+		}
+	}
+	for _, a := range ArtistAliases(credit) {
+		if a.Kind == AliasHan && NearArtist(a.Name, w) {
 			return true
 		}
 	}

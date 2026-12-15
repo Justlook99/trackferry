@@ -13,6 +13,7 @@ import (
 
 	"trackferry/internal/intent"
 	"trackferry/internal/lists"
+	"trackferry/internal/live"
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
@@ -423,5 +424,59 @@ func TestSnapshotDuringSkipKeepsTheListAndTheSoundingSong(t *testing.T) {
 	items, at = d.Snapshot("d1", Item{ID: 3}) // 新歌响了
 	if len(items) != 4 || at != 2 || items[at].ID != 3 {
 		t.Fatalf("%v at=%d", items, at)
+	}
+}
+
+func TestSkipCarriesProgressCallback(t *testing.T) {
+	d, _, _, _ := queueSetup(t)
+	d.Next = func(id int64, list string) (*routing.Route, bool) {
+		rt := routing.ForTest("歌", "人")
+		rt.TrackID = id
+		rt.List = list
+		return rt, true
+	}
+	var gotID string
+	var got store.PlaylistProgress
+	d.RecordProgress = func(_ context.Context, id string, p store.PlaylistProgress) error {
+		gotID, got = id, p
+		return nil
+	}
+	q := &queue{dev: "d1", list: "专辑“测试”", ids: []int64{1, 2, 4}, order: []int64{1, 2, 4}, pos: 0, playlistID: "libalbum:test", sessionMS: 12345}
+	rt, req, ok := d.skip(q, store.Command{ID: 9, IntentControl: "next"}, "L05C", d.Live.Begin(live.Flow{}))
+	if !ok || rt.TrackID != 2 || req.Progress == nil || req.Song == nil || req.Song.TrackID != 2 {
+		t.Fatalf("skip did not populate progress/song: ok=%v rt=%+v req.Song=%+v hasProgress=%v", ok, rt, req.Song, req.Progress != nil)
+	}
+	req.Progress(5000, false)
+	if gotID != "libalbum:test" || got.TrackID != 2 || got.Position != 5000 || got.SessionMS != 12345 {
+		t.Fatalf("recorded=%q %+v", gotID, got)
+	}
+}
+
+// 自动续播的那首取不到时往下试，不整张报错；记下的位置只属于取不到的那首。手点的仍只试那一首。
+func TestResumeSkipsASongThatCannotBeHad(t *testing.T) {
+	ctx := context.Background()
+	d, _, _, asked := queueSetup(t)
+	dev, err := d.Store.Device(ctx, "d1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.SetSetting(ctx, settingMode+dev.DeviceID, ModeLoop); err != nil {
+		t.Fatal(err)
+	}
+	items := []Item{{ID: 1}, {ID: 2}, {ID: 3}} // 3 取不到
+	if _, err := d.PlayCollection(ctx, dev, "歌单", items, 2, 0, Continuation{}); err == nil {
+		t.Fatal("picked by hand: should say it cannot be had")
+	}
+	*asked = nil
+	if _, err := d.PlayCollection(ctx, dev, "歌单", items, 2, 90*time.Second, Continuation{Resumed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if q := d.queued(dev.DeviceID); q == nil || q.ids[q.pos] != 1 || !slices.Equal(*asked, []int64{3, 1}) {
+		t.Fatal(*asked, q)
+	}
+	// 按顺序放一次：最后一集放不了就说放不了，不从第一集重来。
+	*asked = nil
+	if _, err := d.PlayCollection(ctx, dev, "歌单", items, 2, 90*time.Second, Continuation{Resumed: true, Mode: ModeOrder}); err == nil || !slices.Equal(*asked, []int64{3}) {
+		t.Fatal(err, *asked)
 	}
 }

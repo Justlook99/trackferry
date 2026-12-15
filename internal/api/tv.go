@@ -15,7 +15,6 @@ import (
 	"trackferry/internal/auth"
 	"trackferry/internal/library"
 	"trackferry/internal/listrules"
-	"trackferry/internal/lists"
 	"trackferry/internal/online"
 	"trackferry/internal/store"
 	"trackferry/internal/takeover"
@@ -341,19 +340,7 @@ func (s *Server) tvQueue(w http.ResponseWriter, r *http.Request) {
 			Source: x.Source, Origin: x.Origin, ByName: named})
 	}
 	key, rules := s.playlistScope(r, q.Get("source"), q.Get("id"))
-	var resume *lists.Resume
-	if key != "" && rules.Remember {
-		entries := make([]lists.Entry, 0, len(songs))
-		for _, song := range songs {
-			e := lists.Entry{Ref: song.Ref, Title: song.Title, Key: song.Online, State: lists.StateOnline}
-			if song.ID > 0 {
-				e.State = lists.StateLibrary
-				e.Track = &store.TrackRow{ID: song.ID, DurationMS: song.DurationMS}
-			}
-			entries = append(entries, e)
-		}
-		resume = s.Lists.ResumePlaylist(r.Context(), key, entries)
-	}
+	resume := s.resumeOf(r.Context(), key, rules, songs)
 	writeJSON(w, http.StatusOK, map[string]any{"name": name, "tracks": out, "playlist_id": key, "listening": rules, "resume": resume})
 }
 

@@ -36,7 +36,7 @@ import { explainSync, qqGroup, timeAgo } from '../copy';
 import fish from '../assets/brand/fish-mark.webp';
 import word from '../assets/brand/wordmark.svg';
 import { Funding } from '../components/Funding';
-import crewArt from '../assets/brand/crew-art.webp';
+import laozuArt from '../assets/brand/laozu.webp';
 import qrQQ from '../assets/brand/qr-qq.webp';
 import qrWX from '../assets/brand/qr-wx.webp';
 import './settings.css';
@@ -309,13 +309,31 @@ export function About({ build, onLight }: { build: { version: string; commit: st
   );
 }
 
-/** The QQ group and the tip jar, drawn as part of the about card. */
+/** The QQ group, WeChat Laozu group teaser and the tip jar, drawn as part of the about card. */
 function Crew() {
   return (
     <div className="crew">
-      <div className="crew-stage">
-        <img className="crew-art" src={crewArt} alt="" width={1240} height={770} loading="lazy" decoding="async" />
-        <h3 className="crew-say">掌控喇叭<br />的神</h3>
+      <div className="crew-invite">
+        <div className="crew-master">
+          <svg className="crew-echo" aria-hidden="true" viewBox="0 0 280 70" fill="none" strokeWidth="0.9" stroke="currentColor">
+            <path d="M1 45 Q50 0 112 38 T243 28 Q260 20 280 27" />
+            <path d="M1 53Q56 7 110 39T228 41Q253 25 278 31" opacity=".5" />
+            <path d="M5 60Q52 19 110 45T248 35" opacity=".3" />
+          </svg>
+          <img src={laozuArt} alt="戴着发髻、踩着黑胶唱片的老祖鱼" width={384} height={256} loading="lazy" decoding="async" />
+        </div>
+        <div className="crew-copy">
+          <div className="crew-kicker">道友，来摸鱼啊！</div>
+          <div className="crew-name">
+            <h3>老祖群</h3>
+            <span className="crew-where">
+              <svg viewBox="0 0 24 20" fill="currentColor" aria-hidden="true"><path fillRule="evenodd" d="M9 1C4.1 1 .5 4.1.5 8c0 2.2 1.3 4.1 3.4 5.5L3 16.4l3.3-1.8a12 12 0 003.1.4c-2.4-4.5 2.1-9.3 8.1-9.1C16.4 3 13 1 9 1ZM5 6.2a1.2 1.2 0 102.4 0 1.2 1.2 0 10-2.4 0ZM11 6.2a1.2 1.2 0 102.4 0 1.2 1.2 0 10-2.4 0Z" /><path fillRule="evenodd" d="M16.9 7c3.8 0 6.8 2.4 6.8 5.4 0 1.8-1 3.3-2.8 4.4l.8 2.3-2.6-1.5c-.7.2-1.5.3-2.2.3-3.7 0-6.8-2.5-6.8-5.5S13.2 7 16.9 7Zm-3.7 4.2a1 1 0 102 0 1 1 0 10-2 0Zm5 0a1 1 0 102 0 1 1 0 10-2 0Z" /></svg>
+              微信交流群
+            </span>
+          </div>
+          <p className="crew-perks">和同好深聊音箱玩法，群友需求优先考虑。</p>
+          <p className="crew-gate">微信赞赏<strong>满 <b className="num">20</b> 元</strong>，即可凭单号自助入群</p>
+        </div>
       </div>
       <div className="crew-codes">
         <figure className="crew-code crew-qq">
@@ -337,7 +355,17 @@ function Crew() {
         </figure>
         <figure className="crew-code crew-wx">
           <img src={qrWX} alt="微信赞赏二维码" width={333} height={333} loading="lazy" />
-          <figcaption><b>WX 支持码</b><small>V50 随缘，<br />音量随你。</small></figcaption>
+          <figcaption>
+            <b>微信赞赏码</b>
+            <small>V50 随缘 · 满 ¥20 领群码</small>
+            <a className="crew-join crew-join-wx" href="https://tfapi.iuio.de/claim" target="_blank" rel="noreferrer" aria-label="凭单号自助领取老祖群二维码或修改登船证">
+              <span className="crew-join-ico">老祖群</span>
+              <span className="crew-join-go">
+                自助入群
+                <svg className="crew-join-arr" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" /></svg>
+              </span>
+            </a>
+          </figcaption>
         </figure>
       </div>
     </div>

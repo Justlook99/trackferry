@@ -155,7 +155,7 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		drift := req.Source == "picks"
+		drift := req.Source == "picks" && strings.TrimSpace(req.Name) == ""
 		c.Drift, c.List = &drift, list
 		key, rules := s.playlistScope(r, req.Source, req.SourceID)
 		if rules.Ordered {
@@ -170,6 +170,10 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 			c.Index = -1
 		case at >= 0:
 			c.Index = at
+		case c.Position == 0 && c.Index == 0:
+			if idx, savedPos, ok := resumeStart(songs, s.resumeOf(r.Context(), key, rules, songs)); ok {
+				c.Index, c.Position = idx, savedPos
+			}
 		}
 		if len(songs) > tv.MaxQueue {
 			writeError(w, 400, "large_queue", "队列超过电视支持的长度")

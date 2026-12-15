@@ -59,8 +59,8 @@
                 </Grid.ColumnDefinitions>
 
                 <Border x:Name="HeroStage" CornerRadius="14" Height="292" VerticalAlignment="Top" Background="{ThemeResource TfElevatedBrush}">
-                <Grid>
-                    <Border x:Name="HeroBackdrop" />
+                <Grid CornerRadius="14">
+                    <Border x:Name="HeroBackdrop" CornerRadius="14" />
 
                     <Grid ColumnSpacing="28" Padding="28,26">
                         <Grid.ColumnDefinitions>
@@ -100,7 +100,7 @@
                             </StackPanel>
 
                             <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="10">
-                                <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="HeroPlayButton" Click="OnHeroPlayToggleClick" Height="44">
+                                <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="HeroPlayButton" Click="OnHeroPlayToggleClick" Height="44" CornerRadius="22" Padding="24,0">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <controls:MorphIcon x:Name="HeroPlayIcon" Kind="Playback" Active="False" Size="14" />
                                         <TextBlock x:Name="HeroPlayText" Text="播放" FontSize="14" FontWeight="SemiBold" />

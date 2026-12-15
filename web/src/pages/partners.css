@@ -232,6 +232,13 @@ i[data-top] { background: rgb(var(--ok-rgb) / .16); color: var(--ok); }
 .pt-steps b { font-size: 16px; } .pt-steps small { color: var(--ink2); font-size: 13.5px; line-height: 1.6; }
 .pt-steps small a { color: var(--teal); font-weight: 600; text-decoration: underline; text-decoration-color: rgb(var(--teal-rgb) / .4); text-underline-offset: 3px; }
 .pt-steps small a:hover { text-decoration-color: currentColor; }
+.pt-step-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.pt-step-acts .pt-qq-badge { margin-top: 0; }
+.pt-laozu-badge { box-shadow: 0 6px 18px rgb(var(--shadow-rgb) / .38), inset 0 0 0 1px rgb(var(--stone-rgb) / .42); }
+.pt-laozu-badge .pt-qq-ico { color: var(--stone); }
+.pt-laozu-badge .pt-qq-ico img { display: block; width: 18px; height: 12px; object-fit: contain; }
+.pt-laozu-badge .pt-qq-go { background: var(--stone); color: var(--ink-on-stone); }
+.pt-laozu-badge:hover { box-shadow: 0 10px 24px rgb(var(--stone-rgb) / .32), inset 0 0 0 1px rgb(var(--stone-rgb) / .72); }
 .pt-qq-badge { justify-self: start; display: inline-flex; align-items: stretch; margin-top: 8px; border-radius: 8px; overflow: hidden; text-decoration: none; font-size: 12px; line-height: 1; white-space: nowrap;
   box-shadow: 0 6px 18px rgb(var(--shadow-rgb) / .4), inset 0 0 0 1px rgb(var(--teal-rgb) / .36); transition: transform .22s var(--out), box-shadow .22s var(--out), filter .22s; }
 .pt-qq-ico { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--elevated-2); color: var(--teal); font-weight: 600; letter-spacing: .02em; }

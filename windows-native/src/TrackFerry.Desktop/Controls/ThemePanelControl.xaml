@@ -7,7 +7,7 @@
 
     <Grid>
         <!-- 半透明遮罩：点击即关 -->
-        <Border Background="#38000000" Tapped="OnBackdropTapped" />
+        <Border Background="{ThemeResource TfScrimBrush}" Tapped="OnBackdropTapped" />
 
         <!-- 1:1 复刻 Web ThemeButton.tsx 外观面板 -->
         <Border
@@ -21,13 +21,13 @@
             <StackPanel Spacing="16">
                 <Grid>
                     <TextBlock Text="外观" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" Foreground="{ThemeResource TfInkBrush}" />
-                    <Button Click="OnCloseClick" HorizontalAlignment="Right" Width="32" Height="32" Padding="0" CornerRadius="16" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" ToolTipService.ToolTip="关闭 (Esc)">
+                    <Button Click="OnCloseClick" HorizontalAlignment="Right" Width="32" Height="32" Padding="0" CornerRadius="16" Background="{ThemeResource TfFillBrush}" BorderThickness="0" ToolTipService.ToolTip="关闭 (Esc)">
                         <controls:MorphIcon Kind="Close" Size="12" Foreground="{ThemeResource TfInkBrush}" />
                     </Button>
                 </Grid>
 
                 <!-- 一级三段切换：跟随系统 | 浅色 | 深色 -->
-                <Border CornerRadius="13" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="3">
+                <Border CornerRadius="13" Background="{ThemeResource TfFillBrush}" Padding="3">
                     <Grid ColumnSpacing="2">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -67,7 +67,7 @@
                 <!-- 窗口透明磨砂材质（Windows 11 原生 GPU 加速） -->
                 <StackPanel Spacing="8">
                     <TextBlock Text="窗口材质" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
-                    <Border CornerRadius="13" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="3">
+                    <Border CornerRadius="13" Background="{ThemeResource TfFillBrush}" Padding="3">
                         <Grid ColumnSpacing="2">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />

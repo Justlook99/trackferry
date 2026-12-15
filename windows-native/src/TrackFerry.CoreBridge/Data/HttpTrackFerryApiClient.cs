@@ -1224,8 +1224,36 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         string Str(string name) => r.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
         int Int(string name) => r.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : 0;
         var known = r.TryGetProperty("known", out var k) && k.ValueKind == JsonValueKind.True;
-        var tech = new SongTech(Str("format"), Int("kbps"), Int("sample_rate"), Int("bits"), Str("tier"), Str("label"), known);
-        return tech.Label.Length == 0 && tech.Format.Length == 0 ? null : tech;
+        var tech = new SongTech(
+            Str("format"), Int("kbps"), Int("sample_rate"), Int("bits"), Str("tier"), Str("label"), known,
+            Origin: Str("origin"),
+            OriginName: Str("origin_name"),
+            Brand: Str("brand"),
+            Upstream: Str("upstream"),
+            Source: Str("source"));
+        return tech.Label.Length == 0 && tech.Format.Length == 0 && tech.Origin.Length == 0 && tech.Source.Length == 0 && tech.Upstream.Length == 0
+            ? null
+            : tech;
+    }
+
+    public async Task RefreshSourceCatalogAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using var doc = await GetJsonAsync("/api/library", ct).ConfigureAwait(false); // /api/sources 只给管理员，这里家庭成员也读得到
+            if (doc is null || !doc.RootElement.TryGetProperty("sources", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                return;
+            foreach (var s in arr.EnumerateArray())
+            {
+                var key = GetString(s, "source") ?? GetString(s, "id");
+                if (string.IsNullOrWhiteSpace(key)) continue;
+                var name = GetString(s, "label") ?? GetString(s, "name");
+                var brand = GetString(s, "brand") ?? GetString(s, "type");
+                var badge = s.TryGetProperty("badge", out var bEl) && bEl.ValueKind == JsonValueKind.String ? bEl.GetString() : null;
+                SourceNames.LearnSource(key, name, brand, badge);
+            }
+        }
+        catch { }
     }
 
     public async Task<IReadOnlyList<CommandFlowRecord>> GetRecentFlowsAsync(CancellationToken ct = default)
@@ -1240,6 +1268,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 var hasRoute = c.TryGetProperty("route", out var rt) && rt.ValueKind == JsonValueKind.Object;
                 var decision = hasRoute ? GetString(rt, "decision") ?? "native" : "native";
                 var source = hasRoute ? GetString(rt, "source") ?? "xiaomi" : "xiaomi";
+                var origin = hasRoute ? GetString(rt, "origin") ?? "" : "";
                 var title = hasRoute ? GetString(rt, "title") ?? GetString(c, "query") ?? "" : GetString(c, "query") ?? "";
                 var artist = hasRoute ? GetString(rt, "artist") ?? "" : "";
                 var ts = GetLong(c, "upstream_ms");
@@ -1276,7 +1305,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     decision == "native" ? "交回小爱" : "已接管",
                     ms,
                     ts > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(ts) : DateTimeOffset.Now,
-                    stages));
+                    stages,
+                    MatchedOrigin: origin));
             }
             return list;
         }
@@ -1297,6 +1327,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 var hasRoute = root.TryGetProperty("route", out var rt) && rt.ValueKind == JsonValueKind.Object;
                 var decision = hasRoute ? GetString(rt, "decision") ?? "native" : "native";
                 var source = hasRoute ? GetString(rt, "source") ?? "xiaomi" : "xiaomi";
+                var origin = hasRoute ? GetString(rt, "origin") ?? "" : "";
                 var title = hasRoute ? GetString(rt, "title") ?? spokenText : spokenText;
                 var artist = hasRoute ? GetString(rt, "artist") ?? "" : "";
                 var ms = hasRoute ? GetInt(rt, "ms") : 0;
@@ -1305,7 +1336,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     deviceId,
                     "口令试跑",
                     spokenText,
-                    decision == "native" ? "交给小爱" : $"命中{SourceNames.Of(source)}",
+                    decision == "native" ? "交给小爱" : $"命中{SourceNames.DisplayName(source, origin)}",
                     decision,
                     source,
                     title,
@@ -1313,7 +1344,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     decision == "native" ? "交回小爱" : "命中可接管",
                     ms,
                     DateTimeOffset.Now,
-                    new[] { new FlowStageNode("route", "试走结果", "arrived", ms, $"{SourceNames.Of(source)} · {title} {artist}".Trim()) });
+                    new[] { new FlowStageNode("route", "试走结果", "arrived", ms, $"{SourceNames.DisplayName(source, origin)} · {title} {artist}".Trim()) },
+                    MatchedOrigin: origin);
             }
         }
         return new CommandFlowRecord(
@@ -1476,6 +1508,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             artist = GetString(rt, "artist") ?? artist;
             totalMs = GetInt(rt, "ms");
         }
+        var origin = root.TryGetProperty("route", out var rtOrigin) && rtOrigin.ValueKind == JsonValueKind.Object
+            ? GetString(rtOrigin, "origin") ?? "" : "";
 
         var done = GetBool(root, "done");
         var outcome = SourceNames.Outcome(null, done);
@@ -1491,10 +1525,12 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 artist = GetString(sEl, "artist") ?? artist;
                 var online = GetString(sEl, "online");
                 source = GetLong(sEl, "track_id") > 0 ? "library" : GetString(sEl, "source") ?? source;
+                if (GetLong(sEl, "track_id") <= 0 && !string.IsNullOrWhiteSpace(GetString(sEl, "origin")))
+                    origin = GetString(sEl, "origin") ?? origin;
                 if (source.Length == 0 && online?.IndexOf(':') is > 0) source = online[..online.IndexOf(':')];
             }
         }
-        if (decision == "native") source = "xiaomi";
+        if (decision == "native") { source = "xiaomi"; origin = ""; }
 
         var stage = GetString(root, "note") ?? outcome;
         if (root.TryGetProperty("player", out var plEl) && plEl.ValueKind == JsonValueKind.Object)
@@ -1545,7 +1581,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             outcome,
             totalMs,
             ts,
-            nodes);
+            nodes,
+            MatchedOrigin: origin);
         LiveFlowReceived?.Invoke(this, rec);
     }
 
@@ -1910,7 +1947,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     list.Add(new TrackItem(tid, title, artist, artist, album, album,
                         TimeSpan.FromMilliseconds(GetLong(tr, "duration_ms", GetLong(e, "duration_ms"))),
                         GetStrOr(tr, "format", ""), GetInt(tr, "sample_rate"), GetInt(tr, "bits"), GetInt(tr, "bitrate_kbps"),
-                        cover, 0x1A4E5E, 0xF4C95D, GetBool(tr, "favorite"), false, false, "曲库", title, idx++));
+                        cover, 0x1A4E5E, 0xF4C95D, GetBool(tr, "favorite"), false, false, "曲库", title, idx++, SourceKey: "library"));
                 }
                 else
                 {
@@ -1918,11 +1955,14 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     var title = GetString(e, "title") ?? "";
                     var artist = GetString(e, "artist") ?? "";
                     var album = GetString(e, "album") ?? "";
-                    var src = state == "missing" ? "缺失" : (GetString(e, "source") ?? platform);
+                    var rawSrc = GetString(e, "source") ?? platform;
+                    var rawOrigin = GetString(e, "origin") ?? "";
+                    var src = state == "missing" ? "缺失" : SourceNames.DisplayName(rawSrc, rawOrigin);
                     list.Add(new TrackItem(key, title, artist, artist, album, album,
                         TimeSpan.FromMilliseconds(GetLong(e, "duration_ms")),
                         "", 0, 0, 0, ResolveAbsoluteCoverUrl(GetString(e, "cover")),
-                        0x1A4E5E, 0xF4C95D, false, false, false, src, title, idx++, IsMissing: state == "missing"));
+                        0x1A4E5E, 0xF4C95D, false, false, false, src, title, idx++, IsMissing: state == "missing",
+                        SourceKey: state == "missing" ? "" : rawSrc, Origin: rawOrigin));
                 }
             }
         }
@@ -2694,6 +2734,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                         GetString(s, "badge"),
                         GetInt(s, "songs")));
                 }
+                SourceNames.LearnServers(subsonics); // 没读到时不动，免得把学到的名称和角标清掉
             }
         }
 

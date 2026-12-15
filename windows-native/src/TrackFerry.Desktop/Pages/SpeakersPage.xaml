@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Background="Transparent">
 
-    <Grid Padding="32,8,32,116" RowSpacing="16" HorizontalAlignment="Stretch">
+    <Grid Padding="32,8,32,0" RowSpacing="16" HorizontalAlignment="Stretch">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -42,7 +42,7 @@
 
         <!-- ==================== 视图 A：小爱音箱设备 ==================== -->
         <ScrollViewer x:Name="SpeakersPanel" Grid.Row="2" VerticalScrollBarVisibility="Auto" Margin="0,0,-24,0">
-            <StackPanel Spacing="14" Padding="0,4,24,16">
+            <StackPanel Spacing="14" Padding="0,4,24,116">
                 <StackPanel x:Name="SpeakerCardsStack" Spacing="12" />
                 <TextBlock
                     Text="多久读一次音箱、没人说话时放慢、夜里睡眠时段，可在「设置 → 小爱音箱 → 听歌识别」中调整。常被小米限流时调长间隔。"
@@ -55,7 +55,7 @@
 
         <!-- ==================== 视图 B：音乐闹钟 ==================== -->
         <ScrollViewer x:Name="AlarmsPanel" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="0,0,-24,0">
-            <StackPanel Spacing="16" Padding="0,4,24,16">
+            <StackPanel Spacing="16" Padding="0,4,24,116">
                 <Border CornerRadius="18" Background="{ThemeResource TfPanelBrush}" Padding="20,16">
                     <StackPanel Spacing="14">
                         <Grid>
@@ -164,7 +164,7 @@
             </Border>
 
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,0,-24,0">
-                <StackPanel Spacing="16" Padding="0,0,24,16" MaxWidth="940" HorizontalAlignment="Left">
+                <StackPanel Spacing="16" Padding="0,0,24,116" MaxWidth="940" HorizontalAlignment="Left">
 
                     <!-- 分区 1：回答模型 -->
                     <StackPanel x:Name="AiModelPanel" Spacing="14">

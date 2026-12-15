@@ -325,9 +325,10 @@ docker compose -f compose.yaml -f compose.build.yaml up -d --build
 
 <p align="center">
   <a href="https://qm.qq.com/q/BiVvUNeUiA"><img src="https://img.shields.io/badge/QQ_%E4%BA%A4%E6%B5%81%E7%BE%A4-126231567_%E4%B8%80%E9%94%AE%E5%8A%A0%E7%BE%A4-8fd3d6?style=for-the-badge&logo=tencentqq&logoColor=8fd3d6&labelColor=142c38" alt="QQ 交流群 126231567 一键加群"></a>
+  <a href="https://tfapi.iuio.de/claim"><img src="https://img.shields.io/badge/%E8%80%81%E7%A5%96%E7%BE%A4-%E8%87%AA%E5%8A%A9%E5%85%A5%E7%BE%A4%20%2F%20%E6%94%B9%E5%90%8D%E7%89%87-f4c95d?style=for-the-badge&logo=wechat&logoColor=f4c95d&labelColor=142c38" alt="老祖群 自助入群 / 修改名片"></a>
 </p>
 
-想聊用法、交流折腾心得，扫左边进 QQ 交流群（群号 126231567），手机上也可以直接点上方徽章一键加群；觉得好用想请作者喝一杯，扫右边微信支持码，V50 随缘，音量随你。设置页“关于”里也有这两个码。
+想聊用法、交流折腾心得，扫左边进 QQ 交流群（群号 126231567），手机上也可以直接点上方徽章一键加群；觉得好用想请作者喝一杯，扫右边微信赞赏码，V50 随缘，音量随你。赞赏记录会登上[同路人](https://tfapi.iuio.de/claim)页，**累计满 20 元可凭微信单号自助领取 7 天微信「老祖群」二维码**（和同好深聊音箱玩法，群友需求优先琢磨），也可自助修改一次头像、留名与留言。设置页“关于”与“同路人”里也有对应入口。
 
 <div align="center">
 

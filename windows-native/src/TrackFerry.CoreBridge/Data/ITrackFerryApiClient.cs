@@ -75,6 +75,8 @@ public interface ITrackFerryApiClient : IDisposable
 
     /// <summary>读一首歌的真实音质；曲库歌传数字编号，在线歌传在线键。读不到返回 null。</summary>
     Task<SongTech?> GetSongTechAsync(string trackId, CancellationToken ct = default);
+    /// <summary>同步服务端在线音源与 Subsonic 服务器名称/品牌/自定义角标目录。</summary>
+    Task RefreshSourceCatalogAsync(CancellationToken ct = default) => Task.CompletedTask;
     Task<CommandFlowRecord> SimulateVoiceCommandAsync(string deviceId, string spokenText, CancellationToken ct = default);
     Task StartLiveStreamAsync(CancellationToken ct = default);
     void StopLiveStream();

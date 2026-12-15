@@ -6,7 +6,7 @@
     xmlns:pages="using:TrackFerry.Desktop.Pages"
     Background="Transparent">
 
-    <Grid Padding="32,10,32,108" RowSpacing="18">
+    <Grid Padding="32,10,32,0" RowSpacing="18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -39,10 +39,10 @@
                 <TextBlock x:Name="PlaylistDescText" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" MaxLines="2" />
 
                 <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,6,0,0">
-                    <Button Style="{StaticResource TfPrimaryButtonStyle}" Click="OnPlayFromStartClick">
+                    <Button Style="{StaticResource TfPrimaryButtonStyle}" Click="OnPlayPlaylistClick">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <controls:MorphIcon Kind="Play" Size="11" />
-                            <TextBlock Text="播放全部" FontSize="13" FontWeight="SemiBold" />
+                            <TextBlock x:Name="PlayPlaylistText" Text="播放全部" FontSize="13" FontWeight="SemiBold" />
                         </StackPanel>
                     </Button>
                     <Button Style="{StaticResource TfSecondaryButtonStyle}" x:Name="PushPlaylistBtn" Click="OnPushPlaylistClick">
@@ -68,12 +68,15 @@
             Background="{ThemeResource TfElevatedBrush}"
             BorderBrush="{ThemeResource TfStoneBrush}"
             BorderThickness="1">
-            <Grid>
-                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <FontIcon Glyph="&#xE81C;" FontSize="14" Foreground="{ThemeResource TfStoneBrush}" />
-                    <TextBlock x:Name="ResumeBannerText" Text="上次听到" FontSize="13" Foreground="{ThemeResource TfInkBrush}" />
-                </StackPanel>
-                <Button Style="{StaticResource TfPrimaryButtonStyle}" HorizontalAlignment="Right" Content="从断点继续" Click="OnResumeProgressClick" />
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE81C;" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TfStoneBrush}" />
+                <TextBlock x:Name="ResumeBannerText" Grid.Column="1" Text="上次听到" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInkBrush}" />
+                <Button Grid.Column="2" Style="{StaticResource TfSecondaryButtonStyle}" Content="从头播放" Click="OnPlayFromStartClick" />
             </Grid>
         </Border>
 

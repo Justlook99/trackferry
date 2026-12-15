@@ -1487,9 +1487,15 @@ button.quality { cursor: pointer; } button.quality:hover { color: var(--ink2); b
 .list-overview { align-items: center; }
 .list-overview .list-head { margin-bottom: 0; }
 .new-list { display: grid; gap: 12px; width: 100%; padding: 6px 12px 8px; }
-.new-list label { display: grid; min-width: 0; gap: 8px; color: var(--ink2); font-size: 13px; }
-.new-list input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; padding: 10px 14px; font: inherit; font-size: 16px; color: var(--ink); background: var(--well-soft); border: 1px solid rgb(var(--ink-rgb) / .22); border-radius: 12px; }
-.new-list input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.new-list label:not(.check-item) { display: grid; min-width: 0; gap: 8px; color: var(--ink2); font-size: 13px; }
+.new-list input:not([type="checkbox"]):not([type="radio"]) { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; padding: 10px 14px; font: inherit; font-size: 16px; color: var(--ink); background: var(--well-soft); border: 1px solid rgb(var(--ink-rgb) / .22); border-radius: 12px; }
+.new-list input:not([type="checkbox"]):not([type="radio"]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 8px; margin: 2px 0 4px; }
+.check-item { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 9px 13px; border-radius: 12px; background: var(--well-soft); border: 1px solid transparent; color: var(--ink); font-size: 14px; cursor: pointer; transition: background .16s ease, border-color .16s ease; }
+.check-item:hover { background: rgb(var(--ink-rgb) / .08); }
+.check-item:has(input:checked) { background: rgb(var(--stone-rgb) / .13); border-color: rgb(var(--stone-rgb) / .45); color: var(--ink-bright); }
+.check-item input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--stone); cursor: pointer; }
+.check-item span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .new-list > .muted { font-size: 13px; }
 .new-list-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .write-results { list-style: none; display: grid; gap: 8px; margin: 8px 12px 16px; padding: 0; }

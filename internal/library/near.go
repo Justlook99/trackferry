@@ -44,7 +44,7 @@ func (l *Library) Near(title, artist, request string) Result {
 // nearBy allows for one of both to have been misheard, not for both.
 func (x *index) nearBy(title, artist, request string) Result {
 	want := names.Norm(title)
-	if len(x.artist(artist)) > 0 {
+	if x.hasArtistForSong(artist) {
 		return x.gather(x.titlesNear(want, true), artist, request)
 	}
 	if want == "" {
@@ -97,12 +97,14 @@ func (l *Library) NearArtist(name string) string {
 	x := l.idx
 	l.mu.RUnlock()
 	want, found := names.Norm(name), ""
+	ambiguous := false
 	for a, ids := range x.byArtist {
 		if !names.NearArtist(a, want) {
 			continue
 		}
 		if found != "" {
-			return ""
+			ambiguous = true
+			break
 		}
 		found = a
 		for _, p := range strings.FieldsFunc(x.rows[ids[0]].Artist, func(r rune) bool { return strings.ContainsRune("/&、,，;；", r) }) {
@@ -110,6 +112,25 @@ func (l *Library) NearArtist(name string) string {
 				found = strings.TrimSpace(p) // as it is written
 			}
 		}
+	}
+	if ambiguous {
+		return ""
+	}
+	if found != "" {
+		return found
+	}
+	// 精确歌手表未命中时，再检查高信任中文简称表（如 "邓子棋" → "邓紫棋" → G.E.M.邓紫棋）。
+	for a := range x.byArtistHan {
+		if !names.NearArtist(a, want) {
+			continue
+		}
+		if x.hanClash[a] {
+			return ""
+		}
+		if found != "" && found != a {
+			return ""
+		}
+		found = a
 	}
 	return found
 }
@@ -131,6 +152,11 @@ func (x *index) nearTerms(want string) []Match {
 		add(x.byTitle[k])
 	}
 	for a, ids := range x.byArtist {
+		if names.NearArtist(a, want) {
+			add(ids)
+		}
+	}
+	for a, ids := range x.byArtistHan {
 		if names.NearArtist(a, want) {
 			add(ids)
 		}

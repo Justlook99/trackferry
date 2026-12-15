@@ -82,20 +82,45 @@ func (r *Router) singer(ctx context.Context, rt *Route, in intent.Intent) {
 
 // songsOf keeps the songs of a singer that can be played in full, each title once, the plain
 // versions before live recordings, accompaniments and the like.
+// 优先保留精确与中文简称命中的歌曲；仅当两者皆空且全部拉丁简称候选归属同一主歌手时才兜底。
 func songsOf(cands []online.Candidate, artist string) []online.Candidate {
-	var plain, other []online.Candidate
-	seen := map[string]bool{}
-	for _, c := range cands {
-		t := names.Norm(c.Title)
-		if c.Restricted || t == "" || seen[t] || !names.ArtistMatch(c.Artist, artist) {
-			continue
+	pick := func(minTier, maxTier names.MatchTier) []online.Candidate {
+		var plain, other []online.Candidate
+		seen := map[string]bool{}
+		for _, c := range cands {
+			t := names.Norm(c.Title)
+			if c.Restricted || t == "" || seen[t] {
+				continue
+			}
+			tier := names.ArtistMatchTier(c.Artist, artist)
+			if tier < minTier || tier > maxTier {
+				continue
+			}
+			seen[t] = true
+			if len(names.Versions(c.Title)) > 0 {
+				other = append(other, c)
+			} else {
+				plain = append(plain, c)
+			}
 		}
-		seen[t] = true
-		if len(names.Versions(c.Title)) > 0 {
-			other = append(other, c)
-		} else {
-			plain = append(plain, c)
+		return append(plain, other...)
+	}
+	if strong := pick(names.MatchHanAlias, names.MatchExact); len(strong) > 0 {
+		return strong
+	}
+	latin := pick(names.MatchLatinAlias, names.MatchLatinAlias)
+	if len(latin) == 0 {
+		return nil
+	}
+	// 看全部候选，不看按歌名去重后的：两位 Eric 唱同名歌时，去重会让第二位消失。
+	var owners []string
+	for _, c := range cands {
+		if names.ArtistMatchTier(c.Artist, artist) == names.MatchLatinAlias {
+			owners = append(owners, names.AliasOwner(c.Artist, artist))
 		}
 	}
-	return append(plain, other...)
+	if len(names.GroupSingers(owners)) > 1 {
+		return nil
+	}
+	return latin
 }

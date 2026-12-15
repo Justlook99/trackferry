@@ -113,7 +113,10 @@ public sealed partial class FlowPage : Page
         RenderHistory(filtered);
     }
 
-    private static string SourceName(string? source) => TrackFerry.CoreBridge.Models.SourceNames.Of(source);
+    private static string SourceName(string? source, string? origin = null) =>
+        TrackFerry.CoreBridge.Models.SourceNames.DisplayName(source, origin) is { Length: > 0 } name
+            ? name
+            : TrackFerry.CoreBridge.Models.SourceNames.Of(source);
 
     private void RenderFocus(CommandFlowRecord flow)
     {
@@ -123,7 +126,10 @@ public sealed partial class FlowPage : Page
         FocusTrackText.Text = string.IsNullOrWhiteSpace(flow.MatchedTitle)
             ? flow.IntentSummary
             : string.Join(" — ", new[] { flow.MatchedTitle, flow.MatchedArtist }.Where(value => !string.IsNullOrWhiteSpace(value)));
-        FocusSourceText.Text = SourceName(flow.MatchedSource);
+        var focusSrc = flow.Decision == "native" ? "xiaomi" : flow.MatchedSource;
+        var focusOrigin = flow.Decision == "native" ? "" : flow.MatchedOrigin;
+        FocusSourceIcon.SetSource(focusSrc, focusOrigin, size: 14);
+        FocusSourceText.Text = SourceName(focusSrc, focusOrigin);
         FocusTotalMsText.Text = Duration(flow.TotalMs);
         FocusDeviceTimeText.Text = $"{flow.DeviceName} · {flow.Timestamp.LocalDateTime:HH:mm:ss}";
 
@@ -216,13 +222,26 @@ public sealed partial class FlowPage : Page
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = new SolidColorBrush(palette.Ink)
             });
-            left.Children.Add(new TextBlock
+            var itemSrc = item.Decision == "native" ? "xiaomi" : item.MatchedSource;
+            var itemOrigin = item.Decision == "native" ? "" : item.MatchedOrigin;
+            var subRow = new Grid { VerticalAlignment = VerticalAlignment.Center };
+            subRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            subRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            if (!string.IsNullOrWhiteSpace(itemSrc))
             {
-                Text = $"{item.DeviceName} · {SourceName(item.MatchedSource)} · {item.MatchedTitle}",
+                subRow.Children.Add(new Controls.SourceBadgeControl(itemSrc, itemOrigin, size: 13) { Margin = new Thickness(0, 0, 5, 0) });
+            }
+            var subText = new TextBlock
+            {
+                Text = $"{item.DeviceName} · {SourceName(itemSrc, itemOrigin)} · {item.MatchedTitle}",
                 FontSize = 12,
                 Foreground = new SolidColorBrush(palette.Ink2),
-                TextTrimming = TextTrimming.CharacterEllipsis
-            });
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(subText, 1);
+            subRow.Children.Add(subText);
+            left.Children.Add(subRow);
             if (item.Decision == "native" && long.TryParse(item.Id, out var cmdId))
             {
                 var noteBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 6, 0, 0) };

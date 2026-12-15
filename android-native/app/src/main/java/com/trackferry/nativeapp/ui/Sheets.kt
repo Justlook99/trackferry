@@ -447,13 +447,27 @@ internal fun QueueSheetContent(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                text = currentTrack.artist,
-                                color = palette.ink2,
-                                fontSize = DesignTokens.TypeSize.micro,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            val curSrc = currentTrack.sourceKey.trim()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp),
+                            ) {
+                                if (curSrc.isNotBlank() && curSrc != "library" && curSrc != "missing") {
+                                    SourceBadgeIcon(
+                                        source = curSrc,
+                                        origin = currentTrack.origin.ifBlank { null },
+                                        size = DesignTokens.Layout.dockBottomMarginDp,
+                                    )
+                                }
+                                Text(
+                                    text = currentTrack.artist,
+                                    color = palette.ink2,
+                                    fontSize = DesignTokens.TypeSize.micro,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                            }
                         }
                         if (playback.queue.size > 1) {
                             Box(
@@ -496,13 +510,27 @@ internal fun QueueSheetContent(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             val dur = formatTrackDurationText(track.durationMs)
-                            Text(
-                                text = listOf(track.artist, dur).filter { it.isNotBlank() }.joinToString("　"),
-                                color = palette.ink2,
-                                fontSize = DesignTokens.TypeSize.micro,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            val rowSrc = track.sourceKey.trim()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp),
+                            ) {
+                                if (rowSrc.isNotBlank() && rowSrc != "library" && rowSrc != "missing") {
+                                    SourceBadgeIcon(
+                                        source = rowSrc,
+                                        origin = track.origin.ifBlank { null },
+                                        size = DesignTokens.Layout.dockBottomMarginDp,
+                                    )
+                                }
+                                Text(
+                                    text = listOf(track.artist, dur).filter { it.isNotBlank() }.joinToString("　"),
+                                    color = palette.ink2,
+                                    fontSize = DesignTokens.TypeSize.micro,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                            }
                         }
                         if (editingOrder) {
                             val canUp = pos > 0
@@ -1699,13 +1727,27 @@ private fun SpeakerQueueSheetContent(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                text = currentTrack.artist,
-                                color = palette.ink2,
-                                fontSize = DesignTokens.TypeSize.micro,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            val curSrc = currentTrack.sourceKey.trim()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp),
+                            ) {
+                                if (curSrc.isNotBlank() && curSrc != "library" && curSrc != "missing") {
+                                    SourceBadgeIcon(
+                                        source = curSrc,
+                                        origin = currentTrack.origin.ifBlank { null },
+                                        size = DesignTokens.Layout.dockBottomMarginDp,
+                                    )
+                                }
+                                Text(
+                                    text = currentTrack.artist,
+                                    color = palette.ink2,
+                                    fontSize = DesignTokens.TypeSize.micro,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                            }
                         }
                         if (playback.isPlaying) {
                             Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))

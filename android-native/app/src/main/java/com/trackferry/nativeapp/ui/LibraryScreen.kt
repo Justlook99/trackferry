@@ -1114,12 +1114,15 @@ private fun LibraryHomeContent(
                     ShelfMoreLink(text = "看全部", onClick = onOpenArtistsCatalog)
                 }
                 Spacer(Modifier.height(12.dp))
-                val artistRows = remember(library.artists) { library.artists.take(9).chunked(3) }
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                val artistCols = adaptiveGridColumns(phone = 3, tablet = 5, largeTablet = 6)
+                val artistRows = remember(library.artists, artistCols) {
+                    library.artists.take(if (artistCols <= 3) 9 else artistCols * 2).chunked(artistCols)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.space3xlDp)) {
                     artistRows.forEach { rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceXlDp),
                         ) {
                             rowItems.forEach { artist ->
                                 ArtistCircleTile(
@@ -1128,7 +1131,7 @@ private fun LibraryHomeContent(
                                     modifier = Modifier.weight(1f),
                                 )
                             }
-                            repeat(3 - rowItems.size) {
+                            repeat(artistCols - rowItems.size) {
                                 Spacer(Modifier.weight(1f))
                             }
                         }

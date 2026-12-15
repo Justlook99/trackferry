@@ -18,6 +18,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -599,7 +600,7 @@ fun TrackFerryRoot(
                         }
 
                         if (mountedTabs[RootTab.Library] == true) {
-                            KeepAliveTabSlot(active = activeTab == RootTab.Library) {
+                            KeepAliveTabSlot(active = activeTab == RootTab.Library, constrainWidth = true) {
                                 LibraryScreen(
                                     library = library,
                                     currentTrackId = currentTrack?.id,
@@ -626,7 +627,7 @@ fun TrackFerryRoot(
                         }
 
                         if (mountedTabs[RootTab.Charts] == true) {
-                            KeepAliveTabSlot(active = activeTab == RootTab.Charts) {
+                            KeepAliveTabSlot(active = activeTab == RootTab.Charts, constrainWidth = true) {
                                 ChartsScreen(
                                     currentTrackId = currentTrack?.id,
                                     boardsProvider = { platform -> app.repository.getCharts(platform) },
@@ -647,7 +648,7 @@ fun TrackFerryRoot(
                         }
 
                         if (mountedTabs[RootTab.Search] == true) {
-                            KeepAliveTabSlot(active = activeTab == RootTab.Search) {
+                            KeepAliveTabSlot(active = activeTab == RootTab.Search, constrainWidth = true) {
                                 SearchScreen(
                                     library = library,
                                     currentTrackId = currentTrack?.id,
@@ -693,7 +694,7 @@ fun TrackFerryRoot(
                         }
 
                         if (mountedTabs[RootTab.More] == true) {
-                            KeepAliveTabSlot(active = activeTab == RootTab.More) {
+                            KeepAliveTabSlot(active = activeTab == RootTab.More, constrainWidth = true) {
                                 MoreScreen(
                                     themePreset = themePreset,
                                     themeMode = themeMode,
@@ -741,9 +742,12 @@ fun TrackFerryRoot(
                     label = "DockFoldProgress",
                 )
                 val safeFold = foldProgress.coerceIn(0f, 1f)
+                val maxDockRowWidth = DesignTokens.Layout.updateGateMaxWidthDp +
+                    DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.controlSecondaryIconDp
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .widthIn(max = maxDockRowWidth)
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .padding(
@@ -2017,6 +2021,7 @@ private fun MiniNowBar(
 @Composable
 private fun KeepAliveTabSlot(
     active: Boolean,
+    constrainWidth: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val tabAlphaState = animateFloatAsState(
@@ -2037,6 +2042,7 @@ private fun KeepAliveTabSlot(
 
     CompositionLocalProvider(LocalTabActive provides active) {
         Box(
+            contentAlignment = if (constrainWidth) Alignment.TopCenter else Alignment.TopStart,
             modifier = Modifier
                 .fillMaxSize()
                 .layout { measurable, constraints ->
@@ -2057,7 +2063,17 @@ private fun KeepAliveTabSlot(
                     translationY = tabShiftYState.value
                 },
         ) {
-            content()
+            if (constrainWidth) {
+                Box(
+                    modifier = Modifier
+                        .widthIn(max = tabletMaxContentWidth())
+                        .fillMaxSize(),
+                ) {
+                    content()
+                }
+            } else {
+                content()
+            }
         }
     }
 }

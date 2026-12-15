@@ -103,7 +103,8 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                         FitText(listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "没有歌手信息" },
                             color = Muted, fontSize = 14.sp)
                     }
-                    if (online) TrackOrigin(song, Modifier.widthIn(max = 180.dp)) else Text("曲库", color = Gold, fontSize = 13.sp)
+                    if (online) TrackOrigin(song, Modifier.widthIn(max = 180.dp))
+                    else SourceTag("library", "", Modifier.widthIn(max = 180.dp), size = 16.dp, text = 13.sp, color = Gold)
                 }
                 var focusSet = false
                 fun mod(): Modifier = if (!focusSet) { focusSet = true; Modifier.fillMaxWidth().focusRequester(first) } else Modifier.fillMaxWidth()

@@ -186,7 +186,17 @@ public sealed partial class SearchPage : Page
             : new[] { "专辑", x.Artist, x.SourceName, x.Songs > 0 ? $"{x.Songs} 首" : "", x.Year > 0 ? x.Year.ToString() : "" };
         var meta = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
         meta.Children.Add(new TextBlock { Text = x.Name, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(p.Ink), TextTrimming = TextTrimming.CharacterEllipsis });
-        meta.Children.Add(new TextBlock { Text = string.Join("　", parts.Where(s => !string.IsNullOrWhiteSpace(s))), FontSize = 12, Foreground = new SolidColorBrush(p.Ink3), TextTrimming = TextTrimming.CharacterEllipsis });
+        var subRow = new Grid { VerticalAlignment = VerticalAlignment.Center };
+        subRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        subRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        if (!string.IsNullOrWhiteSpace(x.Source))
+        {
+            subRow.Children.Add(new Controls.SourceBadgeControl(x.Source, x.Origin, size: 13) { Margin = new Thickness(0, 0, 5, 0) });
+        }
+        var subText = new TextBlock { Text = string.Join("　", parts.Where(s => !string.IsNullOrWhiteSpace(s))), FontSize = 12, Foreground = new SolidColorBrush(p.Ink3), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(subText, 1);
+        subRow.Children.Add(subText);
+        meta.Children.Add(subRow);
         Grid.SetColumn(meta, 1);
         row.Children.Add(meta);
         var open = new Button

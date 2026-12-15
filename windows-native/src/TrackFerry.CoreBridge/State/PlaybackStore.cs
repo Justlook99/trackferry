@@ -90,6 +90,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     public async Task ResetAccountAsync()
     {
+        SourceNames.Clear(); // 换了账号或服务器：上一家的服务器名称和角标不能留着
         SetHomeControlAllowed(false);
         Interlocked.Increment(ref _queueRequest);
         Interlocked.Increment(ref _playRequestGeneration);
@@ -278,7 +279,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         int startIndex = 0,
         string? sourcePlaylistId = null,
         TimeSpan? startPosition = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool ordered = false)
     {
         if (tracks.Count == 0) return;
 
@@ -299,6 +301,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             ApplyExplicitQueue(copy, safeIndex);
             ActivePlaylistId = sourcePlaylistId;
             _playlistSessionMs = Math.Max(_lastProgressMs + 1, _utcNowProvider().ToUnixTimeMilliseconds());
+            // 列表设了按顺序放一次：和网页、音箱一样换成顺序播放，放完就停
+            if (ordered) PlaybackMode = PlaybackMode.Sequential;
             // 随机模式下开一张列表：点的这首先放，其余真打乱
             if (PlaybackMode == PlaybackMode.Shuffle && ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop) ArrangeLocal(shuffle: true);
             NotifyQueueChanged();
@@ -964,6 +968,16 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// 放弃这次拖动（拖到一半换了歌），显示回到真实进度。
+    /// </summary>
+    public void CancelScrub()
+    {
+        if (!_isUserScrubbing) return;
+        _isUserScrubbing = false;
+        OnPropertyChanged(nameof(DisplayedPositionSeconds));
+    }
+
+    /// <summary>
     /// 松手提交 Seek：立即乐观锁定目标位置并记录 300ms 确认窗口，防止进度条弹回再跳走。
     /// </summary>
     public async Task CommitSeekAsync(TimeSpan target, CancellationToken ct = default)
@@ -1444,11 +1458,13 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     /// <summary>
     /// 显式推送单曲或整张歌单/专辑队列到任意远端设备（音箱 / 电视 / DLNA）。
     /// </summary>
-    public async Task<bool> PushQueueToTargetAsync(OutputTarget target, IReadOnlyList<TrackItem> tracks, int startIndex = 0, string? listName = null, string? playlistId = null, CancellationToken ct = default)
+    public async Task<bool> PushQueueToTargetAsync(OutputTarget target, IReadOnlyList<TrackItem> tracks, int startIndex = 0, string? listName = null, string? playlistId = null, TimeSpan? startPosition = null, CancellationToken ct = default, bool ordered = false)
     {
         if (tracks.Any(track => track.IsMissing))
         {
-            startIndex = tracks.Take(startIndex).Count(track => !track.IsMissing);
+            var requested = Math.Clamp(startIndex, 0, tracks.Count - 1);
+            if (tracks[requested].IsMissing) startPosition = null;
+            startIndex = tracks.Take(requested).Count(track => !track.IsMissing);
             tracks = tracks.Where(track => !track.IsMissing).ToArray();
             if (startIndex >= tracks.Count) startIndex = 0;
         }
@@ -1456,7 +1472,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (target.Kind == OutputTargetKind.LocalDesktop)
         {
             ActiveOutputTarget = target;
-            await PlayQueueAsync(tracks, startIndex, playlistId, null, ct).ConfigureAwait(false);
+            await PlayQueueAsync(tracks, startIndex, playlistId, startPosition, ct, ordered).ConfigureAwait(false);
             return true;
         }
         if (!_homeAllowed) return false;
@@ -1464,12 +1480,13 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         ct = operation.Token;
         if (ActiveOutputTarget.Id == target.Id && ActiveOutputTarget.Kind == target.Kind)
             ExpectRemoteTitle(tracks[Math.Clamp(startIndex, 0, tracks.Count - 1)].Title);
+        var pos = startPosition is { TotalMilliseconds: > 0 } p ? p : TimeSpan.Zero;
         var ok = await _repository.HandoffToRemoteAsync(
             target.Kind, target.Id, tracks, Math.Clamp(startIndex, 0, tracks.Count - 1),
-            TimeSpan.Zero, MapModeToApi(PlaybackMode), listName, playlistId, ct).ConfigureAwait(false);
+            pos, MapModeToApi(ordered ? PlaybackMode.Sequential : PlaybackMode), listName, playlistId, ct).ConfigureAwait(false);
         if (ct.IsCancellationRequested) return false;
         if (ActiveOutputTarget.Id == target.Id && ActiveOutputTarget.Kind == target.Kind)
-            AfterRemotePush(target, ok, tracks[Math.Clamp(startIndex, 0, tracks.Count - 1)].Title, 0);
+            AfterRemotePush(target, ok, tracks[Math.Clamp(startIndex, 0, tracks.Count - 1)].Title, pos.TotalSeconds);
         else
             StatusBanner = ok ? $"已推送到「{target.Name}」" : $"推送到「{target.Name}」失败";
         return ok;

@@ -37,6 +37,8 @@ public sealed class PlayOrb : UserControl
     private long _hoverToken, _pressToken, _enabledToken;
     private bool _rendering;
     private long _lastTick;
+    private FramePacer _pacer;
+    private bool _calm;                    // 只剩水波在流，降到每秒约 30 帧
     private bool _animate = true;
 
     private bool _active;
@@ -133,8 +135,10 @@ public sealed class PlayOrb : UserControl
 
     private void Start()
     {
+        _calm = false;
         if (_rendering) return;
         _rendering = true;
+        _pacer.Reset();
         _lastTick = Stopwatch.GetTimestamp();
         CompositionTarget.Rendering += OnFrame;
     }
@@ -149,10 +153,12 @@ public sealed class PlayOrb : UserControl
     private void OnFrame(object? sender, object args)
     {
         var now = Stopwatch.GetTimestamp();
-        var dt = Math.Min(Stopwatch.GetElapsedTime(_lastTick, now).TotalSeconds, 0.05);
+        var due = _pacer.Step(Stopwatch.GetElapsedTime(_lastTick, now).TotalSeconds, out var dt, _calm ? FramePacer.CalmStep : FramePacer.MinStep);
         _lastTick = now;
+        if (!due) return;
         var settled = Step(dt);
-        _canvas.Invalidate();
+        // 窗口最小化或藏起来时只推进状态，不重画
+        if (settled || XamlRoot?.IsHostVisible != false) _canvas.Invalidate();
         if (settled) Stop();
     }
 
@@ -179,6 +185,7 @@ public sealed class PlayOrb : UserControl
         if (_ripple < 1) _ripple = Math.Min(1, _ripple + dt / 0.65);
 
         var busy = morphMoving || _ripple < 1 || Math.Abs(_hover - hoverTarget) > 0.002 || Math.Abs(_press - pressTarget) > 0.002;
+        _calm = !busy;
         var flowing = _water > 0.002;
         if (!flowing) _water = 0;
         return !busy && !flowing;

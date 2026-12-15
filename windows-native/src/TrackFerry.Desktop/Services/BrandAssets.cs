@@ -78,6 +78,7 @@ public static class BrandAssets
     public static ImageSource? FishMark() => Load("brand/fish-mark.png");
     public static ImageSource? FishFull() => Load("brand/fish.png");
     public static ImageSource? CrewArt() => Load("brand/crew-art.png");
+    public static ImageSource? Laozu() => Load("brand/laozu.png");
     public static ImageSource? Wordmark() => Load("brand/wordmark.svg");
     public static ImageSource? QrQQ() => Load("brand/qr-qq.png");
     public static ImageSource? QrWX() => Load("brand/qr-wx.png");
@@ -124,6 +125,18 @@ public static class BrandAssets
 
         var idx = Math.Abs(fallbackIndex != 0 ? fallbackIndex : (titleOrKey?.GetHashCode() ?? 0)) % CoverPool.Length;
         return CoverPool[idx];
+    }
+
+    public static ImageSource? ServerLogo(string? brand)
+    {
+        var key = (brand ?? string.Empty).Trim().ToLowerInvariant();
+        if (key.Contains("navidrome")) return Load("servers/navidrome.svg");
+        if (key.Contains("jellyfin")) return Load("servers/jellyfin.svg");
+        if (key.Contains("emby")) return Load("servers/emby.svg");
+        if (key.Contains("gonic")) return Load("servers/gonic.svg");
+        if (key.Contains("airsonic")) return Load("servers/airsonic.svg");
+        if (key.Contains("funkwhale")) return Load("servers/funkwhale.svg");
+        return Load("servers/subsonic.png");
     }
 
     public static ImageSource? SourceIcon(string kindOrId)

@@ -3,6 +3,7 @@ package com.trackferry.tv
 import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.LruCache
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +24,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -59,12 +64,18 @@ internal fun isServer(source: String) = source.startsWith("subsonic-")
 /** 一首歌出自哪：先写原始平台，没有再写音源或服务器的名字。 */
 internal fun tvSourceName(source: String, origin: String = ""): String {
     resolveOrigin(origin)?.let { up -> originLabels[up]?.let { return it } }
-    return when (source) {
+    return when (source.trim().lowercase()) {
         "kuwo" -> "酷我"
         "kugou" -> "酷狗"
         "migu" -> "咪咕"
         "netease" -> "网易云"
-        "" -> "曲库"
+        "feiniu" -> "飞牛音乐"
+        "folder" -> "音乐文件夹"
+        "xiaomi", "xiaoai" -> "小爱"
+        "navidrome" -> "Navidrome"
+        "jellyfin" -> "Jellyfin"
+        "emby" -> "Emby"
+        "library", "" -> "曲库"
         else -> tvLabels[source] ?: if (isServer(source)) "我的服务器" else source
     }
 }
@@ -77,7 +88,10 @@ internal fun tvSourceVia(source: String, origin: String): String {
 }
 
 /** 平台自己的图标。 */
-private fun platformIcon(key: String): Int? = when (key) {
+private fun platformIcon(key: String): Int? = when (key.trim().lowercase()) {
+    "library" -> R.drawable.fish_mark
+    "feiniu" -> R.drawable.source_feiniu
+    "xiaomi", "xiaoai" -> R.drawable.source_xiaoai
     "kuwo" -> R.drawable.source_kuwo
     "kugou" -> R.drawable.source_kugou
     "migu" -> R.drawable.source_migu
@@ -90,6 +104,39 @@ private fun platformIcon(key: String): Int? = when (key) {
     "qianqian" -> R.drawable.source_qianqian
     else -> null
 }
+
+private fun isBuiltInTile(key: String): Boolean = key in setOf("apple", "xiami", "folder")
+
+/** 矢量品牌色块：与网页 SourceIcon.tsx 保持一致（Apple Music / 虾米 / 音乐文件夹）。 */
+@Composable
+private fun BuiltInTile(kind: String, modifier: Modifier) {
+    val brush = when (kind) {
+        "apple" -> Brush.verticalGradient(listOf(Color(0xFFFA586A), Color(0xFFD82243)))
+        "xiami" -> Brush.verticalGradient(listOf(Color(0xFFFF8F2B), Color(0xFFE0580C)))
+        "folder" -> Brush.verticalGradient(listOf(Color(0xFFF7CF72), Color(0xFFE08A3C)))
+        else -> Brush.verticalGradient(listOf(Color(0xFF8FDCC0), Color(0xFF2B7A66)))
+    }
+    Box(modifier.background(brush), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val s = size.minDimension / 24f
+            when (kind) {
+                "folder" -> {
+                    drawRoundRect(Color.White, Offset(5f * s, 8.2f * s), Size(14f * s, 9.8f * s), CornerRadius(1.7f * s))
+                    drawRoundRect(Color.White, Offset(5f * s, 6.5f * s), Size(6.4f * s, 3.6f * s), CornerRadius(1.2f * s))
+                }
+                "apple", "xiami" -> {
+                    drawCircle(Color.White, radius = 2.5f * s, center = Offset(9.5f * s, 16.4f * s))
+                    drawLine(Color.White, Offset(11.8f * s, 16f * s), Offset(11.8f * s, 6.8f * s), strokeWidth = 2f * s)
+                    drawLine(Color.White, Offset(11.4f * s, 7.2f * s), Offset(16.8f * s, 5.8f * s), strokeWidth = 2.2f * s)
+                }
+            }
+        }
+    }
+}
+
+private fun isKnownServerBrand(key: String): Boolean = key.trim().lowercase() in setOf(
+    "navidrome", "gonic", "airsonic", "airsonic-advanced", "funkwhale", "jellyfin", "emby", "subsonic",
+)
 
 /** 服务器软件的徽标，认不出的用 Subsonic 的。 */
 private fun serverIcon(brand: String): Int = when (brand) {
@@ -117,7 +164,7 @@ private fun decodeBadge(data: String): ImageBitmap? = try {
 } catch (e: Exception) { null }
 
 @Composable
-private fun ServerMark(source: String, modifier: Modifier) {
+private fun ServerMark(source: String, modifier: Modifier, brand: String = "") {
     val mark = tvServers[source]
     val data = mark?.badge?.takeIf { it.startsWith("data:image/") }
     var custom by remember(data) { mutableStateOf(data?.let { badges.get(it) }) }
@@ -125,38 +172,56 @@ private fun ServerMark(source: String, modifier: Modifier) {
         if (data != null && custom == null) custom = withContext(Dispatchers.IO) { decodeBadge(data) }?.also { badges.put(data, it) }
     }
     val shown = custom
+    val resolvedBrand = brand.ifBlank { mark?.brand.orEmpty() }.lowercase()
     if (shown != null) Image(shown, null, modifier, contentScale = ContentScale.Crop)
-    else Image(painterResource(serverIcon(mark?.brand.orEmpty())), null, modifier.background(Color.White).padding(1.dp), contentScale = ContentScale.Fit)
+    else Image(painterResource(serverIcon(resolvedBrand)), null, modifier.background(Color.White).padding(1.dp), contentScale = ContentScale.Fit)
 }
 
 /**
- * 来源图标：内置平台画它自己的；Subsonic 服务器上的歌画原始平台，右下角叠服务器角标。
+ * 来源图标：内置平台画它自己的；Subsonic 服务器上的歌画原始平台，右下角叠服务器角标；
+ * 曲库媒体服务器（Navidrome/Jellyfin/Emby 等）画对应服务器徽标。
  * 角标画在图标外框之内（外框比图标大一圈），列表、焦点框都裁不到它。
  */
 @Composable
-internal fun SourceIcon(source: String, origin: String, size: Dp, modifier: Modifier = Modifier) {
+internal fun SourceIcon(source: String, origin: String, size: Dp, modifier: Modifier = Modifier, brand: String = "") {
+    val normSource = source.trim().lowercase()
     val up = resolveOrigin(origin)
-    val main = platformIcon(up ?: source)
-    val server = isServer(source)
+    val mainKey = up ?: normSource
+    val mainRes = platformIcon(mainKey)
+    val mainTile = if (mainRes == null && isBuiltInTile(mainKey)) mainKey else null
+    val hasMain = mainRes != null || mainTile != null
+    val subsonicServer = isServer(normSource)
+    val libraryServer = normSource == "server" || isKnownServerBrand(normSource)
     val corner = size * .52f
-    Box(modifier.size(size + if (server && main != null) corner * .3f else 0.dp)) {
+    Box(modifier.size(size + if (subsonicServer && hasMain) corner * .3f else 0.dp)) {
         val shape = RoundedCornerShape(size * .24f)
         when {
-            main != null -> Image(painterResource(main), null, Modifier.size(size).clip(shape), contentScale = ContentScale.Crop)
-            server -> ServerMark(source, Modifier.size(size).clip(shape))
+            mainRes != null -> Image(painterResource(mainRes), null, Modifier.size(size).clip(shape), contentScale = ContentScale.Crop)
+            mainTile != null -> BuiltInTile(mainTile, Modifier.size(size).clip(shape))
+            subsonicServer -> ServerMark(source, Modifier.size(size).clip(shape), brand = brand)
+            libraryServer -> ServerMark("", Modifier.size(size).clip(shape), brand = brand.ifBlank { normSource })
             else -> Box(Modifier.size(size).clip(shape).background(Teal.copy(alpha = .3f)))
         }
-        if (server && main != null) ServerMark(source, Modifier.align(Alignment.BottomEnd).size(corner).clip(CircleShape)
-            .border(1.dp, Color(0xFF16222B), CircleShape))
+        if (subsonicServer && hasMain) ServerMark(source, Modifier.align(Alignment.BottomEnd).size(corner).clip(CircleShape)
+            .border(1.dp, Color(0xFF16222B), CircleShape), brand = brand)
     }
 }
 
 /** 图标加名字，列表右侧、播放页歌手那一行用。 */
 @Composable
-internal fun SourceTag(source: String, origin: String, modifier: Modifier = Modifier, size: Dp = 16.dp, text: TextUnit = 12.sp, color: Color = Muted) {
+internal fun SourceTag(
+    source: String,
+    origin: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 16.dp,
+    text: TextUnit = 12.sp,
+    color: Color = Muted,
+    brand: String = "",
+    label: String = "",
+) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        SourceIcon(source, origin, size)
-        FitText(tvSourceName(source, origin), color = color, fontSize = text)
+        SourceIcon(source, origin, size, brand = brand)
+        FitText(label.ifBlank { tvSourceName(source, origin) }, color = color, fontSize = text)
     }
 }
 

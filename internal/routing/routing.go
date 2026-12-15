@@ -211,7 +211,7 @@ func (r *Router) Decide(ctx context.Context, in intent.Intent, query string) *Ro
 		// "范特西的专辑" may be an album by its name.
 		if in.Kind == intent.KindArtist && strings.Contains(query, "专辑") && len(r.Library.ArtistIDs(in.Artist)) == 0 {
 			if as := r.Library.FindAlbums(in.Artist, ""); len(as) > 0 {
-				r.album(rt, intent.Intent{Kind: intent.KindList, Control: intent.ListAlbum, Title: in.Artist}, 0)
+				r.album(ctx, rt, intent.Intent{Kind: intent.KindList, Control: intent.ListAlbum, Title: in.Artist}, 0)
 				tr.Layer("library", rt.Layers[0])
 				return rt
 			}
@@ -226,7 +226,7 @@ func (r *Router) Decide(ctx context.Context, in intent.Intent, query string) *Ro
 	case intent.KindList:
 		if in.Control == intent.ListAlbum {
 			prev, _ := ctx.Value(prevKey{}).(Previous)
-			r.album(rt, in, prev.Track)
+			r.album(ctx, rt, in, prev.Track)
 			tr.Layer("library", rt.Layers[0])
 			return rt
 		}
@@ -425,7 +425,7 @@ func (r *Router) settle(rt *Route, rivals []library.Match, found *online.Found) 
 		rt.Because("选它", "%s", why)
 		rt.take(m)
 		for _, o := range rivals {
-			if !names.ArtistMatch(o.Artist, m.Artist) && !slices.Contains(rt.Others, o.Artist) && len(rt.Others) < 4 {
+			if !names.SameArtist(o.Artist, m.Artist) && !slices.Contains(rt.Others, o.Artist) && len(rt.Others) < 4 {
 				rt.Others = append(rt.Others, o.Artist)
 			}
 		}
@@ -602,7 +602,7 @@ func (r *Router) misheard(in intent.Intent, query string) int {
 		title := names.Norm(res.Matches[0].Title)
 		for _, m := range res.Matches {
 			// Copies of one song in other formats are still the one song.
-			if names.Norm(m.Title) != title || !names.ArtistMatch(m.Artist, in.Artist) {
+			if names.Norm(m.Title) != title || names.ArtistMatchTier(m.Artist, in.Artist) < names.MatchHanAlias {
 				return 2
 			}
 		}

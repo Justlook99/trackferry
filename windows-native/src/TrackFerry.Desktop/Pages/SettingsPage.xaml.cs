@@ -130,7 +130,7 @@ public sealed partial class SettingsPage : Page
         SubsonicGroupIcon.Source = BrandAssets.SourceIcon("subsonic");
         FeishuGroupIcon.Source = BrandAssets.SourceIcon("feishu");
         AboutFishImage.Source = BrandAssets.AppTile();
-        CrewArtImage.Source = BrandAssets.CrewArt();
+        CrewArtImage.Source = BrandAssets.Laozu() ?? BrandAssets.CrewArt();
         QrQqImage.Source = BrandAssets.QrQQ();
         QrWxImage.Source = BrandAssets.QrWX();
     }
@@ -1106,8 +1106,8 @@ public sealed partial class SettingsPage : Page
             {
                 Source = !string.IsNullOrWhiteSpace(cur.BadgeDataUrl)
                     ? AuthenticatedImageLoader.CreateDeferredBitmap(cur.BadgeDataUrl)
-                    : BrandAssets.SourceIcon("subsonic"),
-                Stretch = Stretch.UniformToFill
+                    : BrandAssets.ServerLogo(cur.Type),
+                Stretch = !string.IsNullOrWhiteSpace(cur.BadgeDataUrl) ? Stretch.UniformToFill : Stretch.Uniform
             };
             var badgeBorder = new Border
             {
@@ -1265,7 +1265,11 @@ public sealed partial class SettingsPage : Page
         {
             var r = await _services.ApiClient.SetSubsonicBadgeAsync(srv.Id, "");
             NotifyFeedback(r.Message);
-            if (r.Ok) await RefreshServerAdminAsync();
+            if (r.Ok)
+            {
+                SourceNames.LearnSource(string.IsNullOrWhiteSpace(srv.Source) ? srv.Id : srv.Source, srv.Name, srv.Type, "");
+                await RefreshServerAdminAsync();
+            }
             return;
         }
         if (choice != ContentDialogResult.Primary) return;
@@ -1347,7 +1351,11 @@ public sealed partial class SettingsPage : Page
         }
         var res = await _services.ApiClient.SetSubsonicBadgeAsync(srv.Id, dataUrl);
         NotifyFeedback(res.Message);
-        if (res.Ok) await RefreshServerAdminAsync();
+        if (res.Ok)
+        {
+            SourceNames.LearnSource(string.IsNullOrWhiteSpace(srv.Source) ? srv.Id : srv.Source, srv.Name, srv.Type, dataUrl);
+            await RefreshServerAdminAsync();
+        }
     }
 
     private void RenderWebhooks(IReadOnlyList<WebhookTargetItem> hooks, IReadOnlyList<string>? allResults, TrackFerryPalette palette)

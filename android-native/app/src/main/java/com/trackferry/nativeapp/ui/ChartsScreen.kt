@@ -797,7 +797,8 @@ fun ChartsScreen(
                                             }
                                         } else {
                                             PlatformDrawableIcon(
-                                                platformKeyOrName = item.track.sourcePlatform.ifBlank { activeBoard.platform },
+                                                platformKeyOrName = item.track.sourceKey.ifBlank { activeBoard.platform },
+                                                origin = item.track.origin.ifBlank { null },
                                                 size = 16.dp,
                                             )
                                         }

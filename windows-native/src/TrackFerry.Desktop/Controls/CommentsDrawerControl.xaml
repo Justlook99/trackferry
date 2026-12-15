@@ -9,7 +9,7 @@
         <!-- 半透明背景遮罩：点击任意空白处立刻关闭 -->
         <Border
             x:Name="BackdropOverlay"
-            Background="#38000000"
+            Background="{ThemeResource TfScrimBrush}"
             Tapped="OnBackdropTapped" />
 
         <!-- 右侧 440px 圆角抽屉（1:1 对齐 Web comments.css .talk-sheet） -->

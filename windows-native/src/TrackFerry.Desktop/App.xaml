@@ -30,40 +30,48 @@
             <SolidColorBrush x:Key="TfStoneHiBrush" Color="#FFF8D781" />
             <SolidColorBrush x:Key="TfTealBrush" Color="#FF8FD3D6" />
             <SolidColorBrush x:Key="TfSheetSolidBrush" Color="#FF1A262A" />
-            <AcrylicBrush x:Key="TfSheetBrush" TintColor="#1A262A" TintOpacity="0.43" TintLuminosityOpacity="0.28" FallbackColor="#1A262A" />
+            <SolidColorBrush x:Key="TfScrimBrush" Color="#34000000" />
+            <AcrylicBrush x:Key="TfSheetBrush" TintColor="#1A262A" TintOpacity="0.12" TintLuminosityOpacity="0.76" FallbackColor="#1A262A" TintTransitionDuration="0:0:0" />
+            <SolidColorBrush x:Key="TfSurfaceRimBrush" Color="#14FFFFFF" />
+            <LinearGradientBrush x:Key="TfPrimaryFillBrush" StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="#FFF6CE69" Offset="0" />
+                <GradientStop Color="#FFF4C95D" Offset="0.55" />
+                <GradientStop Color="#FFECC052" Offset="1" />
+            </LinearGradientBrush>
+            <SolidColorBrush x:Key="TfPrimaryRimBrush" Color="Transparent" />
             <CornerRadius x:Key="TfSheetRadius">20</CornerRadius>
             <Style x:Key="TfSheetSurface" TargetType="Border">
                 <Setter Property="UseLayoutRounding" Value="True" />
-                <Setter Property="BackgroundSizing" Value="InnerBorderEdge" />
+                <Setter Property="BackgroundSizing" Value="OuterBorderEdge" />
                 <Setter Property="Background" Value="{ThemeResource TfSheetBrush}" />
-                <Setter Property="BorderBrush" Value="{ThemeResource TfLineBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource TfSurfaceRimBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="{StaticResource TfSheetRadius}" />
             </Style>
             <Style TargetType="Border">
                 <Setter Property="UseLayoutRounding" Value="True" />
-                <Setter Property="BackgroundSizing" Value="InnerBorderEdge" />
+                <Setter Property="BackgroundSizing" Value="OuterBorderEdge" />
             </Style>
             <StaticResource x:Key="ContentDialogBackground" ResourceKey="TfSheetBrush" />
-            <StaticResource x:Key="ContentDialogBorderBrush" ResourceKey="TfLineBrush" />
+            <StaticResource x:Key="ContentDialogBorderBrush" ResourceKey="TfSurfaceRimBrush" />
             <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="Transparent" />
             <Style TargetType="ContentDialog">
                 <Setter Property="UseLayoutRounding" Value="True" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="Background" Value="{ThemeResource TfSheetBrush}" />
-                <Setter Property="BorderBrush" Value="{ThemeResource TfLineBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource TfSurfaceRimBrush}" />
                 <Setter Property="CornerRadius" Value="{StaticResource TfSheetRadius}" />
             </Style>
             <Style TargetType="FlyoutPresenter">
                 <Setter Property="UseLayoutRounding" Value="True" />
-                <Setter Property="BorderBrush" Value="{ThemeResource TfLineBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource TfSurfaceRimBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="Background" Value="{ThemeResource TfSheetBrush}" />
                 <Setter Property="CornerRadius" Value="{StaticResource TfSheetRadius}" />
             </Style>
             <Style TargetType="MenuFlyoutPresenter">
                 <Setter Property="UseLayoutRounding" Value="True" />
-                <Setter Property="BorderBrush" Value="{ThemeResource TfLineBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource TfSurfaceRimBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="Background" Value="{ThemeResource TfSheetBrush}" />
                 <Setter Property="CornerRadius" Value="14" />
@@ -80,7 +88,19 @@
             <SolidColorBrush x:Key="TfSliderValueBrush" Color="#FFF4C95D" />
             <SolidColorBrush x:Key="TfSliderThumbBrush" Color="#FFF4C95D" />
 
-            <!-- 覆盖系统控件的强调色、滑块、开关，全部换成自己的墨色与石黄（ThemeManager 按配色刷新） -->
+            <!-- 覆盖系统控件的边框、强调色、滑块、开关，彻底去掉 WinUI 默认立体灰黑描边（ThemeManager 按配色刷新） -->
+            <SolidColorBrush x:Key="ControlElevationBorderBrush" Color="#10F6F3EC" />
+            <SolidColorBrush x:Key="ControlStrokeColorDefaultBrush" Color="#10F6F3EC" />
+            <SolidColorBrush x:Key="ControlStrokeColorSecondaryBrush" Color="#14F6F3EC" />
+            <SolidColorBrush x:Key="ControlStrokeColorOnAccentDefaultBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="ControlStrokeColorOnAccentSecondaryBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#0EF6F3EC" />
+            <SolidColorBrush x:Key="SurfaceStrokeColorDefaultBrush" Color="#12F6F3EC" />
+            <SolidColorBrush x:Key="SurfaceStrokeColorFlyoutBrush" Color="#12F6F3EC" />
+            <SolidColorBrush x:Key="DividerStrokeColorDefaultBrush" Color="#0EF6F3EC" />
+            <SolidColorBrush x:Key="TextControlBorderBrush" Color="#12F6F3EC" />
+            <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#20F6F3EC" />
+            <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#FFF4C95D" />
             <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FFF4C95D" />
             <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E6F4C95D" />
             <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CCF4C95D" />

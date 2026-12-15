@@ -824,7 +824,7 @@ class PlaybackController(
         }
     }
 
-    fun playQueue(tracks: List<Track>, startIndex: Int = 0, startFromMs: Long = 0L, playlistId: String? = null) {
+    fun playQueue(tracks: List<Track>, startIndex: Int = 0, startFromMs: Long = 0L, playlistId: String? = null, ordered: Boolean = false) {
         if (tracks.isEmpty()) return
         if (listening.active) driftJob?.cancel()
         playRequest++
@@ -832,7 +832,10 @@ class PlaybackController(
         activePlaylistSessionMs = System.currentTimeMillis()
         lastProgressReportWallMs = 0L
         store.setQueue(tracks, startIndex, autoPlay = true)
-        if (store.state.value.playMode == PlayMode.Shuffle && (store.state.value.outputTargetId == "local" || isSandboxMode())) {
+        // 列表设了“始终按顺序”：和音箱、网页一样换成顺序播放，放完就停，推到音箱和电视也带着这个模式
+        if (ordered) {
+            store.setPlayMode(PlayMode.Sequential)
+        } else if (store.state.value.playMode == PlayMode.Shuffle && (store.state.value.outputTargetId == "local" || isSandboxMode())) {
             store.arrange(true) // 随机模式下开一张列表：点的这首先放，其余真打乱
         }
         if (startFromMs > 0L) {

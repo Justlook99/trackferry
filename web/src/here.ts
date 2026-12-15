@@ -725,7 +725,12 @@ export async function listHere(what: Collection, from?: number | string, positio
     throw error;
   }
   if (action !== pendingList) return;
-  playListHere(r.list, r.songs, from, false, {playlistID:r.listening?.remember ? r.playlist_id : undefined,ordered:r.listening?.ordered,position});
+  const saved = from === undefined && position === undefined && r.listening?.remember ? r.resume : null;
+  playListHere(r.list, r.songs, from ?? (saved ? (saved.ref || saved.track_id) : undefined), false, {
+    playlistID: r.listening?.remember ? r.playlist_id : undefined,
+    ordered: r.listening?.ordered,
+    position: position ?? saved?.position_ms,
+  });
   return true;
 }
 

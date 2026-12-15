@@ -34,6 +34,7 @@ public sealed partial class NowPlayingImmersivePage : Page
     private readonly AppServices _services = AppServices.Instance;
     private readonly DispatcherTimer _syncTimer;
     private long _lastFrame;
+    private FramePacer _pacer;
     private bool _rendering;
     private bool _wasPlaying;
     private double _settling;
@@ -58,6 +59,7 @@ public sealed partial class NowPlayingImmersivePage : Page
     private readonly SolidColorBrush _lyricInkBrush = new();
     private readonly SolidColorBrush _lyricInk2Brush = new();
     private readonly StageSpectrum _spectrum = new();
+    private readonly Func<float[], bool> _readSpectrum; // 每帧都用，建一次
     private bool _bubblesEnabled = true;
     private bool _bubblesHovered;
     private double _bubbleSpawnCooldown;
@@ -69,6 +71,7 @@ public sealed partial class NowPlayingImmersivePage : Page
     public NowPlayingImmersivePage()
     {
         InitializeComponent();
+        _readSpectrum = buffer => _services.AudioEngine.TryCopySpectrum(buffer, out _, out _);
         SizeChanged += (_, _) => SizeStagePanel();
         if (!_services.CanUseHomeControl)
         {
@@ -95,6 +98,7 @@ public sealed partial class NowPlayingImmersivePage : Page
 
         StageProgressBar.ScrubStarted += (_, sec) => _services.PlaybackStore.BeginScrub(sec);
         StageProgressBar.ScrubChanged += (_, sec) => _services.PlaybackStore.UpdateScrub(sec);
+        StageProgressBar.ScrubCanceled += (_, _) => _services.PlaybackStore.CancelScrub();
         StageProgressBar.SeekCommitted += async (_, sec) =>
             await _services.PlaybackStore.CommitSeekAsync(TimeSpan.FromSeconds(sec));
 
@@ -200,18 +204,28 @@ public sealed partial class NowPlayingImmersivePage : Page
             Stone = Mix(pal.Stone, coverAccent, 0.64),
             StoneHi = Mix(pal.StoneHi, coverAccent, 0.42)
         };
-        StageWaterCanvas.Configure(tinted, scene);
+        StageWaterCanvas.Configure(tinted, scene, coverColor, coverAccent);
         foreach (var view in new[] { StageWave, CoverBackView, CoverFrontView })
         {
             view.Palette = tinted;
             view.Redraw();
         }
         var scrim = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(1, 0) };
-        scrim.GradientStops.Add(new GradientStop { Offset = 0, Color = pal.Bg with { A = 8 } });
-        scrim.GradientStops.Add(new GradientStop { Offset = 0.18, Color = coverColor with { A = (byte)(pal.IsDark ? 56 : 34) } });
-        scrim.GradientStops.Add(new GradientStop { Offset = 0.38, Color = pal.Bg with { A = (byte)(pal.IsDark ? 58 : 112) } });
-        scrim.GradientStops.Add(new GradientStop { Offset = 0.65, Color = pal.Bg with { A = (byte)(pal.IsDark ? 132 : 162) } });
-        scrim.GradientStops.Add(new GradientStop { Offset = 1, Color = pal.Bg with { A = (byte)(pal.IsDark ? 98 : 134) } });
+        if (scene == "aurora")
+        {
+            // 流光模式保留鲜活流畅的光晕，只给右侧歌词区极轻微雾确保可读性
+            scrim.GradientStops.Add(new GradientStop { Offset = 0, Color = pal.Bg with { A = 0 } });
+            scrim.GradientStops.Add(new GradientStop { Offset = 0.45, Color = pal.Bg with { A = (byte)(pal.IsDark ? 18 : 22) } });
+            scrim.GradientStops.Add(new GradientStop { Offset = 1, Color = pal.Bg with { A = (byte)(pal.IsDark ? 56 : 52) } });
+        }
+        else
+        {
+            scrim.GradientStops.Add(new GradientStop { Offset = 0, Color = pal.Bg with { A = 8 } });
+            scrim.GradientStops.Add(new GradientStop { Offset = 0.18, Color = coverColor with { A = (byte)(pal.IsDark ? 56 : 34) } });
+            scrim.GradientStops.Add(new GradientStop { Offset = 0.38, Color = pal.Bg with { A = (byte)(pal.IsDark ? 58 : 112) } });
+            scrim.GradientStops.Add(new GradientStop { Offset = 0.65, Color = pal.Bg with { A = (byte)(pal.IsDark ? 132 : 162) } });
+            scrim.GradientStops.Add(new GradientStop { Offset = 1, Color = pal.Bg with { A = (byte)(pal.IsDark ? 98 : 134) } });
+        }
         ImmersiveScrim.Background = scrim;
         ImmersiveScrim.Visibility = scene == "paper" ? Visibility.Collapsed : Visibility.Visible;
         _sung.Foreground = new SolidColorBrush(Mix(coverAccent, pal.Ink, pal.IsDark ? 0.53 : 0.62));
@@ -261,15 +275,16 @@ public sealed partial class NowPlayingImmersivePage : Page
         _rendering = running;
         if (!running) { CompositionTarget.Rendering -= OnFrame; return; }
         _lastFrame = Stopwatch.GetTimestamp();
+        _pacer.Reset();
         CompositionTarget.Rendering += OnFrame;
     }
 
     private void OnFrame(object? sender, object args)
     {
         var stamp = Stopwatch.GetTimestamp();
-        var elapsed = Math.Clamp(Stopwatch.GetElapsedTime(_lastFrame, stamp).TotalSeconds, 0, 0.05);
+        var due = _pacer.Step(Stopwatch.GetElapsedTime(_lastFrame, stamp).TotalSeconds, out var elapsed);
         _lastFrame = stamp;
-        if (elapsed <= 0) return;
+        if (!due) return;
         TickSpectra(elapsed);
         if (_services.PlaybackStore.IsPlaying)
         {
@@ -338,6 +353,20 @@ public sealed partial class NowPlayingImmersivePage : Page
         {
             var spec = store.CurrentQuality ?? track.AudioSpecLabel;
             if (AudioSpecBadge.Text != spec) AudioSpecBadge.Text = spec;
+            var src = store.ResolveTrackSource(track);
+            StageSourceIcon.SetSource(src.Source, src.Origin, src.Brand, 15, src.Tooltip);
+            var hasSourceLabel = !string.IsNullOrWhiteSpace(src.Label);
+            if (StageSourceText.Text != src.Label) StageSourceText.Text = src.Label;
+            StageSourceText.Visibility = hasSourceLabel ? Visibility.Visible : Visibility.Collapsed;
+            StageSpecSep.Visibility = hasSourceLabel && !string.IsNullOrWhiteSpace(spec) ? Visibility.Visible : Visibility.Collapsed;
+            if (!string.IsNullOrWhiteSpace(src.Tooltip) && !Equals(ToolTipService.GetToolTip(StageSpecRow), src.Tooltip))
+                ToolTipService.SetToolTip(StageSpecRow, src.Tooltip);
+        }
+        else
+        {
+            StageSourceIcon.SetSource(null);
+            StageSourceText.Visibility = Visibility.Collapsed;
+            StageSpecSep.Visibility = Visibility.Collapsed;
         }
 
         if (track is not null && (force || track.Id != _lastTrackId))
@@ -377,6 +406,7 @@ public sealed partial class NowPlayingImmersivePage : Page
         if (DesktopLyricsToggleText.Foreground is not SolidColorBrush current || current.Color != lyricColor)
             DesktopLyricsToggleText.Foreground = new SolidColorBrush(lyricColor);
 
+        StageProgressBar.SongKey = store.CurrentTrack?.Id;
         StageProgressBar.IsWaiting = store.IsSwitchingTrack;
         StageProgressBar.UpdateProgress(
             store.DisplayedPositionSeconds,
@@ -880,15 +910,17 @@ public sealed partial class NowPlayingImmersivePage : Page
             var (id, text) = options[index];
             var content = new StackPanel { Spacing = 5, HorizontalAlignment = HorizontalAlignment.Stretch };
             var preview = new Border { Height = 32, CornerRadius = new CornerRadius(8) };
-            ImageBrush? coverThumbBrush = null;
-            Border? coverThumbInner = null;
-            if (options == StageStyles.Covers)
+            if (options == StageStyles.Scenes && id == "lake")
             {
-                coverThumbBrush = new ImageBrush { Stretch = Stretch.UniformToFill };
-                coverThumbInner = new Border { Background = coverThumbBrush };
-                preview.Child = coverThumbInner;
+                // 独立可见 Image 立即解码暮湖缩略图，避免复用 Collapsed 状态 Landscape.Source 导致不点就不显示
+                preview.Child = new Image
+                {
+                    Source = BrandAssets.Load("brand/lakeside.jpg"),
+                    Stretch = Stretch.UniformToFill
+                };
             }
-            if (options == StageStyles.Scenes || options == StageStyles.Covers) content.Children.Add(preview);
+            if (options == StageStyles.Scenes) content.Children.Add(preview);
+            if (options == StageStyles.Covers) content.Children.Add(CoverPreview(id));
             if (options == StageStyles.Waves) content.Children.Add(WavePreview(id));
             var caption = new TextBlock { Text = text, FontSize = 13, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap };
             content.Children.Add(caption);
@@ -911,34 +943,22 @@ public sealed partial class NowPlayingImmersivePage : Page
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"{label}，{text}{(active ? "，已选中" : "")}");
                 if (options == StageStyles.Scenes)
                 {
-                    var wash = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(1, 1) };
-                    wash.GradientStops.Add(new GradientStop { Offset = 0, Color = id == "paper" ? palette.Bg : _dominant ?? palette.Teal });
-                    wash.GradientStops.Add(new GradientStop { Offset = 0.62, Color = id == "aurora" ? tint : palette.WaterTop });
-                    wash.GradientStops.Add(new GradientStop { Offset = 1, Color = id == "paper" ? palette.Bg : palette.WaterBot });
-                    preview.Background = id == "lake" ? new ImageBrush { ImageSource = Landscape.Source, Stretch = Stretch.UniformToFill } : wash;
-                }
-                if (options == StageStyles.Covers)
-                {
-                    var disc = id is "vinyl" or "pulse" or "ripple";
-                    preview.HorizontalAlignment = HorizontalAlignment.Center;
-                    preview.Width = 32;
-                    preview.CornerRadius = new CornerRadius(disc ? 16 : 4);
-                    preview.Background = new SolidColorBrush(id switch
+                    if (id == "lake")
                     {
-                        "vinyl" => Microsoft.UI.Colors.Black, "print" => Microsoft.UI.Colors.White,
-                        "glass" => palette.GlassRimStart, "pulse" => tint, _ => palette.WaterTop
-                    });
-                    preview.Padding = id switch
+                        preview.Background = new SolidColorBrush(palette.WaterTop);
+                    }
+                    else if (id == "aurora")
                     {
-                        "vinyl" => new Thickness(7), "print" => new Thickness(2, 2, 2, 6),
-                        "glass" or "pulse" or "ripple" => new Thickness(3), _ => new Thickness(0)
-                    };
-                    if (coverThumbInner != null && coverThumbBrush != null)
+                        var auroraWash = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(1, 1) };
+                        auroraWash.GradientStops.Add(new GradientStop { Offset = 0.0, Color = _dominant ?? palette.Teal });
+                        auroraWash.GradientStops.Add(new GradientStop { Offset = 0.48, Color = _accent ?? palette.Stone });
+                        auroraWash.GradientStops.Add(new GradientStop { Offset = 0.78, Color = palette.StoneHi });
+                        auroraWash.GradientStops.Add(new GradientStop { Offset = 1.0, Color = palette.Teal });
+                        preview.Background = auroraWash;
+                    }
+                    else
                     {
-                        coverThumbInner.CornerRadius = new CornerRadius(disc ? 16 : 3);
-                        var nextSrc = AlbumArtImage.Source ?? BrandAssets.FishMark();
-                        if (!ReferenceEquals(coverThumbBrush.ImageSource, nextSrc))
-                            coverThumbBrush.ImageSource = nextSrc;
+                        preview.Background = new SolidColorBrush(palette.Bg);
                     }
                 }
             });
@@ -948,6 +968,118 @@ public sealed partial class NowPlayingImmersivePage : Page
         }
         group.Children.Add(grid);
         StageChoices.Children.Add(group);
+    }
+
+    /// <summary>纯矢量封面样式预设图示：零网络/解码延迟，高 DPI 锐利，直观区分 6 种封面形态。</summary>
+    private FrameworkElement CoverPreview(string id)
+    {
+        var host = new Grid { Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Center };
+        if (id == "vinyl")
+        {
+            var disc = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(16), Background = new SolidColorBrush(Color.FromArgb(255, 22, 24, 28)) };
+            var groove = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1) };
+            var label = new Border { Width = 12, Height = 12, CornerRadius = new CornerRadius(6) };
+            var spindle = new Border { Width = 4, Height = 4, CornerRadius = new CornerRadius(2), Background = new SolidColorBrush(Color.FromArgb(255, 22, 24, 28)) };
+            host.Children.Add(disc);
+            host.Children.Add(groove);
+            host.Children.Add(label);
+            host.Children.Add(spindle);
+            _stagePainters.Add(p =>
+            {
+                groove.BorderBrush = new SolidColorBrush(Color.FromArgb(46, 255, 255, 255));
+                label.Background = new SolidColorBrush(Mix(_accent ?? p.Stone, p.Stone, 0.45));
+            });
+            return host;
+        }
+        if (id == "pulse")
+        {
+            var outer = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(16) };
+            var mid = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12) };
+            var core = new Border { Width = 16, Height = 16, CornerRadius = new CornerRadius(8) };
+            host.Children.Add(outer);
+            host.Children.Add(mid);
+            host.Children.Add(core);
+            _stagePainters.Add(p =>
+            {
+                var c = Mix(_accent ?? p.Stone, p.Teal, 0.4);
+                outer.Background = new SolidColorBrush(c with { A = (byte)(p.IsDark ? 42 : 34) });
+                mid.Background = new SolidColorBrush(c with { A = (byte)(p.IsDark ? 92 : 76) });
+                core.Background = new SolidColorBrush(c);
+            });
+            return host;
+        }
+        if (id == "ripple")
+        {
+            var r1 = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(1.2) };
+            var r2 = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1.2) };
+            var core = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7) };
+            host.Children.Add(r1);
+            host.Children.Add(r2);
+            host.Children.Add(core);
+            _stagePainters.Add(p =>
+            {
+                var c = Mix(_dominant ?? p.Teal, p.Teal, 0.5);
+                r1.BorderBrush = new SolidColorBrush(c with { A = (byte)(p.IsDark ? 72 : 68) });
+                r2.BorderBrush = new SolidColorBrush(c with { A = (byte)(p.IsDark ? 140 : 128) });
+                core.Background = new SolidColorBrush(c);
+            });
+            return host;
+        }
+        if (id == "print")
+        {
+            var frame = new Border { Width = 28, Height = 32, CornerRadius = new CornerRadius(4), Padding = new Thickness(3, 3, 3, 8) };
+            var art = new Border { CornerRadius = new CornerRadius(2) };
+            frame.Child = art;
+            host.Children.Add(frame);
+            _stagePainters.Add(p =>
+            {
+                frame.Background = new SolidColorBrush(p.IsDark ? Color.FromArgb(242, 246, 244, 240) : Microsoft.UI.Colors.White);
+                frame.BorderBrush = new SolidColorBrush(p.Line);
+                frame.BorderThickness = new Thickness(1);
+                var g = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(1, 1) };
+                g.GradientStops.Add(new GradientStop { Offset = 0, Color = Mix(_dominant ?? p.Teal, p.Teal, 0.5) });
+                g.GradientStops.Add(new GradientStop { Offset = 1, Color = Mix(_accent ?? p.Stone, p.Stone, 0.5) });
+                art.Background = g;
+            });
+            return host;
+        }
+        if (id == "glass")
+        {
+            var crystalTile = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1.2) };
+            var inner = new Grid();
+            var sheen = new Border { Height = 14, VerticalAlignment = VerticalAlignment.Top, CornerRadius = new CornerRadius(7, 7, 14, 14), Margin = new Thickness(1) };
+            inner.Children.Add(sheen);
+            crystalTile.Child = inner;
+            host.Children.Add(crystalTile);
+            _stagePainters.Add(p =>
+            {
+                var bg = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(1, 1) };
+                bg.GradientStops.Add(new GradientStop { Offset = 0, Color = Mix(_dominant ?? p.Teal, p.Teal, 0.45) });
+                bg.GradientStops.Add(new GradientStop { Offset = 1, Color = Mix(_accent ?? p.Stone, p.Stone, 0.45) });
+                crystalTile.Background = bg;
+                crystalTile.BorderBrush = new SolidColorBrush(Color.FromArgb(215, 255, 255, 255));
+                var dome = new LinearGradientBrush { StartPoint = new(0.2, 0), EndPoint = new(0.6, 1) };
+                dome.GradientStops.Add(new GradientStop { Offset = 0, Color = Color.FromArgb(165, 255, 255, 255) });
+                dome.GradientStops.Add(new GradientStop { Offset = 1, Color = Color.FromArgb(12, 255, 255, 255) });
+                sheen.Background = dome;
+            });
+            return host;
+        }
+
+        // 默认「原封面」：简洁圆角双色渐变方块 + 左上极微高光点
+        var tile = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(7) };
+        var dot = new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 4, 4) };
+        tile.Child = dot;
+        host.Children.Add(tile);
+        _stagePainters.Add(p =>
+        {
+            var g = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(1, 1) };
+            g.GradientStops.Add(new GradientStop { Offset = 0, Color = Mix(_dominant ?? p.Teal, p.Teal, 0.5) });
+            g.GradientStops.Add(new GradientStop { Offset = 1, Color = Mix(_accent ?? p.Stone, p.Stone, 0.5) });
+            tile.Background = g;
+            dot.Background = new SolidColorBrush(Color.FromArgb(148, 255, 255, 255));
+        });
+        return host;
     }
 
     private FrameworkElement WavePreview(string id)
@@ -1016,23 +1148,19 @@ public sealed partial class NowPlayingImmersivePage : Page
         AlbumArtBorder.Width = size;
         AlbumArtBorder.Height = size;
         AlbumArtBorder.Scale = System.Numerics.Vector3.One;
-        AlbumArtBorder.CornerRadius = new CornerRadius(cover is "vinyl" or "pulse" or "ripple" ? size / 2 : cover == "print" ? 5 : 24);
-        AlbumArtBorder.BorderThickness = new Thickness(cover is "cover" or "glass" or "print" ? 1 : 0);
-        AlbumArtBorder.BorderBrush = new SolidColorBrush(cover == "glass"
-            ? pal.GlassRimStart
-            : pal.IsDark
-                ? Color.FromArgb(62, 255, 255, 255)
-                : Color.FromArgb(46, pal.Ink.R, pal.Ink.G, pal.Ink.B));
+        AlbumArtBorder.CornerRadius = new CornerRadius(cover is "vinyl" or "pulse" or "ripple" ? size / 2 : cover == "print" ? 5 : cover == "glass" ? 26 : 24);
+        AlbumArtBorder.BorderThickness = new Thickness(cover is "cover" or "print" ? 1 : 0);
+        AlbumArtBorder.BorderBrush = new SolidColorBrush(pal.IsDark
+            ? Color.FromArgb(42, 255, 255, 255)
+            : Color.FromArgb(24, pal.Ink.R, pal.Ink.G, pal.Ink.B));
         AlbumArtBorder.Background = cover switch
         {
             "print" => new SolidColorBrush(pal.IsDark ? Color.FromArgb(255, 236, 231, 222) : Color.FromArgb(255, 253, 250, 244)),
-            "glass" => (Brush)Application.Current.Resources["TfSheetBrush"],
             _ => (Brush)Application.Current.Resources["TfElevatedBrush"]
         };
         AlbumArtBorder.Padding = cover switch
         {
             "print" => new Thickness(12, 12, 12, 38),
-            "glass" => new Thickness(14),
             _ => new Thickness(0)
         };
         AlbumArtBorder.CenterPoint = new System.Numerics.Vector3((float)size / 2, (float)size / 2, 0);
@@ -1048,8 +1176,7 @@ public sealed partial class NowPlayingImmersivePage : Page
     private void TickSpectra(double elapsed)
     {
         var isPlaying = _services.PlaybackStore.IsPlaying;
-        bool Read(float[] buf) => _services.AudioEngine.TryCopySpectrum(buf, out _, out _);
-        _spectrum.Update(isPlaying, Read, elapsed);
+        _spectrum.Update(isPlaying, _readSpectrum, elapsed);
 
         if (StageWave.Visibility == Visibility.Visible) StageWave.Redraw();
         if (_viewMode == "split")
@@ -1057,9 +1184,9 @@ public sealed partial class NowPlayingImmersivePage : Page
             var cover = _services.StageCoverStyle;
             if (cover == "vinyl") AlbumArtBorder.Rotation = (float)_spectrum.SpinDegrees;
             var bump = cover is "pulse" or "ripple" ? 1 + _spectrum.Beat * 0.012f : 1f;
-            AlbumArtBorder.Scale = new System.Numerics.Vector3(bump, bump, 1);
+            if (AlbumArtBorder.Scale.X != bump) AlbumArtBorder.Scale = new System.Numerics.Vector3(bump, bump, 1);
             CoverBackView.Redraw();
-            CoverFrontView.Redraw();
+            if (CoverFrontView.Moving) CoverFrontView.Redraw();
         }
     }
 

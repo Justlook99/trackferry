@@ -94,11 +94,13 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -330,6 +332,11 @@ fun HomeScreen(
         }
     }
 
+    val cfg = LocalConfiguration.current
+    // 双栏右侧要叠下标题、歌词、进度和播控，矮窗口放不下：改用左歌词右播控的矮布局
+    val isShortWide = cfg.screenWidthDp >= 600 && cfg.screenHeightDp < 600
+    val isTabletWide = !isShortWide && cfg.screenWidthDp >= 700 && (cfg.screenWidthDp > cfg.screenHeightDp || cfg.screenWidthDp >= 840)
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -337,6 +344,8 @@ fun HomeScreen(
             .padding(bottom = maxOf(dockClearance, navBarBottom() + DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.dockBottomMarginDp)
                 + DesignTokens.Layout.spaceXlDp),
     ) {
+        // 手机横屏高度很紧，品牌栏让位给歌词和播控
+        if (!isShortWide || cfg.screenHeightDp >= 480)
         // 1. 顶栏 .topbar（严格对齐 spec.json：topbar.fish x=16 y=8 40×40，topbar.wordmark x=62 y=14.5 100×27）
         Row(
             modifier = Modifier
@@ -390,7 +399,294 @@ fun HomeScreen(
             }
         }
 
-        // 2. 空态居中舞台（track == null，1:1 对齐 home-night.png 与 spec.json）
+        // 可复用的主播控行与底部操作行（竖屏铺在页面底部，平板宽屏收进右栏与标题/歌词对齐）
+        @Composable
+        fun TransportAndFoot(horizontalPad: Dp, compactSpacing: Boolean) {
+            // 5. 主播控行（竖屏严格对齐 spec.json；平板宽屏右栏内收紧，不拉成跨屏空洞）
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPad)
+                    .height(DesignTokens.Layout.dockHeightDp - DesignTokens.Layout.dockCapsulePaddingDp / 2),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(DesignTokens.Layout.trackCoverSizeDp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onCyclePlayMode),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TfVectorIcon(
+                        icon = playback.playMode.toIcon(),
+                        tint = palette.ink2,
+                        size = DesignTokens.Layout.controlSecondaryIconDp,
+                    )
+                }
+
+                Spacer(Modifier.weight(if (compactSpacing) 1f else 0.411f))
+
+                Box(
+                    modifier = Modifier
+                        .size(DesignTokens.Layout.trackCoverSizeDp)
+                        .spec(id = "home.prev", radius = DesignTokens.Layout.controlSecondaryIconDp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onPrev),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TfVectorIcon(
+                        icon = TfIcon.Prev,
+                        tint = palette.ink,
+                        size = DesignTokens.Layout.controlSecondaryIconDp,
+                    )
+                }
+
+                if (compactSpacing) {
+                    Spacer(Modifier.width(DesignTokens.Layout.gutterDp))
+                } else {
+                    Spacer(Modifier.weight(0.589f))
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(DesignTokens.Layout.dockHeightDp - DesignTokens.Layout.dockCapsulePaddingDp / 2)
+                        .spec(id = "home.play", radius = DesignTokens.Layout.dockCapsuleRadiusDp - DesignTokens.Layout.dockCapsulePaddingDp / 4),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PlayPauseOrbButton(
+                        isPlaying = playback.isPlaying,
+                        isBuffering = playback.isBuffering,
+                        onClick = onTogglePlayPause,
+                    )
+                }
+
+                if (compactSpacing) {
+                    Spacer(Modifier.width(DesignTokens.Layout.gutterDp))
+                } else {
+                    Spacer(Modifier.weight(0.589f))
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(DesignTokens.Layout.trackCoverSizeDp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onNext),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TfVectorIcon(
+                        icon = TfIcon.Next,
+                        tint = palette.ink,
+                        size = DesignTokens.Layout.controlSecondaryIconDp,
+                    )
+                }
+
+                Spacer(Modifier.weight(if (compactSpacing) 1f else 0.411f))
+
+                // 播放列表 + 右上角数字角标
+                Box(
+                    modifier = Modifier
+                        .size(DesignTokens.Layout.trackCoverSizeDp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenQueueSheet),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TfVectorIcon(
+                        icon = TfIcon.Queue,
+                        tint = palette.ink2,
+                        size = DesignTokens.Layout.controlSecondaryIconDp,
+                    )
+                    val displayQueueCount = if (activeOutput.kind == OutputKind.XiaoAi && playback.remoteQueueCount > 0) {
+                        playback.remoteQueueCount
+                    } else {
+                        playback.queue.size
+                    }
+                    if (displayQueueCount > 1) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = DesignTokens.Layout.sheetHandleHeightDp, end = DesignTokens.Layout.dockCapsulePaddingDp)
+                                .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
+                                .background(if (palette.isDark) palette.elevated2 else palette.ink)
+                                .padding(horizontal = DesignTokens.Layout.sheetHandleHeightDp, vertical = DesignTokens.Layout.dockCapsulePaddingDp / 4),
+                        ) {
+                            Text(
+                                text = if (displayQueueCount > 999) "999+" else displayQueueCount.toString(),
+                                color = if (palette.isDark) palette.ink else palette.inkInv,
+                                fontSize = DesignTokens.TypeSize.dockLabel,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 6. 底部操作行 .deck-foot（1:1 对齐 Deck.tsx:82-91 + Home.tsx:419-427 + spec.json）
+            val chipFontStyle = TextStyle(fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.Medium)
+            val isSpeakerOutput = activeOutput.kind == OutputKind.XiaoAi
+            val isLocalOutput = activeOutput.kind == OutputKind.Local
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPad)
+                    .height(DesignTokens.Layout.chipHeightDp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (inlineVolumeOpen && !isLocalOutput) {
+                    // 原地展开的内联音量滑块（1:1 对齐 Deck.tsx:23-53, 83）
+                    DeckFootIconButton(
+                        icon = if (playback.volume <= 0.005f) TfIcon.Mute else TfIcon.Volume,
+                        active = true,
+                        onClick = { inlineVolumeOpen = false },
+                    )
+                    Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
+                    TfSlider(
+                        value = playback.volume.coerceIn(0f, 1f),
+                        onValueChange = { v ->
+                            inlineVolumeLastTouch += 1
+                            onVolumeChange(v)
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
+                    Text(
+                        text = "${(playback.volume.coerceIn(0f, 1f) * 100f).roundToInt()}",
+                        color = palette.ink2,
+                        fontSize = DesignTokens.TypeSize.caption,
+                        modifier = Modifier.width(DesignTokens.Layout.controlSecondaryIconDp + DesignTokens.Layout.trackCoverRadiusDp),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        val chipText = if (listen) {
+                            if (listenContext is ListenContextAction.Random && randomContextBusy) "正在准备…"
+                            else listenContext?.label ?: "随机听听"
+                        } else activeOutput.name
+                        val chipClick: () -> Unit = {
+                            if (!listen) {
+                                onOpenOutputSheet()
+                            } else when (val action = listenContext) {
+                                is ListenContextAction.Route -> onOpenLibraryRoute(action.route)
+                                is ListenContextAction.Search -> onOpenSearchQuery(action.query)
+                                is ListenContextAction.Random, null -> {
+                                    if (!randomContextBusy && app != null) {
+                                        randomContextBusy = true
+                                        uiScope.launch {
+                                            playRandomLibraryTracks(app)
+                                            randomContextBusy = false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .height(DesignTokens.Layout.chipHeightDp)
+                                .spec(id = if (listen) "listen.home.source" else "home.outputChip", radius = DesignTokens.Layout.dockBottomMarginDp, font = chipFontStyle)
+                                .then(if (listen) Modifier.widthIn(min = DesignTokens.Layout.listenSourceMinWidthDp) else Modifier)
+                                .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
+                                .clickable(enabled = !(listen && listenContext is ListenContextAction.Random && randomContextBusy), onClick = chipClick)
+                                .padding(horizontal = DesignTokens.Layout.dockCapsulePaddingDp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (listen) SvgPathIcon(listenContext?.iconPath ?: LISTEN_ICON_SHUFFLE, palette.ink2, size = DesignTokens.Layout.gutterDp)
+                            else MiniWaveBars(isPlaying = playback.isPlaying, tint = palette.ink2)
+                            Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
+                            Text(
+                                text = chipText,
+                                color = palette.ink2,
+                                style = chipFontStyle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (!listen) {
+                                Spacer(Modifier.width(DesignTokens.Layout.dockCapsulePaddingDp))
+                                TfVectorIcon(icon = TfIcon.ChevronDown, tint = palette.ink3, size = DesignTokens.Layout.dockBottomMarginDp)
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = if (compactSpacing) Modifier else Modifier.offset(x = DesignTokens.Layout.nowBarCoverRadiusDp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (isLocalOutput) {
+                            Box(
+                                modifier = Modifier
+                                    .size(DesignTokens.Layout.chipHeightDp)
+                                    .spec(id = "home.footButton", radius = DesignTokens.Layout.chipRadiusDp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                DeckFootIconButton(
+                                    icon = TfIcon.Equalizer,
+                                    active = false,
+                                    onClick = onOpenEqSheet,
+                                )
+                            }
+                        } else {
+                            // 音箱/电视：音量 + 唤醒小爱（对齐 Deck.tsx:86-87）
+                            Box(
+                                modifier = Modifier
+                                    .size(DesignTokens.Layout.chipHeightDp)
+                                    .spec(id = "home.footButton", radius = DesignTokens.Layout.chipRadiusDp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                DeckFootIconButton(
+                                    icon = if (playback.volume <= 0.005f) TfIcon.Mute else TfIcon.Volume,
+                                    active = false,
+                                    onClick = {
+                                        inlineVolumeLastTouch += 1
+                                        inlineVolumeOpen = true
+                                    },
+                                )
+                            }
+                            if (isSpeakerOutput) {
+                                DeckFootIconButton(
+                                    icon = TfIcon.Wake,
+                                    active = false,
+                                    onClick = onWakeSpeaker,
+                                )
+                            }
+                        }
+                        if (listen) {
+                            Box(Modifier.size(DesignTokens.Layout.chipHeightDp).spec("listen.home.timer")
+                                .semantics { contentDescription = if (timer > 0) "睡眠定时，已开启" else "睡眠定时" }
+                                .clip(CircleShape).clickable(onClick = onOpenSwitchOutputSheet), contentAlignment = Alignment.Center) {
+                                SvgPathIcon("M20.5 14.8A9 9 0 0 1 9.2 3.5a9 9 0 1 0 11.3 11.3ZM15 5h5l-5 5h5",
+                                    if (timer > 0) palette.stone else palette.ink2, size = DesignTokens.Layout.chipRadiusDp)
+                            }
+                        }
+                        if (track != null) {
+                            if (!listen) DeckFootIconButton(
+                                icon = TfIcon.Cast,
+                                active = false,
+                                onClick = onOpenSwitchOutputSheet,
+                            )
+                            if (isSpeakerOutput) {
+                                DeckFootIconButton(
+                                    icon = TfIcon.FlowRoute,
+                                    active = false,
+                                    onClick = onOpenFlowPage,
+                                )
+                            }
+                            DeckFootCommentButton(
+                                active = playback.showCommentBubbles && comments.isNotEmpty(),
+                                hasComments = comments.isNotEmpty(),
+                                onToggleBubbles = onToggleCommentBubbles,
+                                onOpenComments = onOpenCommentsSheet,
+                            )
+                        }
+                        if (listen) Box(Modifier.spec("listen.home.history").semantics { contentDescription = "最近播放" }) {
+                            DeckFootHistoryButton(onClick = onOpenHistorySheet)
+                        } else DeckFootHistoryButton(onClick = onOpenHistorySheet)
+                    }
+                }
+            }
+        }
+
+        // 2. 空态居中舞台（track == null，竖屏 1:1 对齐 home-night.png，平板宽屏横向舒展不挤出屏）
         if (track == null) {
             val hintStyle = TextStyle(
                 fontSize = DesignTokens.TypeSize.body,
@@ -401,724 +697,756 @@ fun HomeScreen(
                 lineHeight = 43.5.sp,
                 fontWeight = FontWeight(480),
             )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Spacer(Modifier.height(DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2))
-                Image(
-                    painter = painterResource(R.drawable.fish_idle),
-                    contentDescription = "在本机上听",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .size(247.dp)
-                        .spec(id = "home.cover", radius = DesignTokens.Layout.dockCapsulePaddingDp * 0),
-                )
-                Spacer(Modifier.height(DesignTokens.Layout.chipRadiusDp))
-                val idleHintText = when (activeOutput.kind) {
-                    OutputKind.XiaoAi -> "对音箱说“小爱同学，播放晴天”"
-                    else -> "从曲库或搜索里选一首"
-                }
-                val idleTitleText = when (activeOutput.kind) {
-                    OutputKind.Local -> if (listen) "今天听点什么？" else "在本机上听"
-                    OutputKind.XiaoAi -> "说一声就来"
-                    OutputKind.Tv, OutputKind.Cast -> "在${activeOutput.name}上听"
-                }
-                Box(
-                    modifier = Modifier
-                        .height(DesignTokens.Layout.controlSecondaryIconDp)
-                        .spec(id = "home.hint", font = hintStyle),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = idleHintText,
-                        color = palette.ink2,
-                        style = hintStyle,
-                    )
-                }
-                Spacer(Modifier.height(DesignTokens.Layout.dockCapsulePaddingDp))
-                Box(
-                    modifier = Modifier
-                        .height(DesignTokens.Layout.trackCoverSizeDp)
-                        .spec(id = "home.title", font = titleStyle),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = idleTitleText,
-                        color = palette.inkBright,
-                        style = titleStyle,
-                    )
-                }
-                Spacer(Modifier.height(DesignTokens.Layout.gutterDp))
-                if (listen) {
-                    val available = (library?.trackCount ?: library?.tracks?.size ?: 0) > 0
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
-                        if (available) RandomPlay(app, true, idle = true)
-                        else Text(if (library?.isSyncing == true) "正在读取曲库" else "曲库里还没有歌",
-                            color = palette.ink2, fontSize = DesignTokens.TypeSize.body)
-                        Text(if (available) "去曲库" else "去搜索", color = palette.ink2, fontSize = DesignTokens.TypeSize.bodyLarge,
-                            modifier = Modifier.clickable(onClick = if (available) onOpenLibrary else onOpenSearch).padding(DesignTokens.Layout.spaceMdDp))
-                    }
-                } else Text(
-                    text = "去找歌",
-                    color = palette.ink2,
-                    fontSize = DesignTokens.TypeSize.bodyLarge,
-                    textDecoration = TextDecoration.Underline,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
-                        .clickable(onClick = onOpenSearch)
-                        .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.dockCapsulePaddingDp),
-                )
+            val idleHintText = when (activeOutput.kind) {
+                OutputKind.XiaoAi -> "对音箱说“小爱同学，播放晴天”"
+                else -> "从曲库或搜索里选一首"
             }
-        } else {
-            Spacer(Modifier.height(DesignTokens.Layout.sheetHandleHeightDp))
-
-            // 2. 左上角 76dp 封面（带真实水面倒影）+ 右侧歌名/歌手/音质/收藏/加歌单
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = DesignTokens.Layout.gutterDp),
-            ) {
-                ReflectedPlayerCover(
-                    artwork = track.artwork,
-                    coverSize = DesignTokens.Layout.playerCoverDp,
-                    cornerRadius = DesignTokens.Layout.playerCoverRadiusDp,
-                    hideArtwork = simulation.hideCover,
-                    coverUrl = track.coverUrl,
-                    modifier = Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { largeCoverMode = !largeCoverMode },
-                    ),
-                )
-
+            val idleTitleText = when (activeOutput.kind) {
+                OutputKind.Local -> if (listen) "今天听点什么？" else "在本机上听"
+                OutputKind.XiaoAi -> "说一声就来"
+                OutputKind.Tv, OutputKind.Cast -> "在${activeOutput.name}上听"
+            }
+            if (isTabletWide || isShortWide) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = DesignTokens.Layout.space7xlDp + DesignTokens.Layout.spaceXlDp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.fish_idle),
+                        contentDescription = "在本机上听",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(DesignTokens.Layout.updateGateRingDp + DesignTokens.Layout.updateBadgeDp)
+                            .spec(id = "home.cover", radius = DesignTokens.Layout.dockCapsulePaddingDp * 0),
+                    )
+                    Spacer(Modifier.width(DesignTokens.Layout.space7xlDp + DesignTokens.Layout.space2xlDp))
+                    Column(horizontalAlignment = Alignment.Start) {
+                        Box(
+                            modifier = Modifier
+                                .height(DesignTokens.Layout.controlSecondaryIconDp)
+                                .spec(id = "home.hint", font = hintStyle),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(text = idleHintText, color = palette.ink2, style = hintStyle)
+                        }
+                        Spacer(Modifier.height(DesignTokens.Layout.spaceSmDp))
+                        Box(
+                            modifier = Modifier
+                                .height(DesignTokens.Layout.trackCoverSizeDp)
+                                .spec(id = "home.title", font = titleStyle),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(text = idleTitleText, color = palette.inkBright, style = titleStyle)
+                        }
+                        Spacer(Modifier.height(DesignTokens.Layout.gutterDp))
+                        if (listen) {
+                            val available = (library?.trackCount ?: library?.tracks?.size ?: 0) > 0
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
+                                if (available) RandomPlay(app, true, idle = true)
+                                else Text(if (library?.isSyncing == true) "正在读取曲库" else "曲库里还没有歌",
+                                    color = palette.ink2, fontSize = DesignTokens.TypeSize.body)
+                                Text(if (available) "去曲库" else "去搜索", color = palette.ink2, fontSize = DesignTokens.TypeSize.bodyLarge,
+                                    modifier = Modifier.clickable(onClick = if (available) onOpenLibrary else onOpenSearch).padding(DesignTokens.Layout.spaceMdDp))
+                            }
+                        } else Text(
+                            text = "去找歌",
+                            color = palette.ink2,
+                            fontSize = DesignTokens.TypeSize.bodyLarge,
+                            textDecoration = TextDecoration.Underline,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
+                                .clickable(onClick = onOpenSearch)
+                                .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.dockCapsulePaddingDp),
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = DesignTokens.Layout.updateGateMaxWidthDp + DesignTokens.Layout.dockHeightDp)
+                            .fillMaxWidth(),
+                    ) {
+                        TransportAndFoot(horizontalPad = DesignTokens.Layout.gutterDp, compactSpacing = true)
+                    }
+                }
+            } else {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = DesignTokens.Layout.playerTitleStartPaddingDp, top = DesignTokens.Layout.dockCapsulePaddingDp / 2),
+                        .weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(
-                        text = track.title,
-                        color = palette.inkBright,
-                        fontSize = DesignTokens.TypeSize.titleHero,
-                        lineHeight = DesignTokens.TypeSize.titleHeroLineHeight,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Spacer(Modifier.height(DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2))
+                    Image(
+                        painter = painterResource(R.drawable.fish_idle),
+                        contentDescription = "在本机上听",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(247.dp)
+                            .spec(id = "home.cover", radius = DesignTokens.Layout.dockCapsulePaddingDp * 0),
                     )
-                    Spacer(Modifier.height(DesignTokens.Layout.dockCapsulePaddingDp))
-                    val artistAlbumText = listOf(track.artist, track.album)
-                        .map { it.trim() }
-                        .filter { it.isNotBlank() }
-                        .joinToString("　")
-                    Text(
-                        text = artistAlbumText,
-                        color = palette.ink2,
-                        fontSize = DesignTokens.TypeSize.body,
-                        lineHeight = DesignTokens.TypeSize.bodyLineHeight,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Spacer(Modifier.height(DesignTokens.Layout.chipRadiusDp))
+                    Box(
+                        modifier = Modifier
+                            .height(DesignTokens.Layout.controlSecondaryIconDp)
+                            .spec(id = "home.hint", font = hintStyle),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        val isOnlineTrack = track.id.contains(':') || track.id.toLongOrNull() == null
-                        val tech = songTech
-                        val keyedFrom = if (isOnlineTrack) SourceCatalog.onlineFrom(track.id, track.sourceKey.takeIf { it != "library" }) else ""
-                        val playedFrom = if (!isOnlineTrack) {
-                            when (tech?.origin) {
-                                "server" -> tech.brand.ifBlank { "server" }
-                                "feiniu" -> "feiniu"
-                                "folder" -> "folder"
-                                else -> track.sourceKey.ifBlank { "library" }
-                            }
-                        } else {
-                            tech?.source?.ifBlank { null } ?: keyedFrom.ifBlank { track.sourceKey }
+                        Text(
+                            text = idleHintText,
+                            color = palette.ink2,
+                            style = hintStyle,
+                        )
+                    }
+                    Spacer(Modifier.height(DesignTokens.Layout.dockCapsulePaddingDp))
+                    Box(
+                        modifier = Modifier
+                            .height(DesignTokens.Layout.trackCoverSizeDp)
+                            .spec(id = "home.title", font = titleStyle),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = idleTitleText,
+                            color = palette.inkBright,
+                            style = titleStyle,
+                        )
+                    }
+                    Spacer(Modifier.height(DesignTokens.Layout.gutterDp))
+                    if (listen) {
+                        val available = (library?.trackCount ?: library?.tracks?.size ?: 0) > 0
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
+                            if (available) RandomPlay(app, true, idle = true)
+                            else Text(if (library?.isSyncing == true) "正在读取曲库" else "曲库里还没有歌",
+                                color = palette.ink2, fontSize = DesignTokens.TypeSize.body)
+                            Text(if (available) "去曲库" else "去搜索", color = palette.ink2, fontSize = DesignTokens.TypeSize.bodyLarge,
+                                modifier = Modifier.clickable(onClick = if (available) onOpenLibrary else onOpenSearch).padding(DesignTokens.Layout.spaceMdDp))
                         }
-                        val resolvedUpstream = if (isOnlineTrack) {
-                            SourceCatalog.resolveOrigin(tech?.upstream?.ifBlank { null } ?: track.origin)
-                        } else null
-                        val fromLabel = if (!isOnlineTrack) {
-                            when (tech?.origin) {
-                                "server", "feiniu", "folder" -> tech.originName.ifBlank { SourceCatalog.sourceDisplayName(playedFrom, null, sourceCatalog) }
-                                else -> SourceCatalog.sourceDisplayName(playedFrom, null, sourceCatalog)
-                            }
-                        } else {
-                            SourceCatalog.sourceDisplayName(playedFrom, resolvedUpstream, sourceCatalog)
+                    } else Text(
+                        text = "去找歌",
+                        color = palette.ink2,
+                        fontSize = DesignTokens.TypeSize.bodyLarge,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
+                            .clickable(onClick = onOpenSearch)
+                            .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.dockCapsulePaddingDp),
+                    )
+                }
+                TransportAndFoot(horizontalPad = DesignTokens.Layout.gutterDp, compactSpacing = false)
+            }
+        } else {
+            // 公共曲目音质/来源胶囊与收藏/加歌单/转存操作行（竖屏与平板右栏共用）
+            @Composable
+            fun TrackMetaActionsRow(tight: Boolean) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val isOnlineTrack = track.id.contains(':') || track.id.toLongOrNull() == null
+                    val tech = songTech
+                    val keyedFrom = if (isOnlineTrack) SourceCatalog.onlineFrom(track.id, track.sourceKey.takeIf { it != "library" }) else ""
+                    val playedFrom = if (!isOnlineTrack) {
+                        when (tech?.origin) {
+                            "server" -> tech.brand.ifBlank { "server" }
+                            "feiniu" -> "feiniu"
+                            "folder" -> "folder"
+                            else -> track.sourceKey.ifBlank { "library" }
                         }
-                        val qualityText = when {
-                            simulation.weakNetworkDowngrade -> "AAC 192k"
-                            tech != null && tech.label.isNotBlank() -> {
-                                val base = tech.shortLabel()
-                                val off = if (simulation.offlineCacheHit || track.isOfflineCached) " · 离线" else ""
-                                "$base$off"
-                            }
-                            track.qualityLabel.isNotBlank() -> {
-                                if (simulation.offlineCacheHit || track.isOfflineCached) "${track.qualityLabel} · 离线"
-                                else track.qualityLabel
-                            }
-                            track.note.isNotBlank() -> track.note
-                            else -> ""
+                    } else {
+                        tech?.source?.ifBlank { null } ?: keyedFrom.ifBlank { track.sourceKey }
+                    }
+                    val resolvedUpstream = if (isOnlineTrack) {
+                        SourceCatalog.resolveOrigin(tech?.upstream?.ifBlank { null } ?: track.origin)
+                    } else null
+                    val fromLabel = if (!isOnlineTrack) {
+                        when (tech?.origin) {
+                            "server", "feiniu", "folder" -> tech.originName.ifBlank { SourceCatalog.sourceDisplayName(playedFrom, null, sourceCatalog) }
+                            else -> SourceCatalog.sourceDisplayName(playedFrom, null, sourceCatalog)
                         }
-                        val isLosslessTier = tech?.tier == "hires" || tech?.tier == "lossless"
-                        val pillBg = if (isLosslessTier) {
-                            palette.stone.copy(alpha = if (palette.isDark) 0.14f else 0.12f)
-                        } else {
-                            palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.06f)
+                    } else {
+                        SourceCatalog.sourceDisplayName(playedFrom, resolvedUpstream, sourceCatalog)
+                    }
+                    val qualityText = when {
+                        simulation.weakNetworkDowngrade -> "AAC 192k"
+                        tech != null && tech.label.isNotBlank() -> {
+                            val base = tech.shortLabel()
+                            val off = if (simulation.offlineCacheHit || track.isOfflineCached) " · 离线" else ""
+                            "$base$off"
                         }
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            if (playedFrom.isNotBlank() || qualityText.isNotBlank()) {
-                                // 1:1 复刻 web/src/app.css:1214-1230 .tech-pill：整体圆角胶囊 + 竖分隔线
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(pillBg)
-                                        .clickable(onClick = onOpenQualitySheet)
-                                        .padding(
-                                            horizontal = DesignTokens.Layout.trackCoverRadiusDp,
-                                            vertical = DesignTokens.Layout.dockCapsulePaddingDp,
-                                        ),
-                                ) {
-                                    if (playedFrom.isNotBlank()) {
-                                        SourceBadgeIcon(
-                                            source = playedFrom,
-                                            origin = resolvedUpstream,
-                                            brand = tech?.brand?.takeIf { it.isNotBlank() },
-                                            size = DesignTokens.Layout.gutterDp - DesignTokens.Layout.dockCapsulePaddingDp / 2,
-                                        )
-                                        if (fromLabel.isNotBlank()) {
-                                            Spacer(Modifier.width(DesignTokens.Layout.sheetHandleHeightDp))
-                                            Text(
-                                                text = fromLabel,
-                                                color = palette.ink2,
-                                                fontSize = DesignTokens.TypeSize.micro,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                    if (playedFrom.isNotBlank() && qualityText.isNotBlank()) {
-                                        Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
-                                        Box(
-                                            modifier = Modifier
-                                                .width(DesignTokens.Glass.borderWidth)
-                                                .height(DesignTokens.Layout.dockBottomMarginDp)
-                                                .background(palette.ink.copy(alpha = 0.16f)),
-                                        )
-                                        Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
-                                    }
-                                    if (qualityText.isNotBlank()) {
+                        track.qualityLabel.isNotBlank() -> {
+                            if (simulation.offlineCacheHit || track.isOfflineCached) "${track.qualityLabel} · 离线"
+                            else track.qualityLabel
+                        }
+                        track.note.isNotBlank() -> track.note
+                        else -> ""
+                    }
+                    val isLosslessTier = tech?.tier == "hires" || tech?.tier == "lossless"
+                    val pillBg = if (isLosslessTier) {
+                        palette.stone.copy(alpha = if (palette.isDark) 0.14f else 0.12f)
+                    } else {
+                        palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.06f)
+                    }
+                    Box(
+                        modifier = if (tight) Modifier.weight(1f, fill = false) else Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (playedFrom.isNotBlank() || qualityText.isNotBlank()) {
+                            // 1:1 复刻 web/src/app.css:1214-1230 .tech-pill：整体圆角胶囊 + 竖分隔线
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(pillBg)
+                                    .clickable(onClick = onOpenQualitySheet)
+                                    .padding(
+                                        horizontal = DesignTokens.Layout.trackCoverRadiusDp,
+                                        vertical = DesignTokens.Layout.dockCapsulePaddingDp,
+                                    ),
+                            ) {
+                                if (playedFrom.isNotBlank()) {
+                                    SourceBadgeIcon(
+                                        source = playedFrom,
+                                        origin = resolvedUpstream,
+                                        brand = tech?.brand?.takeIf { it.isNotBlank() },
+                                        size = DesignTokens.Layout.gutterDp - DesignTokens.Layout.dockCapsulePaddingDp / 2,
+                                    )
+                                    if (fromLabel.isNotBlank()) {
+                                        Spacer(Modifier.width(DesignTokens.Layout.sheetHandleHeightDp))
                                         Text(
-                                            text = qualityText,
+                                            text = fromLabel,
                                             color = palette.ink2,
                                             fontSize = DesignTokens.TypeSize.micro,
                                             fontWeight = FontWeight.Medium,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
                                         )
                                     }
                                 }
-                            }
-                        }
-                        Spacer(Modifier.width(DesignTokens.Layout.dockCapsulePaddingDp))
-                        Box(
-                            modifier = Modifier
-                                .size(DesignTokens.Layout.sheetHandleWidthDp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onToggleFavorite),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            TfVectorIcon(
-                                icon = if (track.isFavorite) TfIcon.HeartFilled else TfIcon.HeartOutline,
-                                tint = if (track.isFavorite) palette.heart else palette.ink2,
-                                size = DesignTokens.Layout.chipRadiusDp,
-                            )
-                        }
-                        Spacer(Modifier.width(DesignTokens.Layout.dockCapsulePaddingDp / 2))
-                        Box(
-                            modifier = Modifier
-                                .size(DesignTokens.Layout.sheetHandleWidthDp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onOpenAddToPlaylist),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            TfVectorIcon(
-                                icon = TfIcon.AddToPlaylist,
-                                tint = palette.ink2,
-                                size = DesignTokens.Layout.chipRadiusDp,
-                            )
-                        }
-                        // 对齐 Home.tsx:495 AcquireButton：在线歌曲展示「转存到曲库」下载键
-                        if (isOnlineTrack && !listen) {
-                            Spacer(Modifier.width(DesignTokens.Layout.dockCapsulePaddingDp / 2))
-                            Box(
-                                modifier = Modifier
-                                    .size(DesignTokens.Layout.sheetHandleWidthDp)
-                                    .clip(CircleShape)
-                                    .clickable(enabled = !acquireBusy) {
-                                        val liveApp = app ?: return@clickable
-                                        if (liveApp.switchingRepository.isSandboxMode()) {
-                                            acquireDone = true
-                                            liveApp.playbackStore.setErrorMessage("《${track.title}》已加入转存队列")
-                                            return@clickable
-                                        }
-                                        acquireBusy = true
-                                        uiScope.launch {
-                                            liveApp.networkRepository.enqueueAcquire(track)
-                                                .onSuccess { status ->
-                                                    acquireDone = true
-                                                    val msg = if (status == "existed") {
-                                                        "《${track.title}》曲库里已经有了"
-                                                    } else {
-                                                        "《${track.title}》已加入转存队列"
-                                                    }
-                                                    liveApp.playbackStore.setErrorMessage(msg)
-                                                }
-                                                .onFailure { err ->
-                                                    liveApp.playbackStore.setErrorMessage(err.message ?: "加入转存队列失败")
-                                                }
-                                            acquireBusy = false
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                TfVectorIcon(
-                                    icon = if (acquireDone) TfIcon.Check else TfIcon.Download,
-                                    tint = if (acquireDone) palette.ok else palette.ink2,
-                                    size = DesignTokens.Layout.chipRadiusDp,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. 中间大面积主区域：柔焦歌词态 ↔ 大封面沉浸态 + 热评飘浮气泡 + 原地歌词微工具条
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = DesignTokens.Layout.gutterDp)
-                    .weight(1f),
-            ) {
-                AnimatedContent(
-                    targetState = largeCoverMode,
-                    transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(200)) },
-                    label = "StageMode",
-                ) { isLargeCover ->
-                    if (isLargeCover) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = { largeCoverMode = false },
-                                ),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            CoverArtwork(
-                                artwork = track.artwork,
-                                size = 248.dp,
-                                cornerRadius = DesignTokens.Layout.chipRadiusDp,
-                                hideArtwork = simulation.hideCover,
-                                coverUrl = track.coverUrl,
-                            )
-                            Spacer(Modifier.height(DesignTokens.Layout.gutterDp))
-                            val curLine = lyrics.getOrNull(activeLyricIndex)?.text
-                                ?: if (lyrics.isEmpty()) "纯音乐 · 静心聆听" else track.title
-                            Text(
-                                text = curLine,
-                                color = palette.ink,
-                                fontSize = DesignTokens.TypeSize.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    } else {
-                        LyricsStageArea(
-                            trackKey = track.id,
-                            lyrics = lyrics,
-                            activeIndex = activeLyricIndex,
-                            inInterlude = inInterlude,
-                            clockAnchor = clockAnchor,
-                            overridePositionMs = overridePosMs,
-                            fallbackPositionMs = playback.displayPositionMs,
-                            offsetMs = playback.lyricOffsetMs,
-                            showTranslation = showTranslation,
-                            fontSize = lyricFontSize,
-                            performanceTier = performanceTier,
-                            onSeekToLine = onSeekToLyric,
-                        )
-                    }
-                }
-
-                // 热评飘浮气泡叠层（严格对齐 Comments.tsx:78-135 + comments.css:41-50）
-                if (!largeCoverMode && playback.showCommentBubbles && comments.isNotEmpty()) {
-                    CommentBubblesOverlay(
-                        trackKey = track.id,
-                        comments = comments,
-                        paused = !playback.isPlaying,
-                        onOpenAllComments = onOpenCommentsSheet,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = DesignTokens.Layout.trackCoverRadiusDp, bottom = DesignTokens.Layout.searchBoxHeightDp),
-                    )
-                }
-
-                // 右下角 44dp「调整歌词」按钮 ↔ 原地悬浮微工具条（严格对齐 Lyrics.tsx:169-173）
-                if (!largeCoverMode) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .zIndex(5f),
-                    ) {
-                        AnimatedContent(
-                            targetState = showLyricTools,
-                            transitionSpec = {
-                                (fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180))) togetherWith
-                                    (fadeOut(tween(140)) + scaleOut(targetScale = 0.94f, animationSpec = tween(140)))
-                            },
-                            label = "LyricInlineTools",
-                        ) { expanded ->
-                            if (expanded) {
-                                val hasTranslation = remember(lyrics) { lyrics.any { !it.translation.isNullOrBlank() } }
-                                LyricInlineToolsBar(
-                                    offsetMs = playback.lyricOffsetMs,
-                                    fontSize = lyricFontSize,
-                                    hasTranslation = hasTranslation,
-                                    showTranslation = showTranslation,
-                                    onToggleTranslation = onToggleTranslation,
-                                    onAdjustOffset = onAdjustLyricOffset,
-                                    onResetOffset = onResetLyricOffset,
-                                    onSelectFontSize = {
-                                        lyricFontSize = it
-                                        app?.preferences?.saveLyricFontSize(it.name)
-                                    },
-                                    onClose = { showLyricTools = false },
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(DesignTokens.Layout.chipHeightDp)
-                                        .clip(CircleShape)
-                                        .clickable { showLyricTools = true },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    TfVectorIcon(
-                                        icon = TfIcon.LyricOffset,
-                                        tint = if (playback.lyricOffsetMs != 0L) palette.stone else palette.ink3,
-                                        size = DesignTokens.Layout.gutterDp,
+                                if (playedFrom.isNotBlank() && qualityText.isNotBlank()) {
+                                    Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
+                                    Box(
+                                        modifier = Modifier
+                                            .width(DesignTokens.Glass.borderWidth)
+                                            .height(DesignTokens.Layout.dockBottomMarginDp)
+                                            .background(palette.ink.copy(alpha = 0.16f)),
+                                    )
+                                    Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
+                                }
+                                if (qualityText.isNotBlank()) {
+                                    Text(
+                                        text = qualityText,
+                                        color = palette.ink2,
+                                        fontSize = DesignTokens.TypeSize.micro,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
                                     )
                                 }
                             }
                         }
                     }
-                }
-            }
-
-            // 4. 小鱼进度条（Canvas 绘制阶段直读时钟插值，零外层重组）
-            Box(modifier = Modifier.padding(horizontal = DesignTokens.Layout.gutterDp)) {
-                FishProgressBar(
-                    positionMs = playback.displayPositionMs,
-                    durationMs = playback.durationMs,
-                    isPlaying = playback.isPlaying,
-                    isScrubbing = playback.isScrubbing,
-                    isWaiting = playback.isBuffering,
-                    onBeginScrub = onBeginScrub,
-                    onUpdateScrub = onUpdateScrub,
-                    onCommitScrub = onCommitScrub,
-                    clockAnchor = clockAnchor,
-                    overridePositionMs = overridePosMs,
-                    estimated = activeOutput.kind == OutputKind.XiaoAi,
-                )
-            }
-            Spacer(Modifier.height(DesignTokens.Layout.sheetHandleHeightDp))
-        }
-
-        // 5. 主播控行（严格对齐 spec.json：home.prev x=91.5 y=723 48×48 r=24，home.play x=176 y=717 60×60 r=30）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = DesignTokens.Layout.gutterDp)
-                .height(DesignTokens.Layout.dockHeightDp - DesignTokens.Layout.dockCapsulePaddingDp / 2),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(DesignTokens.Layout.trackCoverSizeDp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onCyclePlayMode),
-                contentAlignment = Alignment.Center,
-            ) {
-                TfVectorIcon(
-                    icon = playback.playMode.toIcon(),
-                    tint = palette.ink2,
-                    size = DesignTokens.Layout.controlSecondaryIconDp,
-                )
-            }
-
-            Spacer(Modifier.weight(0.411f))
-
-            Box(
-                modifier = Modifier
-                    .size(DesignTokens.Layout.trackCoverSizeDp)
-                    .spec(id = "home.prev", radius = DesignTokens.Layout.controlSecondaryIconDp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onPrev),
-                contentAlignment = Alignment.Center,
-            ) {
-                TfVectorIcon(
-                    icon = TfIcon.Prev,
-                    tint = palette.ink,
-                    size = DesignTokens.Layout.controlSecondaryIconDp,
-                )
-            }
-
-            Spacer(Modifier.weight(0.589f))
-
-            Box(
-                modifier = Modifier
-                    .size(DesignTokens.Layout.dockHeightDp - DesignTokens.Layout.dockCapsulePaddingDp / 2)
-                    .spec(id = "home.play", radius = DesignTokens.Layout.dockCapsuleRadiusDp - DesignTokens.Layout.dockCapsulePaddingDp / 4),
-                contentAlignment = Alignment.Center,
-            ) {
-                PlayPauseOrbButton(
-                    isPlaying = playback.isPlaying,
-                    isBuffering = playback.isBuffering,
-                    onClick = onTogglePlayPause,
-                )
-            }
-
-            Spacer(Modifier.weight(0.589f))
-
-            Box(
-                modifier = Modifier
-                    .size(DesignTokens.Layout.trackCoverSizeDp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onNext),
-                contentAlignment = Alignment.Center,
-            ) {
-                TfVectorIcon(
-                    icon = TfIcon.Next,
-                    tint = palette.ink,
-                    size = DesignTokens.Layout.controlSecondaryIconDp,
-                )
-            }
-
-            Spacer(Modifier.weight(0.411f))
-
-            // 播放列表 + 右上角数字角标
-            Box(
-                modifier = Modifier
-                    .size(DesignTokens.Layout.trackCoverSizeDp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onOpenQueueSheet),
-                contentAlignment = Alignment.Center,
-            ) {
-                TfVectorIcon(
-                    icon = TfIcon.Queue,
-                    tint = palette.ink2,
-                    size = DesignTokens.Layout.controlSecondaryIconDp,
-                )
-                val displayQueueCount = if (activeOutput.kind == OutputKind.XiaoAi && playback.remoteQueueCount > 0) {
-                    playback.remoteQueueCount
-                } else {
-                    playback.queue.size
-                }
-                if (displayQueueCount > 1) {
+                    Spacer(Modifier.width(if (tight) DesignTokens.Layout.spaceXlDp else DesignTokens.Layout.dockCapsulePaddingDp))
                     Box(
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = DesignTokens.Layout.sheetHandleHeightDp, end = DesignTokens.Layout.dockCapsulePaddingDp)
-                            .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
-                            .background(if (palette.isDark) palette.elevated2 else palette.ink)
-                            .padding(horizontal = DesignTokens.Layout.sheetHandleHeightDp, vertical = DesignTokens.Layout.dockCapsulePaddingDp / 4),
+                            .size(DesignTokens.Layout.sheetHandleWidthDp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onToggleFavorite),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = if (displayQueueCount > 999) "999+" else displayQueueCount.toString(),
-                            color = if (palette.isDark) palette.ink else palette.inkInv,
-                            fontSize = DesignTokens.TypeSize.dockLabel,
-                            fontWeight = FontWeight.SemiBold,
+                        TfVectorIcon(
+                            icon = if (track.isFavorite) TfIcon.HeartFilled else TfIcon.HeartOutline,
+                            tint = if (track.isFavorite) palette.heart else palette.ink2,
+                            size = DesignTokens.Layout.chipRadiusDp,
                         )
+                    }
+                    Spacer(Modifier.width(DesignTokens.Layout.dockCapsulePaddingDp / 2))
+                    Box(
+                        modifier = Modifier
+                            .size(DesignTokens.Layout.sheetHandleWidthDp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenAddToPlaylist),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TfVectorIcon(
+                            icon = TfIcon.AddToPlaylist,
+                            tint = palette.ink2,
+                            size = DesignTokens.Layout.chipRadiusDp,
+                        )
+                    }
+                    // 对齐 Home.tsx:495 AcquireButton：在线歌曲展示「转存到曲库」下载键
+                    if (isOnlineTrack && !listen) {
+                        Spacer(Modifier.width(DesignTokens.Layout.dockCapsulePaddingDp / 2))
+                        Box(
+                            modifier = Modifier
+                                .size(DesignTokens.Layout.sheetHandleWidthDp)
+                                .clip(CircleShape)
+                                .clickable(enabled = !acquireBusy) {
+                                    val liveApp = app ?: return@clickable
+                                    if (liveApp.switchingRepository.isSandboxMode()) {
+                                        acquireDone = true
+                                        liveApp.playbackStore.setErrorMessage("《${track.title}》已加入转存队列")
+                                        return@clickable
+                                    }
+                                    acquireBusy = true
+                                    uiScope.launch {
+                                        liveApp.networkRepository.enqueueAcquire(track)
+                                            .onSuccess { status ->
+                                                acquireDone = true
+                                                val msg = if (status == "existed") {
+                                                    "《${track.title}》曲库里已经有了"
+                                                } else {
+                                                    "《${track.title}》已加入转存队列"
+                                                }
+                                                liveApp.playbackStore.setErrorMessage(msg)
+                                            }
+                                            .onFailure { err ->
+                                                liveApp.playbackStore.setErrorMessage(err.message ?: "加入转存队列失败")
+                                            }
+                                        acquireBusy = false
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TfVectorIcon(
+                                icon = if (acquireDone) TfIcon.Check else TfIcon.Download,
+                                tint = if (acquireDone) palette.ok else palette.ink2,
+                                size = DesignTokens.Layout.chipRadiusDp,
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        // 6. 底部操作行 .deck-foot（1:1 对齐 Deck.tsx:82-91 + Home.tsx:419-427 + spec.json）
-        val chipFontStyle = TextStyle(fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.Medium)
-        val isSpeakerOutput = activeOutput.kind == OutputKind.XiaoAi
-        val isLocalOutput = activeOutput.kind == OutputKind.Local
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = DesignTokens.Layout.gutterDp)
-                .height(DesignTokens.Layout.chipHeightDp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (inlineVolumeOpen && !isLocalOutput) {
-                // 原地展开的内联音量滑块（1:1 对齐 Deck.tsx:23-53, 83）
-                DeckFootIconButton(
-                    icon = if (playback.volume <= 0.005f) TfIcon.Mute else TfIcon.Volume,
-                    active = true,
-                    onClick = { inlineVolumeOpen = false },
-                )
-                Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
-                TfSlider(
-                    value = playback.volume.coerceIn(0f, 1f),
-                    onValueChange = { v ->
-                        inlineVolumeLastTouch += 1
-                        onVolumeChange(v)
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
-                Text(
-                    text = "${(playback.volume.coerceIn(0f, 1f) * 100f).roundToInt()}",
-                    color = palette.ink2,
-                    fontSize = DesignTokens.TypeSize.caption,
-                    modifier = Modifier.width(DesignTokens.Layout.controlSecondaryIconDp + DesignTokens.Layout.trackCoverRadiusDp),
-                )
-            } else {
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    val chipText = if (listen) {
-                        if (listenContext is ListenContextAction.Random && randomContextBusy) "正在准备…"
-                        else listenContext?.label ?: "随机听听"
-                    } else activeOutput.name
-                    val chipClick: () -> Unit = {
-                        if (!listen) {
-                            onOpenOutputSheet()
-                        } else when (val action = listenContext) {
-                            is ListenContextAction.Route -> onOpenLibraryRoute(action.route)
-                            is ListenContextAction.Search -> onOpenSearchQuery(action.query)
-                            is ListenContextAction.Random, null -> {
-                                if (!randomContextBusy && app != null) {
-                                    randomContextBusy = true
-                                    uiScope.launch {
-                                        playRandomLibraryTracks(app)
-                                        randomContextBusy = false
-                                    }
-                                }
+            // 公共歌词右下角微调工具条
+            @Composable
+            fun LyricToolsAnchor(modifier: Modifier) {
+                Box(modifier = modifier.zIndex(5f)) {
+                    AnimatedContent(
+                        targetState = showLyricTools,
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180))) togetherWith
+                                (fadeOut(tween(140)) + scaleOut(targetScale = 0.94f, animationSpec = tween(140)))
+                        },
+                        label = "LyricInlineTools",
+                    ) { expanded ->
+                        if (expanded) {
+                            val hasTranslation = remember(lyrics) { lyrics.any { !it.translation.isNullOrBlank() } }
+                            LyricInlineToolsBar(
+                                offsetMs = playback.lyricOffsetMs,
+                                fontSize = lyricFontSize,
+                                hasTranslation = hasTranslation,
+                                showTranslation = showTranslation,
+                                onToggleTranslation = onToggleTranslation,
+                                onAdjustOffset = onAdjustLyricOffset,
+                                onResetOffset = onResetLyricOffset,
+                                onSelectFontSize = {
+                                    lyricFontSize = it
+                                    app?.preferences?.saveLyricFontSize(it.name)
+                                },
+                                onClose = { showLyricTools = false },
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(DesignTokens.Layout.chipHeightDp)
+                                    .clip(CircleShape)
+                                    .clickable { showLyricTools = true },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                TfVectorIcon(
+                                    icon = TfIcon.LyricOffset,
+                                    tint = if (playback.lyricOffsetMs != 0L) palette.stone else palette.ink3,
+                                    size = DesignTokens.Layout.gutterDp,
+                                )
                             }
                         }
                     }
-                    Row(
+                }
+            }
+
+            val artistAlbumText = listOf(track.artist, track.album)
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .joinToString("　")
+
+            if (isTabletWide) {
+                // 平板/宽屏 1:1 复刻 Web 双栏舞台：左大封面+真实水面倒影+热评气泡，右大标题+左对齐歌词+小鱼进度条+精炼播控
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(
+                            horizontal = DesignTokens.Layout.space7xlDp + DesignTokens.Layout.spaceXlDp,
+                            vertical = DesignTokens.Layout.spaceMdDp,
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.space7xlDp + DesignTokens.Layout.space2xlDp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // 左栏：居中大封面 + 真实 AGSL 水面倒影 + 专属热评飘浮气泡（彻底不遮挡右栏歌词）
+                    BoxWithConstraints(
                         modifier = Modifier
-                            .height(DesignTokens.Layout.chipHeightDp)
-                            .spec(id = if (listen) "listen.home.source" else "home.outputChip", radius = DesignTokens.Layout.dockBottomMarginDp, font = chipFontStyle)
-                            .then(if (listen) Modifier.widthIn(min = DesignTokens.Layout.listenSourceMinWidthDp) else Modifier)
-                            .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                            .clickable(enabled = !(listen && listenContext is ListenContextAction.Random && randomContextBusy), onClick = chipClick)
-                            .padding(horizontal = DesignTokens.Layout.dockCapsulePaddingDp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .weight(0.45f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        if (listen) SvgPathIcon(listenContext?.iconPath ?: LISTEN_ICON_SHUFFLE, palette.ink2, size = DesignTokens.Layout.gutterDp)
-                        else MiniWaveBars(isPlaying = playback.isPlaying, tint = palette.ink2)
-                        Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
+                        val paneH = maxHeight
+                        val idealCover = minOf(maxWidth * 0.78f, paneH * 0.52f)
+                            .coerceIn(DesignTokens.Layout.updateGateRingDp, DesignTokens.Layout.controlPlayMaxWidthDp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = DesignTokens.Layout.spaceXlDp),
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
+                            ReflectedPlayerCover(
+                                artwork = track.artwork,
+                                coverSize = idealCover,
+                                cornerRadius = DesignTokens.Layout.space2xlDp,
+                                hideArtwork = simulation.hideCover,
+                                coverUrl = track.coverUrl,
+                                modifier = Modifier.padding(top = ((paneH - idealCover * 1.72f) / 2f).coerceAtLeast(DesignTokens.Layout.spaceMdDp)),
+                            )
+                        }
+                        if (playback.showCommentBubbles && comments.isNotEmpty()) {
+                            CommentBubblesOverlay(
+                                trackKey = track.id,
+                                comments = comments,
+                                paused = !playback.isPlaying,
+                                onOpenAllComments = onOpenCommentsSheet,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(vertical = DesignTokens.Layout.spaceXlDp),
+                            )
+                        }
+                    }
+
+                    // 右栏：来源提示 + 大标题 + 音质收藏 + 左对齐歌词舞台 + 小鱼进度条 + 精炼播控
+                    Column(
+                        modifier = Modifier
+                            .weight(0.55f)
+                            .fillMaxHeight()
+                            .padding(top = DesignTokens.Layout.spaceMdDp),
+                    ) {
+                        val stageOutputHint = when (activeOutput.kind) {
+                            OutputKind.Local -> "在本机放"
+                            OutputKind.XiaoAi -> "在 ${activeOutput.name} 放"
+                            OutputKind.Tv, OutputKind.Cast -> "在 ${activeOutput.name} 上放"
+                        }
                         Text(
-                            text = chipText,
-                            color = palette.ink2,
-                            style = chipFontStyle,
+                            text = stageOutputHint,
+                            color = palette.ink3,
+                            fontSize = DesignTokens.TypeSize.caption,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (!listen) {
-                            Spacer(Modifier.width(DesignTokens.Layout.dockCapsulePaddingDp))
-                            TfVectorIcon(icon = TfIcon.ChevronDown, tint = palette.ink3, size = DesignTokens.Layout.dockBottomMarginDp)
+                        Spacer(Modifier.height(DesignTokens.Layout.spaceXsDp))
+                        Text(
+                            text = track.title,
+                            color = palette.inkBright,
+                            fontSize = DesignTokens.TypeSize.displayLarge,
+                            lineHeight = DesignTokens.TypeSize.displayLargeLineHeight,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = if (cfg.screenHeightDp < 720) 1 else 2, // 矮一点的平板把高度留给歌词
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (artistAlbumText.isNotBlank()) {
+                            Spacer(Modifier.height(DesignTokens.Layout.spaceSmDp))
+                            Text(
+                                text = artistAlbumText,
+                                color = palette.ink2,
+                                fontSize = DesignTokens.TypeSize.bodyLarge,
+                                lineHeight = DesignTokens.TypeSize.bodyLargeLineHeight,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
+                        Spacer(Modifier.height(DesignTokens.Layout.spaceLgDp))
+                        TrackMetaActionsRow(tight = true)
+
+                        Spacer(Modifier.height(DesignTokens.Layout.spaceXlDp))
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .testTag("home.lyricStage"),
+                        ) {
+                            LyricsStageArea(
+                                trackKey = track.id,
+                                lyrics = lyrics,
+                                activeIndex = activeLyricIndex,
+                                inInterlude = inInterlude,
+                                clockAnchor = clockAnchor,
+                                overridePositionMs = overridePosMs,
+                                fallbackPositionMs = playback.displayPositionMs,
+                                offsetMs = playback.lyricOffsetMs,
+                                showTranslation = showTranslation,
+                                fontSize = lyricFontSize,
+                                performanceTier = performanceTier,
+                                onSeekToLine = onSeekToLyric,
+                                forceStartAlign = true,
+                            )
+                            LyricToolsAnchor(modifier = Modifier.align(Alignment.BottomEnd))
+                        }
+
+                        Spacer(Modifier.height(DesignTokens.Layout.spaceMdDp))
+
+                        FishProgressBar(
+                            positionMs = playback.displayPositionMs,
+                            durationMs = playback.durationMs,
+                            isPlaying = playback.isPlaying,
+                            isScrubbing = playback.isScrubbing,
+                            isWaiting = playback.isBuffering,
+                            onBeginScrub = onBeginScrub,
+                            onUpdateScrub = onUpdateScrub,
+                            onCommitScrub = onCommitScrub,
+                            clockAnchor = clockAnchor,
+                            overridePositionMs = overridePosMs,
+                            estimated = activeOutput.kind == OutputKind.XiaoAi,
+                        )
+                        Spacer(Modifier.height(DesignTokens.Layout.spaceXsDp))
+                        TransportAndFoot(horizontalPad = DesignTokens.Layout.dockCapsulePaddingDp * 0, compactSpacing = true)
+                    }
+                }
+            } else if (isShortWide) {
+                // 手机横屏、矮窗口：左边歌名和歌词，右边进度和播控，播控与输出切换始终完整可点
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = DesignTokens.Layout.gutterDp),
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.space7xlDp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).fillMaxHeight().padding(top = DesignTokens.Layout.spaceMdDp)) {
+                        Text(
+                            text = track.title,
+                            color = palette.inkBright,
+                            fontSize = DesignTokens.TypeSize.titleHero,
+                            lineHeight = DesignTokens.TypeSize.titleHeroLineHeight,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (artistAlbumText.isNotBlank()) {
+                            Text(
+                                text = artistAlbumText,
+                                color = palette.ink2,
+                                fontSize = DesignTokens.TypeSize.body,
+                                lineHeight = DesignTokens.TypeSize.bodyLineHeight,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .testTag("home.lyricStage"),
+                        ) {
+                            LyricsStageArea(
+                                trackKey = track.id,
+                                lyrics = lyrics,
+                                activeIndex = activeLyricIndex,
+                                inInterlude = inInterlude,
+                                clockAnchor = clockAnchor,
+                                overridePositionMs = overridePosMs,
+                                fallbackPositionMs = playback.displayPositionMs,
+                                offsetMs = playback.lyricOffsetMs,
+                                showTranslation = showTranslation,
+                                fontSize = lyricFontSize,
+                                performanceTier = performanceTier,
+                                onSeekToLine = onSeekToLyric,
+                                forceStartAlign = true,
+                            )
+                            if (playback.showCommentBubbles && comments.isNotEmpty()) {
+                                CommentBubblesOverlay(
+                                    trackKey = track.id,
+                                    comments = comments,
+                                    paused = !playback.isPlaying,
+                                    onOpenAllComments = onOpenCommentsSheet,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            LyricToolsAnchor(modifier = Modifier.align(Alignment.BottomEnd))
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        TrackMetaActionsRow(tight = true)
+                        FishProgressBar(
+                            positionMs = playback.displayPositionMs,
+                            durationMs = playback.durationMs,
+                            isPlaying = playback.isPlaying,
+                            isScrubbing = playback.isScrubbing,
+                            isWaiting = playback.isBuffering,
+                            onBeginScrub = onBeginScrub,
+                            onUpdateScrub = onUpdateScrub,
+                            onCommitScrub = onCommitScrub,
+                            clockAnchor = clockAnchor,
+                            overridePositionMs = overridePosMs,
+                            estimated = activeOutput.kind == OutputKind.XiaoAi,
+                        )
+                        TransportAndFoot(horizontalPad = DesignTokens.Layout.dockCapsulePaddingDp * 0, compactSpacing = true)
+                    }
+                }
+            } else {
+                // 手机竖屏：像素级保持原样
+                Spacer(Modifier.height(DesignTokens.Layout.sheetHandleHeightDp))
+
+                // 2. 左上角 76dp 封面（带真实水面倒影）+ 右侧歌名/歌手/音质/收藏/加歌单
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = DesignTokens.Layout.gutterDp),
+                ) {
+                    ReflectedPlayerCover(
+                        artwork = track.artwork,
+                        coverSize = DesignTokens.Layout.playerCoverDp,
+                        cornerRadius = DesignTokens.Layout.playerCoverRadiusDp,
+                        hideArtwork = simulation.hideCover,
+                        coverUrl = track.coverUrl,
+                        modifier = Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { largeCoverMode = !largeCoverMode },
+                        ),
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = DesignTokens.Layout.playerTitleStartPaddingDp, top = DesignTokens.Layout.dockCapsulePaddingDp / 2),
+                    ) {
+                        Text(
+                            text = track.title,
+                            color = palette.inkBright,
+                            fontSize = DesignTokens.TypeSize.titleHero,
+                            lineHeight = DesignTokens.TypeSize.titleHeroLineHeight,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(DesignTokens.Layout.dockCapsulePaddingDp))
+                        Text(
+                            text = artistAlbumText,
+                            color = palette.ink2,
+                            fontSize = DesignTokens.TypeSize.body,
+                            lineHeight = DesignTokens.TypeSize.bodyLineHeight,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
+                        TrackMetaActionsRow(tight = false)
                     }
                 }
 
-                Row(
-                    modifier = Modifier.offset(x = DesignTokens.Layout.nowBarCoverRadiusDp),
-                    verticalAlignment = Alignment.CenterVertically,
+                // 3. 中间大面积主区域：柔焦歌词态 ↔ 大封面沉浸态 + 热评飘浮气泡 + 原地歌词微工具条
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = DesignTokens.Layout.gutterDp)
+                        .weight(1f),
                 ) {
-                    if (isLocalOutput) {
-                        Box(
+                    AnimatedContent(
+                        targetState = largeCoverMode,
+                        transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(200)) },
+                        label = "StageMode",
+                    ) { isLargeCover ->
+                        if (isLargeCover) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { largeCoverMode = false },
+                                    ),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                CoverArtwork(
+                                    artwork = track.artwork,
+                                    size = 248.dp,
+                                    cornerRadius = DesignTokens.Layout.chipRadiusDp,
+                                    hideArtwork = simulation.hideCover,
+                                    coverUrl = track.coverUrl,
+                                )
+                                Spacer(Modifier.height(DesignTokens.Layout.gutterDp))
+                                val curLine = lyrics.getOrNull(activeLyricIndex)?.text
+                                    ?: if (lyrics.isEmpty()) "纯音乐 · 静心聆听" else track.title
+                                Text(
+                                    text = curLine,
+                                    color = palette.ink,
+                                    fontSize = DesignTokens.TypeSize.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        } else {
+                            LyricsStageArea(
+                                trackKey = track.id,
+                                lyrics = lyrics,
+                                activeIndex = activeLyricIndex,
+                                inInterlude = inInterlude,
+                                clockAnchor = clockAnchor,
+                                overridePositionMs = overridePosMs,
+                                fallbackPositionMs = playback.displayPositionMs,
+                                offsetMs = playback.lyricOffsetMs,
+                                showTranslation = showTranslation,
+                                fontSize = lyricFontSize,
+                                performanceTier = performanceTier,
+                                onSeekToLine = onSeekToLyric,
+                            )
+                        }
+                    }
+
+                    // 热评飘浮气泡叠层（严格对齐 Comments.tsx:78-135 + comments.css:41-50）
+                    if (!largeCoverMode && playback.showCommentBubbles && comments.isNotEmpty()) {
+                        CommentBubblesOverlay(
+                            trackKey = track.id,
+                            comments = comments,
+                            paused = !playback.isPlaying,
+                            onOpenAllComments = onOpenCommentsSheet,
                             modifier = Modifier
-                                .size(DesignTokens.Layout.chipHeightDp)
-                                .spec(id = "home.footButton", radius = DesignTokens.Layout.chipRadiusDp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            DeckFootIconButton(
-                                icon = TfIcon.Equalizer,
-                                active = false,
-                                onClick = onOpenEqSheet,
-                            )
-                        }
-                    } else {
-                        // 音箱/电视：音量 + 唤醒小爱（对齐 Deck.tsx:86-87）
-                        Box(
-                            modifier = Modifier
-                                .size(DesignTokens.Layout.chipHeightDp)
-                                .spec(id = "home.footButton", radius = DesignTokens.Layout.chipRadiusDp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            DeckFootIconButton(
-                                icon = if (playback.volume <= 0.005f) TfIcon.Mute else TfIcon.Volume,
-                                active = false,
-                                onClick = {
-                                    inlineVolumeLastTouch += 1
-                                    inlineVolumeOpen = true
-                                },
-                            )
-                        }
-                        if (isSpeakerOutput) {
-                            DeckFootIconButton(
-                                icon = TfIcon.Wake,
-                                active = false,
-                                onClick = onWakeSpeaker,
-                            )
-                        }
-                    }
-                    if (listen) {
-                        Box(Modifier.size(DesignTokens.Layout.chipHeightDp).spec("listen.home.timer")
-                            .semantics { contentDescription = if (timer > 0) "睡眠定时，已开启" else "睡眠定时" }
-                            .clip(CircleShape).clickable(onClick = onOpenSwitchOutputSheet), contentAlignment = Alignment.Center) {
-                            SvgPathIcon("M20.5 14.8A9 9 0 0 1 9.2 3.5a9 9 0 1 0 11.3 11.3ZM15 5h5l-5 5h5",
-                                if (timer > 0) palette.stone else palette.ink2, size = DesignTokens.Layout.chipRadiusDp)
-                        }
-                    }
-                    if (track != null) {
-                        if (!listen) DeckFootIconButton(
-                            icon = TfIcon.Cast,
-                            active = false,
-                            onClick = onOpenSwitchOutputSheet,
-                        )
-                        if (isSpeakerOutput) {
-                            DeckFootIconButton(
-                                icon = TfIcon.FlowRoute,
-                                active = false,
-                                onClick = onOpenFlowPage,
-                            )
-                        }
-                        DeckFootCommentButton(
-                            active = playback.showCommentBubbles && comments.isNotEmpty(),
-                            hasComments = comments.isNotEmpty(),
-                            onToggleBubbles = onToggleCommentBubbles,
-                            onOpenComments = onOpenCommentsSheet,
+                                .fillMaxSize()
+                                .padding(top = DesignTokens.Layout.trackCoverRadiusDp, bottom = DesignTokens.Layout.searchBoxHeightDp),
                         )
                     }
-                    if (listen) Box(Modifier.spec("listen.home.history").semantics { contentDescription = "最近播放" }) {
-                        DeckFootHistoryButton(onClick = onOpenHistorySheet)
-                    } else DeckFootHistoryButton(onClick = onOpenHistorySheet)
+
+                    // 右下角 44dp「调整歌词」按钮 ↔ 原地悬浮微工具条（严格对齐 Lyrics.tsx:169-173）
+                    if (!largeCoverMode) {
+                        LyricToolsAnchor(modifier = Modifier.align(Alignment.BottomEnd))
+                    }
                 }
+
+                // 4. 小鱼进度条（Canvas 绘制阶段直读时钟插值，零外层重组）
+                Box(modifier = Modifier.padding(horizontal = DesignTokens.Layout.gutterDp)) {
+                    FishProgressBar(
+                        positionMs = playback.displayPositionMs,
+                        durationMs = playback.durationMs,
+                        isPlaying = playback.isPlaying,
+                        isScrubbing = playback.isScrubbing,
+                        isWaiting = playback.isBuffering,
+                        onBeginScrub = onBeginScrub,
+                        onUpdateScrub = onUpdateScrub,
+                        onCommitScrub = onCommitScrub,
+                        clockAnchor = clockAnchor,
+                        overridePositionMs = overridePosMs,
+                        estimated = activeOutput.kind == OutputKind.XiaoAi,
+                    )
+                }
+                Spacer(Modifier.height(DesignTokens.Layout.sheetHandleHeightDp))
+                TransportAndFoot(horizontalPad = DesignTokens.Layout.gutterDp, compactSpacing = false)
             }
         }
     }
@@ -1278,6 +1606,7 @@ private fun LyricsStageArea(
     fontSize: LyricFontSize,
     performanceTier: PerformanceTier,
     onSeekToLine: (Long) -> Unit,
+    forceStartAlign: Boolean = false,
 ) {
     val palette = LocalPalette.current
     val listState = rememberLazyListState()
@@ -1316,7 +1645,7 @@ private fun LyricsStageArea(
     val isPlainText = remember(lyrics) { lyrics.isNotEmpty() && lyrics.all { it.startMs < 0L } }
 
     BoxWithConstraints(Modifier.fillMaxSize().spec("home.lyrics")) {
-    val wide = maxWidth >= DesignTokens.Layout.controlPlayMaxWidthDp * 1.5f
+    val wide = !forceStartAlign && maxWidth >= DesignTokens.Layout.controlPlayMaxWidthDp * 1.5f
     val align = if (wide) TextAlign.Center else TextAlign.Start
     val active = LocalTabActive.current
     LaunchedEffect(activeIndex, freeScroll, trackKey, lyrics, maxHeight, maxWidth, fontSize, showTranslation, inInterlude, active) {

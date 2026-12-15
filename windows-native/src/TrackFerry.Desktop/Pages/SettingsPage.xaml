@@ -36,8 +36,8 @@
             <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="3" x:Name="AdminReloginBtn" Content="管理员登录" Click="OnAdminLoginDialogClick" Visibility="Collapsed" FontSize="12" />
         </Grid>
 
-        <ScrollViewer x:Name="SettingsScroll" Grid.Row="1" Padding="0,16,20,116" VerticalScrollBarVisibility="Auto" ViewChanged="OnSettingsViewChanged">
-        <StackPanel Spacing="24" HorizontalAlignment="Stretch">
+        <ScrollViewer x:Name="SettingsScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" ViewChanged="OnSettingsViewChanged">
+        <StackPanel Spacing="24" Padding="0,16,20,116" HorizontalAlignment="Stretch">
             <!-- ==================== 分组 1：曲库 ==================== -->
             <StackPanel x:Name="SecLibrary" Spacing="8">
                 <TextBlock Text="曲库" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TfInk3Brush}" Margin="4,0,0,2" />
@@ -1680,42 +1680,44 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <Border Height="200" CornerRadius="14" Background="#0D1418">
-                            <Grid>
-                                <Image x:Name="CrewArtImage" Stretch="Uniform" HorizontalAlignment="Right" Opacity="0.96" />
-                                <Border>
-                                    <Border.Background>
-                                        <LinearGradientBrush StartPoint="0,0.5" EndPoint="0.65,0.5">
-                                            <GradientStop Color="#E60B1217" Offset="0" />
-                                            <GradientStop Color="#660B1217" Offset="0.65" />
-                                            <GradientStop Color="#000B1217" Offset="1" />
-                                        </LinearGradientBrush>
-                                    </Border.Background>
-                                </Border>
-                                <StackPanel VerticalAlignment="Center" Margin="24,0" Spacing="6">
-                                    <TextBlock Text="掌控喇叭的神" FontSize="24" FontWeight="Bold" Foreground="#F5F8FA" />
-                                    <TextBlock Text="QQ 交流群 126231567" FontSize="12.5" Foreground="#B8CAD4" IsTextSelectionEnabled="True" />
+                        <Border MinHeight="200" CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="18,16">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="156" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Image x:Name="CrewArtImage" Stretch="Uniform" VerticalAlignment="Center" Opacity="0.98" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
+                                    <TextBlock Text="— 道友，来摸鱼啊！" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TfStoneBrush}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Bottom">
+                                        <TextBlock Text="老祖群" FontSize="26" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
+                                        <TextBlock Text="微信交流群" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfTealBrush}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <TextBlock Text="和同好深聊音箱玩法，群友需求优先考虑。" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" />
+                                    <TextBlock Text="微信赞赏满 20 元，即可凭单号自助入群" FontSize="13.5" FontWeight="SemiBold" Foreground="{ThemeResource TfStoneBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Grid>
                         </Border>
 
-                        <Border Grid.Column="1" Padding="10" CornerRadius="14" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
+                        <Border Grid.Column="1" Padding="12" CornerRadius="14" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
                             <StackPanel Spacing="6" HorizontalAlignment="Center">
                                 <Border Width="104" Height="104" CornerRadius="8" Background="White" Padding="4">
                                     <Image x:Name="QrQqImage" Stretch="Uniform" />
                                 </Border>
-                                <TextBlock Text="QQ 交流群" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{ThemeResource TfInkBrush}" />
+                                <TextBlock Text="QQ 交流群" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{ThemeResource TfInkBrush}" />
                                 <TextBlock Text="126231567" FontSize="11" HorizontalAlignment="Center" Foreground="{ThemeResource TfInk3Brush}" IsTextSelectionEnabled="True" />
+                                <HyperlinkButton Content="一键加群 →" NavigateUri="https://qm.qq.com/q/BiVvUNeUiA" HorizontalAlignment="Center" Padding="4,0" FontSize="11.5" />
                             </StackPanel>
                         </Border>
 
-                        <Border Grid.Column="2" Padding="10" CornerRadius="14" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
+                        <Border Grid.Column="2" Padding="12" CornerRadius="14" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
                             <StackPanel Spacing="6" HorizontalAlignment="Center">
                                 <Border Width="104" Height="104" CornerRadius="8" Background="White" Padding="4">
                                     <Image x:Name="QrWxImage" Stretch="Uniform" />
                                 </Border>
-                                <TextBlock Text="WX 支持码" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{ThemeResource TfInkBrush}" />
-                                <TextBlock Text="V50 随缘，音量随你。" FontSize="10.5" HorizontalAlignment="Center" Foreground="{ThemeResource TfInk3Brush}" />
+                                <TextBlock Text="微信赞赏码" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{ThemeResource TfInkBrush}" />
+                                <TextBlock Text="满 ¥20 领老祖群码" FontSize="11" HorizontalAlignment="Center" Foreground="{ThemeResource TfInk3Brush}" />
+                                <HyperlinkButton Content="自助入群 →" NavigateUri="https://tfapi.iuio.de/claim" HorizontalAlignment="Center" Padding="4,0" FontSize="11.5" />
                             </StackPanel>
                         </Border>
                     </Grid>

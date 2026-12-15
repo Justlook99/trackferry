@@ -534,6 +534,7 @@ public sealed class AppServices : IDisposable
         if (previous.IsLocalPlayer != identity.IsLocalPlayer && previous.User.Id > 0)
             NativeUpdates.Attach(null);
         NativeUpdates.Attach(identity.User.Id > 0 ? client : null);
+        if (identity.User.Id > 0) _ = client.RefreshSourceCatalogAsync();
         MainWindow?.ApplyExperience(previous, identity);
         RepositoryModeChanged?.Invoke(this, EventArgs.Empty);
     }

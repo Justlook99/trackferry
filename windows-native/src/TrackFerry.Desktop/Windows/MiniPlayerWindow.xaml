@@ -36,8 +36,6 @@
                 Width="74"
                 Height="74"
                 CornerRadius="10"
-                BorderBrush="{ThemeResource TfLineBrush}"
-                BorderThickness="1"
                 Background="{ThemeResource TfBgBrush}"
                 Tapped="OnCoverTapped"
                 ToolTipService.ToolTip="点击展开主窗口沉浸舞台">

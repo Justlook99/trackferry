@@ -1,4 +1,3 @@
-using System.Numerics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -40,9 +39,6 @@ public sealed partial class ThemePanelControl : UserControl
     public ThemePanelControl()
     {
         InitializeComponent();
-        var shadow = new ThemeShadow();
-        PanelCard.Shadow = shadow;
-        PanelCard.Translation = new Vector3(0, 0, 16);
     }
 
     public void Open()
@@ -58,9 +54,14 @@ public sealed partial class ThemePanelControl : UserControl
         var tm = _services.ThemeManager;
         var p = tm.CurrentPalette;
 
+        var primaryFill = Application.Current?.Resources["TfPrimaryFillBrush"] as Brush ?? new SolidColorBrush(p.Stone);
+        var transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
         void StyleSeg(Button btn, bool active)
         {
-            btn.Background = new SolidColorBrush(active ? p.Stone : Microsoft.UI.Colors.Transparent);
+            btn.Background = active ? primaryFill : transparent;
+            btn.BorderBrush = transparent;
+            btn.BorderThickness = new Thickness(0);
             btn.Foreground = new SolidColorBrush(active ? (p.IsDark ? p.Bg : Microsoft.UI.Colors.White) : p.Ink2);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(btn, active ? "已选择" : "");
         }
@@ -120,13 +121,13 @@ public sealed partial class ThemePanelControl : UserControl
 
             var card = new Button
             {
-                CornerRadius = new CornerRadius(10),
+                CornerRadius = new CornerRadius(12),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Padding = new Thickness(14, 12, 14, 12),
-                Background = new SolidColorBrush(p.Bg),
-                BorderBrush = new SolidColorBrush(isLive ? p.Stone : (isPreferred ? p.Ink3 : p.Line)),
-                BorderThickness = new Thickness(1),
+                Background = new SolidColorBrush(p.IsDark ? p.Bg : p.Elevated),
+                BorderBrush = new SolidColorBrush(isLive ? p.Stone : (isPreferred ? Color.FromArgb(26, p.Ink.R, p.Ink.G, p.Ink.B) : p.Line)),
+                BorderThickness = new Thickness(isLive ? 1.5 : 1),
                 Content = content
             };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(card, meta.Label);
